@@ -1,200 +1,310 @@
-Open *Settings | Colors, Alerts & Filters* to configure highlights,
-audio alerts, and filters in one place. For quick mid-session changes,
-*Filters | Edit Filters, Colors & Alerts…* opens the same page and full
-audio alerts bar in a standalone dialog with an *Apply* button.
+Open *Settings | Colors, Alerts & Filters* to configure decode
+highlighting, audio alerts, and receive filters. While operating,
+*Filters | Edit Filters, Colors & Alerts…* opens the same controls,
+including the audio alerts bar, in a separate dialog with an *Apply*
+button.
 
-The checkable items in the *Filters* menu update the active profile
-immediately. _WSJT-X_ imports each profile’s existing settings the first
-time you open it in this version, including a one-time import of any
-saved `ignore.list` callsigns into *Hidden stations* (leaving
-`ignore.list` untouched on disk if you downgrade).
+Common highlight, alert, and filter settings are on this page. For
+custom rules that combine multiple conditions (such as band, SNR,
+Maidenhead grid regions, distance, bearing, or LoTW status), click
+*Advanced Rules…* at the bottom of the page.
 
-.What to notice
+.Common tasks
+****
+* *Turn on a sound with no row color:* Check *Sound* on that row (for
+  example, *New Grid*) and leave *Color* unchecked.
+* *Mute a sound while keeping its color:* Uncheck *Sound* on that row
+  (for example, *CQ in message*).
+* *Hide a station:* Right-click its row in *Band Activity*, *Rx
+  Frequency*, or *Call Roster* and choose *Hide <CALL>*, or press
+  *Ctrl+I* for the current *DX Call*.
+* *Hide a station and its portable versions:* Right-click and choose
+  *Hide all <BASE> (incl. portable)*. This matches strokes on either
+  side, such as `PJ2/KD0BTO` and `KD0BTO/PJ2`.
+* *See why a decode was hidden:* Click *Filters On* on the status bar,
+  or choose *Filters | Active Filters…*.
+* *Combine multiple conditions:* Click *Advanced Rules…* at the bottom
+  of *Colors, Alerts & Filters*.
+****
+
+The checkable items in the *Filters* menu take effect immediately and
+update the active profile. The first time you open an existing profile
+in this version, _WSJT-X_ imports its earlier colors, filters, and
+`ignore.list` entries while leaving the older keys and `ignore.list` on
+disk in case you downgrade.
+
+[[WHAT_TO_NOTICE]]
+==== Colors & Alerts
 
 image::colors.png[align="center",alt="Settings Colors, Alerts & Filters tab showing Audio Alerts bar, independent Color and Sound checkboxes on real decoded rows, Wanted lists, and DX Call/Grid controls",width=900]
 
-* Each built-in highlight category has independent *Color* and *Sound*
-  checkboxes on the same row, rendered in your decoded-text font and
-  active theme colors. You can silence a sound without losing its color
-  (for example, uncheck *Sound* on *CQ in message* while keeping *Color*
-  checked), or enable a sound without coloring rows (for example, check
-  *Sound* on *New Grid* while leaving *Color* unchecked).
-* Drag rows in the list—or use *Move Up* and *Move Down*—to set color
-  priority (the highest matching enabled row supplies the background and
-  text color). Click *Edit Color…* (or double-click a row) to set or
-  clear its foreground or background color. An unset color leaves that
-  channel available to a lower-priority rule, and the theme supplies
-  readable text when no rule sets a foreground.
-* Use *Color Presets* to apply a palette without changing enabled states
-  or priority order, or *Reset Colors* to restore *Default 1* or
-  *Default 2*. *Night (Red)* uses theme colors and disables RGB editing;
-  *System Contrast* suppresses rule highlight colors.
-* *Wanted list 1 (Orange)* and *Wanted list 2 (Blue)* provide separate
-  pasteable fields for callsigns, grids, and directional CQ terms (such
-  as `POTA`), callsign prefixes (add `+*+` after a one-letter prefix
-  such as `+K*+` to include compound prefixes), and 2- or 3-character
-  excluded prefixes (such as `KH6`). Each list has independent *Color*
-  and *Sound* checkboxes. If a legacy pattern uses unsupported syntax,
-  you can edit the original text; *Convert to structured fields* becomes
-  available when all entries can be represented.
-* *Selected DX Call & Grid* controls *Highlight DX Call*, *Highlight DX
-  Grid*, and the *DX Call* alert sound. *QSY message received* enables
-  the audio alert for incoming QSY messages.
-* Click the pointers at the bottom of *Colors, Alerts & Filters* to jump
-  directly to <<COLORS,*Logbook*>> (worked-before history, 73/RR73
-  highlighting, and LoTW users) or <<REFERENCE_DATABASES,*Advanced*>>
-  (`cty.dat`, `CALL3.TXT`, and *Best S+P*).
+Each built-in highlight category is shown as a sample decoded row in
+your decoded-text font and active theme colors, with separate *Color*
+and *Sound* checkboxes on the right.
+
+image::colors-independent-columns.png[align="center",alt="Zoomed view of Message type rows showing independent Color and Sound checkboxes: New Continent with Color only, New DXCC with both Color and Sound, and New Grid with Sound only",width=780]
+
+Drag rows up or down, or use *Move Up* and *Move Down*, to change
+priority order. When a decode matches more than one enabled category,
+the highest matching row supplies its color. Double-click a row or click
+*Edit Color…* to change or clear its foreground or background color.
+Clearing a color lets a lower-priority rule supply that channel; if no
+rule sets a text color, the active theme chooses a readable contrast
+color.
+
+*Color Presets* applies a color palette while keeping your enabled rows
+and priority order. *Reset Colors* restores *Default 1* or *Default 2*.
+*Night (Red)* uses theme colors and disables RGB editing; *System
+Contrast* disables rule highlight colors.
+
+Click *Edit…* next to *Wanted list 1 (Orange)* or *Wanted list 2
+(Blue)* to enter stations you want highlighted. Each list has three
+pasteable fields: callsigns, grids, or directed CQs (such as `POTA`);
+callsign prefixes; and 2- or 3-character excluded prefixes (such as
+`KH6`). Both lists have separate *Color* and *Sound* checkboxes.
+
+[TIP]
+====
+In the prefix field, append `+*+` to a one-letter prefix (such as
+`+K*+`) to match compound prefixes (`K`, `KA` to `KZ`), and list
+exceptions such as `KH6` or `KL7` in the excluded-prefix field. If an
+upgraded profile contains older pattern syntax that cannot be split
+automatically, you can edit the raw text directly; *Convert to
+structured fields* becomes available once the entries fit the three
+fields.
+====
+
+Below the list, checkboxes control *Highlight DX Call*, *Highlight DX
+Grid*, the *DX Call* alert sound, and the *QSY message received* alert
+sound. Links at the bottom of the page jump to <<COLORS,*Logbook*>>
+(worked-before history, 73/RR73 highlighting, and LoTW users) and
+<<REFERENCE_DATABASES,*Advanced*>> (`cty.dat`, `CALL3.TXT`, and *Best
+S+P*).
 
 include::settings-filters.adoc[]
 
 include::settings-alerts.adoc[]
 
-.Advanced Rules (custom rules)
+[[ADVANCED_RULES]]
+==== Advanced Rules
 
-Standard built-in highlights, alerts, and filters live on the *Colors,
-Alerts & Filters* page. Click *Advanced Rules…* at the bottom of the
-page to create custom rules that combine multiple conditions—such as
-band, SNR, worked or LoTW-confirmed history, distance, bearing,
-subdivisions, or watchlists. *Advanced Rules* holds only your custom
-rules.
+Built-in highlights, alerts, and filters stay on *Colors, Alerts &
+Filters*. Click *Advanced Rules…* to create custom rules that combine
+multiple conditions.
 
-Click *New Rule* (or open its menu) to start from a template (*Highlight
-a decode*, *Play an alert*, *Hide from Band Activity*, or *Mark as
-Wanted in Call Roster*). Use *Search custom rules* to find rules by
-name, condition, or action (for example `hide`, `sound`, or `6m`).
+*Advanced Rules* shows only your custom rules. Click *New Rule* (or open
+its menu) to start from a template: *Highlight a decode*, *Play an
+alert*, *Hide from Band Activity*, or *Mark as Wanted in Call Roster*.
+Use *Search custom rules* to find rules by name, condition, or action
+(such as `hide`, `sound`, or `6m`).
 
-To highlight a new grid on 6 m and hear an alert only for signals at
-or above −15 dB, choose *New Rule | Highlight a decode* and name it
-*6m New Grid (Workable)*.
+.Walkthrough: highlight workable new 6 m grids
+====
+This example highlights new 4-character grids on 6 m in gold and plays
+the *Wanted* alert, but only for signals of at least −15 dB.
 
-. Under *When*, choose *All conditions match*. Set *Receive band is* to *6m*.
+. Open the *New Rule* menu, choose *Highlight a decode*, and name the
+  rule *6m New Grid (Workable)*.
+. Under *When*, keep *All conditions match* selected and set *Receive
+  band is* to *6m*.
 . Click *Add Condition*. Choose *Sender grid history*, *Not worked*,
-  *Receive band* and *4-character grid*. Leave *Receive mode* and
-  *Today (UTC)* unchecked to include all modes and dates on 6 m.
-. Add a third condition, *SNR is at least*, and set it to *−15 dB*.
-. Under *Then*, select *Highlight* and *Whole decode row*. Choose a gold
-  background. Click *Add Action* and select *Play alert* and *Wanted*.
+  *Receive band*, and *4-character grid*. Leave *Receive mode* and
+  *Today (UTC)* unchecked to check all modes and dates on 6 m.
+. Click *Add Condition* again, choose *SNR is at least*, and set it to
+  *−15 dB*.
+. Under *Then*, choose *Highlight* with *Whole decode row* and pick a
+  gold background. Click *Add Action*, choose *Play alert*, and select
+  *Wanted*.
+. Click *Preview* (if hidden) and select the 6 m sample *CQ W1AW FN31*
+  at −13 dB. The preview shows a gold row and reports *Would play
+  Wanted*. Select *CQ VE2XYZ FN35* at −21 dB; because the signal is
+  below −15 dB, the rule no longer matches.
+====
 
-All rules that play *Wanted* use the same recording from the selected
-<<AUDIO_ALERTS,sound set>>.
+image::settings-6m-new-grid.png[align="center",alt="Advanced Rules dialog configured with the 6m New Grid (Workable) rule and live gold preview",width=900]
 
-Choose *Preview* if the preview is hidden. Select the 6 m example
-*CQ W1AW FN31* at −13 dB. With audio alerts enabled, the preview shows
-a gold row and *Would play Wanted*. Switch to *CQ VE2XYZ FN35* at −21 dB.
-The signal is below the threshold, so this rule no longer applies.
-Other rules can still color the row.
+.Available conditions
 
-image::settings-6m-new-grid.png[align="center",alt="Advanced Rules dialog with a 6 m rule for an unworked grid at −15 dB or stronger, gold row highlight, Wanted alert, and live preview",width=900]
+Custom rules combine any of the five condition groups below using *All
+conditions match* (AND), *Any condition matches* (OR), nested sub-groups
+(*Add Group*), and exceptions (*Add Negation*):
 
-A *Highlight* action can color the *Whole decode row* or the *Sender
-callsign*. Click *Clear* for the foreground or background to let a
-lower-priority rule supply that color. Combine conditions with
-*All* or *Any* groups, and use *Add Negation* for a condition that must not match.
-An unknown result, such as incomplete logbook history, does not satisfy an
-unworked condition.
+[cols="1,4",options="header"]
+|===
+|Group |Available conditions
+|*Message* |*Calling CQ* (general or directed), *Directed CQ* (such as `POTA`, `SOTA`, `DX`), *Addressed to me*, *Finishing a QSO* (`73`/`RR73`), *Message contains text*, *Message contains token*, and *Message matches regular expression*.
+|*Sender* |*Sender callsign* matching the *full* callsign (including portable strokes) by *Exact*, *Prefix*, *Substring*, or *Regular expression*; *Sender is on watchlist* (named lists with patterns, DXCC+band slots, and UTC start/end windows).
+|*Location* |*Sender matches DXCC prefix*, *Sender continent is*, *Sender state or province is* (country-qualified `ADIF:SUB`, e.g. `291:MA`, `1:ON`), *Has reported grid*, *Sender grid is within* (any pasteable list of 2-, 4-, or 6-character Maidenhead regions such as `FN, EM` or `DN70, DM79`), *Estimated distance* (km range), and *Estimated bearing* (`0°` to `360°` range).
+|*Reception* |*Receive band is*, *Receive mode is*, *SNR is at least / at most / between* (dB), *Audio frequency* (Hz range), and *Absolute DT* (seconds).
+|*History* |*Sender callsign*, *DXCC entity*, *grid* (2- or 4-char), or *state/province history* (*Not worked*, *Worked*, *Confirmed via LoTW*, *Not confirmed via LoTW*, or *Worked but unconfirmed (LoTW)*, each scoped by band, mode, and UTC day); *LoTW listed*; and *Last LoTW upload within* (days).
+|===
 
-Message conditions use decoded fields. *Calling CQ* includes general and
-directed calls. *Directed CQ* matches the selected designators, such as `POTA`
-or `SOTA`. *Addressed to me* compares the resolved recipient with the station
-callsign captured at reception. *Finishing a QSO* matches the parsed `73` or
-`RR73` exchange. Sender conditions offer *Exact*, *Prefix*, *Substring*, and
-*Regular expression* on the full decoded sender callsign, including any
-portable prefix or suffix. Use the *Message* conditions to search the entire
-decode.
+[NOTE]
+====
+When a decode omits a grid or logbook history is incomplete, the
+condition evaluates as *Unknown* rather than *False*. An *Unknown*
+result never triggers *Not worked* or a negated (*Add Negation*) group.
+====
 
-Choose *Manage | Watchlists…* to maintain named lists in the active profile. Enter one
-sender pattern per line, such as `EXACT K1ABC`, `PREFIX DL`,
-`SUBSTRING /P`, or `REGEX ^VE[1-9]`. Enter DXCC primary prefix and receive band
-pairs on their own lines, such as `K 6m` or `DL 20m`. Each pair must match
-together. A watchlist can also have a UTC start or end time, entered as
-`YYYY-MM-DDThh:mm:ssZ`. Select *Sender is on watchlist* to use an existing
-list in a rule. Before deleting a watchlist, change or remove its condition
-in every rule that uses it. The editor lists those rules, including disabled
-ones, when you attempt to delete the watchlist.
+.Example rules
 
-*Audio frequency* uses the decoded audio frequency in hertz. *Absolute
-DT* compares the magnitude of the time offset in seconds. *Has reported
-grid* checks for a locator in the current decode. *Estimated distance* and
-*Estimated bearing* use the centers of the reported locator and the
-operator's locator captured at reception. For those estimates, enable
-*Recent grid fallback* to use an earlier locator from that full sender for
-up to 600 seconds. A locator in the current message takes priority.
-Preview shows the earlier observation's UTC, band, and mode when it supplies the locator.
+The examples below show how conditions and actions combine for common
+operating tasks.
 
-Use *Manage | Station Subdivisions…* to assign a country-qualified subdivision to a
-full callsign. Paste entries such as `K1ABC 291:MA 2027-01-01T00:00:00Z`,
-with an ADIF DXCC code and a UTC expiry. Missing, expired, or conflicting
-mappings leave the subdivision unknown.
+.Worked DXCC entities not confirmed on LoTW
+====
+To highlight and alert on stations from a DXCC entity you have worked on
+the current band, have not confirmed on LoTW, and that use LoTW, create
+a rule with *All conditions match*:
 
-*LoTW listed* and *Last LoTW upload within* use the local LoTW
-directory snapshot. For contact history, select a callsign, DXCC, grid, or
-state or province history condition and choose *Not worked*, *Worked*,
-*Confirmed via LoTW*, *Not confirmed via LoTW*, or *Worked but unconfirmed (LoTW)*.
-Set the receive band, mode, and UTC day scope as needed. The conditions read
-explicit LoTW received status from supplemental ADIF. Positive confirmation
-can match with incomplete coverage. *Not confirmed via LoTW* requires
-complete coverage but can match even when there are no contacts in scope.
-*Worked but unconfirmed (LoTW)* requires worked records and explicit
-non-confirmation on every applicable contact with adequate source coverage.
-Unknown evidence stays unknown in a negated group.
+* *When:* *Sender DXCC entity history* set to *Worked but unconfirmed
+  (LoTW)* on *Receive band*, and *Last LoTW upload within* `180` days.
+* *Then:* *Highlight* (*Whole decode row* or *Sender callsign*) and
+  *Play alert* (*Wanted*, with a 300 s cooldown per DXCC).
+====
+
+.6 m openings by grid or distance and bearing
+====
+To flag 6 m stations either in specific Maidenhead fields or along an
+antenna heading beyond ground-wave range, create a rule with *All
+conditions match*:
+
+* *When:* *Receive band is* `6m`, and an *Any condition matches* group
+  containing *Sender grid is within* `FN, FM, EM` or a subgroup with
+  *Estimated distance* `800` to `2500 km` and *Estimated bearing* `45°`
+  to `135°`. Check *Recent grid fallback* so signal-report and `73`
+  messages reuse a grid heard from that sender within the last 600
+  seconds.
+* *Then:* *Highlight* (*Whole decode row*) and *Mark as Wanted* (to mark
+  the station in *Call Roster*).
+====
+
+.Alert when a watched DXpedition finishes a QSO
+====
+To play an alert when a station on a watchlist sends `73` or `RR73`,
+define the watchlist under *Manage | Watchlists…* (with callsigns,
+optional DXCC+band slots, and optional UTC start/end dates), then create
+a rule with *All conditions match*:
+
+* *When:* *Sender is on watchlist* (`DXpeditions`) and *Finishing a
+  QSO*.
+* *Then:* *Play alert* (*Wanted*, with a short cooldown per full
+  sender).
+====
+
+.Hide weak signals except callers and new DXCC entities
+====
+To hide weak decodes in *Band Activity* while still showing stations
+calling you and new DXCC entities on the current band, create a rule
+with *All conditions match*:
+
+* *When:* *SNR is at most* `−18 dB`, and *Add Negation* around an *Any
+  condition matches* group containing *Addressed to me* and *Sender
+  DXCC entity history* set to *Not worked* on *Receive band*.
+* *Then:* *Hide from Band Activity*. (You can also place a
+  higher-priority *Keep in Band Activity* rule above a simpler *Hide*
+  rule.)
+====
+
+.Actions, priority, and cooldowns
+
+Each custom rule can perform one or more of the following actions:
+
+[cols="1,3",options="header"]
+|===
+|Action |What it does
+|*Highlight* |Colors the *Whole decode row* or *Sender callsign* with separate foreground and background channels. Click *Clear* on either channel to let a lower-priority or built-in color show through.
+|*Play alert* |Plays the chosen sound from the active <<AUDIO_ALERTS,sound set>> (taking priority over built-in Wanted or DX Call sounds at that dispatch point). Set *Cooldown* to limit repeats per *full sender*, *grid*, or *DXCC* on the current band and mode.
+|*Mark as Wanted* |Flags matching stations as Wanted in *Call Roster*.
+|*Hide from Band Activity* |Removes matching rows from *Band Activity* in normal operating activity (bypassed by *BP*).
+|*Keep in Band Activity* |Overrides a lower-priority custom *Hide from Band Activity* rule (built-in filters and *Hidden stations* still apply).
+|===
+
+[IMPORTANT]
+====
+A custom *Hide from Band Activity* rule only hides rows in *Band
+Activity* (and is bypassed by *BP*). Audio alerts and automatic calling
+still follow your built-in settings. To hide a station in all windows,
+mute its alerts (including *My Call*), and skip it in automatic calling,
+add it to *Hidden stations*.
+====
 
 The highest matching custom rule for each action channel takes priority.
-Custom whole-row colors override built-in row channels per channel, while
-built-in and custom callsign highlights overlay on top of the row base. A
-custom alert takes priority over the Wanted or DX Call sound at that dispatch
-point. A *Keep in Band Activity* action can override a lower-priority custom
-*Hide*. Built-in filters and *Hidden stations* still apply.
+Custom whole-row colors override built-in row channels per channel,
+while built-in and custom callsign highlights overlay on top of the row
+base. Cooldown intervals start when _WSJT-X_ accepts a live sound;
+muted or rejected sounds, playback, and preview do not reset cooldowns,
+and highlights continue to apply while a sound is cooling down. Decode
+Rules applies to the standard decoded-message modes and MSK144 (JTTY,
+WSPR, and Echo use separate receive displays).
 
-NOTE: A custom *Hide from Band Activity* rule only hides matching rows
-from *Band Activity* (and respects *BP*); audio alerts and automatic
-calling remain governed by built-in settings. To hide a station across
-all views, mute all of its audio alerts (including *My Call*), and skip
-it for automatic calling, add it to *Hidden stations* instead.
+.Watchlists and station subdivisions
 
-Decode Rules supports the standard decoded-message modes and MSK144.
-JTTY, WSPR, and Echo use separate receive displays.
+* *Manage | Watchlists…* maintains named lists in the active profile.
+  Enter one sender pattern per line (`EXACT K1ABC`, `PREFIX DL`,
+  `SUBSTRING /P`, or `REGEX ^VE[1-9]`) and optional DXCC primary prefix
+  plus receive band pairs such as `K 6m` or `DL 20m` (each pair must
+  match together). Add optional UTC start/end timestamps
+  (`YYYY-MM-DDThh:mm:ssZ`) so contest or DXpedition lists activate and
+  expire automatically. Before deleting a watchlist, remove it from any
+  rule that references it (the editor lists every referencing rule,
+  including disabled ones).
+* *Manage | Station Subdivisions…* assigns a country-qualified
+  subdivision to a full callsign with an ADIF DXCC code and UTC expiry,
+  such as `K1ABC 291:MA 2027-01-01T00:00:00Z`. Missing, expired, or
+  conflicting mappings leave the subdivision unknown.
 
-Set *Cooldown* on a custom *Play alert* action to limit repeats for the full
-sender, grid, or DXCC on the receive band and mode. The interval starts when
-_WSJT-X_ accepts the live sound. Changing the duration recalculates the
-interval from that time. Changing the sound keeps the same interval.
-Muted or rejected sounds, playback, and
-preview leave the interval untouched. Highlights and independently eligible built-in alerts
-can still apply while the custom sound is cooling down.
+.LoTW and contact history
 
-Use *Preview* beside *Search custom rules* to show or hide the Band Activity preview.
-In a short window the preview starts hidden to leave more room for editing.
-Settings and the Filters shortcut remember your choice separately.
+*LoTW listed* and *Last LoTW upload within* read the local LoTW user
+directory snapshot configured in <<COLORS,*Logbook*>>. History
+conditions read explicit LoTW received status from your primary ADIF log
+and supplemental ADIF history sources:
 
-Select a built-in example or a recent decode, including hidden rows.
-The preview uses your decoded-text font and the same colors as *Band
-Activity*. It explains which built-in and custom rules took effect
-without playing sounds. Recent samples retain filtering by *Reduce false
-decodes* and routing to *Rx Frequency* at reception. A message hidden by
-*CQ only* in *Band Activity* can still trigger the *My Call* alert
-through *Rx Frequency*. For a hidden decode, enable *Show colors if
-visible* to inspect highlights without turning off filters. Click *OK*
-in Settings (or *Apply* when opened from *Filters | Edit Filters, Colors
-& Alerts…*) to apply your changes.
+* *Confirmed via LoTW* can match even with partial source coverage once
+  an explicit confirmation is present.
+* *Not confirmed via LoTW* requires complete source coverage and can
+  match even when you have no contacts in scope.
+* *Worked but unconfirmed (LoTW)* requires at least one worked contact in
+  scope and complete source coverage showing none confirmed.
 
-.Recover an unreadable profile
+.Preview
 
-If _WSJT-X_ cannot save the initial conversion, it keeps using your older
-settings. Make the profile writable, then choose *Retry Migration* on
-the *Colors, Alerts & Filters* page.
+Click *Preview* beside *Search custom rules* to show or hide the preview
+panel. (In a short window it starts hidden; Settings and the Filters
+dialog remember your choice separately.) Select a built-in example or a
+recent live decode, including hidden rows, to see how *Band Activity*
+renders it and which built-in and custom rules matched. Preview does not
+play audio.
 
-If _WSJT-X_ cannot read the saved rules, open *Settings | Colors, Alerts
-& Filters* and choose *Rebuild from Older Settings…*. This immediately
-rebuilds the rules from the older settings still in the profile and
-preserves the unreadable data in that profile. Edits made after migration
-may be missing from the rebuilt rules. If the profile uses a newer
-format, open it with a version of _WSJT-X_ that supports that format.
+image::advanced-rules-preview.png[align="center",alt="Zoomed view of the live Preview panel showing a gold 6m CQ W1AW FN31 decode and explanation of matched rules and queued Wanted alert",width=800]
 
-A restore from *File | Settings backup…* replaces the entire settings
-file on restart.
-*Rebuild from Older Settings…* applies to Decode Rules in the current
-profile immediately.
+[TIP]
+====
+When inspecting a hidden decode, check *Show colors if visible* in the
+preview area to test highlight colors while your filters remain active.
+====
 
-After a downgrade, the older version reads the legacy settings. The newer
-rules remain stored and are available when you return to a version that
-supports their format.
+Recent samples preserve filtering by *Reduce false decodes* and routing
+to *Rx Frequency* at reception (for instance, a message hidden by *CQ
+only* in *Band Activity* can still trigger the *My Call* alert through
+*Rx Frequency*). Click *OK* in *Advanced Rules*, then *OK* in Settings
+(or *Apply* in *Filters | Edit Filters, Colors & Alerts…*) to save.
+
+==== Recover an unreadable profile
+
+If _WSJT-X_ cannot save the initial rule conversion (for example, on a
+read-only settings file), your earlier settings remain active. Make the
+profile writable, then click *Retry Migration* on *Colors, Alerts &
+Filters*.
+
+If saved rules cannot be read, click *Rebuild from Older Settings…* to
+recreate rules immediately from the earlier settings still in the
+profile while keeping the unreadable data in place. Edits made after the
+original migration may be missing. If the profile uses a newer settings
+format, open it with a _WSJT-X_ version that supports that format.
+
+*File | Settings backup…* restores the entire settings file on restart,
+whereas *Rebuild from Older Settings…* applies only to Decode Rules
+immediately. If you downgrade to an older version, it reads the earlier
+settings and leaves the newer rules intact for when you return.

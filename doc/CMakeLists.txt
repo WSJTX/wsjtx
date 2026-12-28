@@ -77,6 +77,7 @@ set (UG_IMGS
   images/active_stations_QMAP.png
   images/Add_Frequency.png
   images/Add_station_info.png
+  images/advanced-rules-preview.png
   images/alert-sounds.png
   images/algui.png
   images/AstroData_2.png
@@ -91,6 +92,7 @@ set (UG_IMGS
   images/band-settings.png
   images/Best_S+P.png
   images/colors.png
+  images/colors-independent-columns.png
   images/config-menu.png
   images/cqchoice.png
   images/CQoffset_cb.png
