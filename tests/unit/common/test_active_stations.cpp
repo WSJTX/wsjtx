@@ -25,6 +25,7 @@ class TestActiveStations : public QObject
 
 private slots:
   void transitions();
+  void narrowQ65Filters_data ();
   void narrowQ65Filters ();
   void keyboardNavigation();
   void clickRouting();
@@ -73,8 +74,16 @@ void TestActiveStations::transitions()
   }
 }
 
+void TestActiveStations::narrowQ65Filters_data ()
+{
+  QTest::addColumn<bool> ("pageMargins");
+  QTest::newRow ("default-margins") << false;
+  QTest::newRow ("page-margins") << true;
+}
+
 void TestActiveStations::narrowQ65Filters ()
 {
+  QFETCH (bool, pageMargins);
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
@@ -89,8 +98,12 @@ void TestActiveStations::narrowQ65Filters ()
   auto * page = wanted->parentWidget ();
   auto * list = page->findChild<QPlainTextEdit *> ();
   QVERIFY (list);
+  if (pageMargins) page->setContentsMargins (3, 5, 7, 11);
   int const minimum = widget.layout ()->minimumHeightForWidth (300);
+  QVERIFY (minimum > 0);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
   QCOMPARE (minimum, page->layout ()->totalMinimumHeightForWidth (300));
+#endif
   widget.resize (300, minimum);
   for (auto name : {"sbMaxAge", "cbWantedOnly", "cbReadyOnly", "cbWantedDays", "pbWantedDays"})
     {

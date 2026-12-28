@@ -51,7 +51,11 @@ namespace
     int minimumHeightForWidth (int width) const override
     {
       auto * page = stack_->currentWidget ();
-      return page ? page->layout ()->totalMinimumHeightForWidth (width) : -1;
+      if (!page) return -1;
+      page->ensurePolished ();
+      auto const margins = page->contentsMargins ();
+      return page->layout ()->minimumHeightForWidth (width - margins.left () - margins.right ())
+        + margins.top () + margins.bottom ();
     }
 
   private:
