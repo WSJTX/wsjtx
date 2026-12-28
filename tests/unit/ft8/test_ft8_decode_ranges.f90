@@ -16,8 +16,83 @@ program test_ft8_decode_ranges
        [272,345,418,491,564,637,710,783,856,928,1000])
   call assert_upper_bounds(200,1000,12, &
        [266,333,400,467,534,601,668,735,802,868,934,1000])
+  call assert_candidate_ranges()
 
 contains
+
+  subroutine assert_candidate_ranges()
+    use iso_fortran_env, only: int64
+    use ft8_coarse_cache, only: coarse_cache_lookup,coarse_cache_store
+    use ft8_mod1, only: nfawide,nfbwide,lagcc,lagccbail
+    use ft8_mtd_residual, only: mtd_prepare,mtd_publish_worker,mtd_capture_generation,mtd_finish, &
+         mtd_worker_residual,mtd_worker_sync_spectra,mtd_residual_samples,mtd_sync_bins,mtd_sync_spectra, &
+         mtd_max_candidates
+    interface
+       subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipass, &
+            lqsothread,ncandthin,ndtcenter,progress_generation)
+         import mtd_residual_samples,mtd_sync_bins,mtd_sync_spectra,mtd_max_candidates
+         real, target, intent(in) :: residual(mtd_residual_samples)
+         real, intent(out) :: s(mtd_sync_bins,mtd_sync_spectra)
+         integer, intent(in) :: nfa,nfb,nfqso,jzb,jzt,ipass,ncandthin,ndtcenter,progress_generation
+         logical(1), intent(in) :: lqsothread
+         real :: candidate(4,mtd_max_candidates),syncmin
+         integer :: ncand
+       end subroutine sync8var
+    end interface
+    integer, parameter :: first=32,last=633,nfqso=1001
+    integer :: lo(max_ft8_decode_ranges),hi(max_ft8_decode_ranges),nranges
+    integer :: i,partitions,k,n,expected,fields(7),peak(mtd_sync_bins)
+    integer(int64) :: epoch,generation
+    real :: red(mtd_sync_bins),candidate(4,mtd_max_candidates)
+    real, allocatable :: audio(:)
+    logical(1) :: cq(mtd_sync_bins)
+    logical :: hit
+
+    ! Cache a peak in each bin. Adjacent peaks differ by 160 ms so none are near duplicates.
+    nfawide=100
+    nfbwide=1978
+    lagcc=.false.
+    lagccbail=.false.
+    allocate(audio(mtd_residual_samples))
+    audio=0.
+    call mtd_prepare(audio,1)
+    call mtd_publish_worker(1)
+    call mtd_capture_generation(1,epoch,generation)
+    fields=[1,-62,62,nfawide,nfbwide,0,0]
+    call coarse_cache_lookup(epoch,generation,fields,red,peak,cq,hit)
+    if(hit) error stop 'expected an empty coarse cache'
+    do i=1,mtd_sync_bins
+       red(i)=real(i)
+       peak(i)=1+4*mod(i,2)
+       cq(i)=mod(i,2).eq.0
+    enddo
+    call coarse_cache_store(epoch,generation,fields,first,last,red,peak,cq)
+
+    ! Keep the QSO outside the search so every peak is ordered by sync.
+    do partitions=2,1,-1
+       call partition_ft8_decode_range(nfawide,nfbwide,partitions,lo,hi,nranges)
+       expected=last
+       do i=nranges,1,-1
+          call sync8var(mtd_worker_residual(:,1),mtd_worker_sync_spectra(:,:,1),lo(i),hi(i),1.3,0, &
+               candidate,n,-62,62,1,.false._1,100,0,0)
+          do k=1,n
+             if(candidate(1,k).ne.expected*3.125) error stop 'candidate frequency missing or out of order'
+             if(candidate(4,k).ne.merge(2.,0.,cq(expected))) error stop 'candidate CQ flag changed'
+             expected=expected-1
+          enddo
+       enddo
+       if(expected.ne.first-1) error stop 'coarse candidates lost across decode ranges'
+    enddo
+    call sync8var(mtd_worker_residual(:,1),mtd_worker_sync_spectra(:,:,1),nfawide,nfbwide,1.3,nfqso, &
+         candidate,n,-62,62,1,.true._1,100,0,0)
+    if(n.lt.4) error stop 'missing QSO candidates'
+    if(any(candidate(1,1:4).ne.[1003.125,1000.,1001.,1001.])) error stop 'QSO priority changed'
+    if(any(candidate(2,3:4).ne.[5.,-5.])) error stop 'missing virtual QSO candidates'
+    call sync8var(mtd_worker_residual(:,1),mtd_worker_sync_spectra(:,:,1),nfawide,nfbwide,1.3,nfqso, &
+         candidate,n,-62,62,1,.true._1,0,0,0)
+    if(n.ne.4) error stop 'candidate thinning must retain the four QSO entries'
+    call mtd_finish(audio)
+  end subroutine assert_candidate_ranges
 
   subroutine assert_empty_partition(nfa,nfb,requested_ranges)
     integer, intent(in) :: nfa,nfb,requested_ranges

@@ -8,7 +8,11 @@ module ft8_mtd_residual
 
   integer, parameter, public :: mtd_residual_samples=180000
   integer, parameter, public :: mtd_spectrum_bins=96001
-  integer, parameter, public :: mtd_max_subtractions_per_worker=460
+  integer, parameter :: mtd_sync_bins=1920
+  ! The +/-3 Hz QSO window spans at most two 3.125 Hz bins, plus two virtual candidates.
+  integer, parameter :: mtd_qso_entries=4
+  integer, parameter, public :: mtd_max_candidates=mtd_sync_bins+mtd_qso_entries
+  integer, parameter, public :: mtd_max_subtractions_per_worker=mtd_max_candidates
   integer, parameter, public :: mtd_subtraction_passes=5
   integer, parameter, public :: mtd_commit_current=1
   integer, parameter, public :: mtd_commit_independent=2
@@ -16,7 +20,6 @@ module ft8_mtd_residual
   integer, parameter, public :: mtd_commit_duplicate=4
   integer, parameter, public :: mtd_commit_fallback=5
   integer, parameter :: mtd_frame_samples=151680
-  integer, parameter :: mtd_sync_bins=1920
   integer, parameter :: mtd_sync_spectra=372
   real, parameter :: mtd_interaction_bandwidth=50.0
 
@@ -126,7 +129,9 @@ contains
     if(.not.allocated(canonical_residual)) allocate(canonical_residual(mtd_residual_samples))
     if(.not.allocated(post_pass3_residual)) allocate(post_pass3_residual(mtd_residual_samples))
 
-    history_capacity=mtd_subtraction_passes*mtd_max_subtractions_per_worker*nworkers
+    ! Contiguous worker ranges can share one rounded bin at each boundary.
+    ! Each worker can also prepend its own QSO entries on every pass.
+    history_capacity=mtd_subtraction_passes*(mtd_max_subtractions_per_worker+(nworkers-1)*(1+mtd_qso_entries))
     allocate(mtd_worker_residual(mtd_residual_samples,nworkers))
     allocate(mtd_worker_spectrum(0:mtd_spectrum_bins-1,nworkers))
     allocate(mtd_worker_sync_spectra(mtd_sync_bins,mtd_sync_spectra,nworkers))
