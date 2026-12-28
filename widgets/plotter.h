@@ -207,8 +207,8 @@ private:
   bool    m_bReference0;
   bool    m_bQ65_Sync;
   bool    m_bTotalPower=false;
-  bool    m_bVHF;
-  bool    m_bSingleDecode;
+  bool    m_bVHF=false;
+  bool    m_bSingleDecode=false;
   bool    m_bFirst=true;
   bool    m_bResized;
   bool    m_bSuperFox=false;
