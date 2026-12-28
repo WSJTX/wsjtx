@@ -36,7 +36,7 @@ previous theme.
   Pounce* and warning text on *Enable Tx*, draws a solid cyan Rx marker
   and dashed coral Tx marker on the *Wide Graph*, and adapts default
   decode-highlighting colors without overwriting your saved rules (see
-  <<DECODE_RULES,*Colors & Alerts*>>).
+  <<DECODE_RULES,*Colors, Alerts & Filters*>>).
 
 * *Night (Red)* renders controls, decoded text, file dialogs, and *Wide
   Graph*, *Fast Graph*, and *Echo Graph* plots in red-only tones to

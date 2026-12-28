@@ -1,40 +1,101 @@
-.Built-in filters
+.What to hide & skip
 
-Choose *Filters* above the rule list, then select *Blacklist* to hide
-matches, *Whitelist* to hide non-matches or *Always Pass* to allow
-exceptions. The *Matching & Scope* controls are shared by all three lists.
+image::filters1.png[align="center",alt="What to hide & skip controls showing worked-station modes, continents, countries, hidden stations, keyword lists, and caller visibility options",width=900]
 
-image::filters1.png[align="center",alt="Filters view with Keep callers visible enabled",width=900]
+*Worked-before and worked-today stations*
 
-* Paste Blacklist, Whitelist, and Always Pass entries separated by commas,
-  tabs, or line breaks. Choose whether to match
-  anywhere in the message or at the start of the sending callsign, and
-  whether filtering applies to Band Activity or automatic selection only.
-  Whitelist highlighting and its Wanted alert work independently on the same list.
-* Always Pass takes priority over the keyword, territory, continent, and
-  worked-before-on-band hide filters. Hide Ignored and Hide Today can still
-  apply. A territory uses the country name shown for the selected DXCC or WAE
-  entity.
-* Built-in filters can affect *Band Activity*, *Wait and Pounce*, and
-  *Best S+P*. The selection-only setting keeps filtered rows visible.
-  Use *BP* in the main window for temporary bypass. The editor describes
-  which rules and parts of automatic selection respond to bypass.
-* Under *Station status*, the automatic exclusions for *Ignore List*,
-  *Worked Before on Band*, and *Worked Today* apply to *Wait & Pounce*,
-  automatic replies to your CQ, and *Best S+P*. They leave an ongoing QSO
-  alone. *BP* bypasses the worked-before-on-band exclusion. The Ignore List
-  and Worked Today exclusions remain in effect with *BP* on. Select
-  *Include yesterday* to extend Worked Today by one UTC day.
-* *Keep callers visible* under *Station status* is off by default. In normal operation, it keeps
-  messages addressed to your callsign in *Band Activity* through custom hides,
-  CQ-only, geography, and worked-before or worked-today display filters.
-  Blacklist, Whitelist, and Ignore List display blocks still apply. When
-  filters apply only to automatic selection, they do not prevent a caller
-  from appearing. A period separator precedes the first visible decode.
-  Automatic station selection, transmit, and alerts use their own settings.
-* The *Ignore* button below *DX Grid* adds the current *DX Call* to the
-  Ignore List. The *Ignore List* rule lets you hide, highlight, or skip
-  those stations during automatic selection. Display, highlighting, and
-  alert rules match a full sending callsign against a complete list entry.
-  Enter separate calls for W1AW and EA8/W1AW. Wait & Reply/Call compares base
-  callsigns. Use *File | Erase Ignore List* to clear the saved calls.
+Both *Worked before on this band* and *Worked today (UTC)* offer three
+choices (also toggleable from the *Filters* menu as mutually exclusive
+items):
+
+[cols="2,2,2,2",options="header"]
+|===
+|Choice |Band Activity |Automatic calling (*Wait & Pounce*, *Best S+P*, auto CQ reply) |Effect of *BP*
+|*Show normally* |Shown |Eligible |—
+|*Keep visible, skip auto-calling* |Shown |Skipped |Bypasses *Worked before*; *Worked today* stays skipped
+|*Hide (and skip auto-calling)* |Hidden |Skipped |Shows visually; bypasses *Worked before* auto-calling, keeps *Worked today* skipped
+|===
+
+Each row also has an independent *Mark callsign* checkbox, and *Worked
+today (UTC)* includes *Include yesterday* to extend the window by one
+UTC day. Ongoing QSOs are never interrupted.
+
+*Hiding a station (Hidden stations)*
+
+*Hidden stations* is the single, per-profile list for stations you want
+completely out of the way.
+
+image::hidden-stations.png[align="center",alt="Hidden Stations dialog showing exact-callsign and all-portable entries",width=620]
+
+* *How to hide a station:* Right-click any decode row in *Band
+  Activity*, *Rx Frequency*, or *Call Roster* and choose *Hide <CALL>*
+  or *Hide all <BASE> (incl. portable)*; click the *Hide* button below
+  *DX Grid* (`Ctrl+I`) to hide the current *DX Call*; or open *Filters |
+  Hidden Stations (N)…* (or *Hidden stations | Edit…* on *Colors, Alerts
+  & Filters*). After hiding a station from the main window or Call
+  Roster, a brief *Undo* strip appears above *Band Activity* so you can
+  reverse a misclick immediately.
+* *Exact vs. portable matching:* Hiding a station matches the exact
+  sending callsign by default. Check *Include portable versions* (or use
+  *Toggle Portable* in *Hidden Stations*, or *Hide all <BASE> (incl.
+  portable)* on right-click) to match strokes on either side of the base
+  callsign (for example, both `PJ2/KD0BTO` and `KD0BTO/PJ2`). Hidden
+  stations stay hidden until you uncheck or remove them.
+* *What hiding affects—and what it leaves alone:* A hidden station is
+  removed from *Band Activity*, *Rx Frequency*, *Call Roster*, and
+  waterfall callsign labels; all of its audio alerts are muted
+  (including *My Call*); and it is skipped by *Wait & Pounce*, *Best
+  S+P*, automatic CQ replies, and *Wait & Reply/Call*. An active QSO
+  partner never disappears mid-QSO, and hiding never suppresses
+  decoding, `ALL.TXT`, logging, PSK Reporter, or UDP output.
+* *When a hidden station calls you, or when BP is on:* By default, a
+  hidden station calling you stays hidden and muted, and the status-bar
+  filter indicator notes the hidden caller quietly so you can inspect or
+  unhide it from the popup. Check *Still show hidden stations when they
+  call me* to show those calls visually while keeping them muted and
+  excluded from automatic calling. Checking *BP* on the main window
+  temporarily shows hidden stations visually (marked `Blocked`) while
+  keeping them muted and excluded from automatic calling.
+* *Upgrading from an earlier version:* Existing `ignore.list` entries
+  are imported once into the active profile’s *Hidden stations* list
+  with their active checkboxes initialized from your prior *Hide
+  Ignored* setting, so upgrading does not start hiding stations
+  unexpectedly. `ignore.list` is left untouched on disk for downgrades.
+
+*Continents, countries, and keyword lists*
+
+* Check any of the seven *Hide continents* boxes (*EU*, *NA*, *SA*,
+  *AF*, *AS*, *OC*, *AN*) to hide stations from those continents. Click
+  *Countries / Territories | Edit…* to pick up to four DXCC/WAE country
+  names (matching `cty.dat`, with autocomplete) to hide or mark in *Band
+  Activity*.
+* *Hide messages containing* (Blacklist), *Show only messages
+  containing* (Whitelist), and *Always show* (Always Pass) accept
+  entries separated by commas, tabs, or line breaks. Adding entries to
+  an empty list enables it automatically so typed items are not silently
+  inactive; uncheck the row to disable a list without erasing its
+  entries. Whitelist *Mark callsign* and *Wanted* sound work
+  independently on the same list. *Always show* overrides the keyword,
+  country, continent, and worked-before-on-band display filters, while
+  *Hidden stations* and *Worked today* still apply.
+* *Match in* selects whether keyword lists match *Anywhere in message*
+  or *Sending callsign starts with*. *Apply keyword & area filters to
+  auto-calling only* keeps filtered rows visible in *Band Activity*
+  while still excluding them from *Wait & Pounce* and *Best S+P*.
+* *Keep callers visible* (off by default) keeps messages addressed to
+  your callsign visible in *Band Activity* through custom hides,
+  *CQ only*, geography, and worked-before/worked-today display filters.
+
+*Finding out why a decode is missing*
+
+When any display filter, hidden station, or bypass is active, a
+clickable *Filters On* (or *Filters bypassed*) button appears on the
+main window status bar. Click it—or choose *Filters | Active Filters…*—to
+open the active-filters popup:
+
+image::filter-status-popup.png[align="center",alt="Active Filters status popup showing BP toggle, hidden caller notice with Unhide, active filters with Off/Edit, and recently hidden decodes with reasons",width=460]
+
+From the popup you can toggle *Bypass filters (BP)*, see and unhide any
+hidden station that called you, turn an active filter off with one
+click, or review the last 15 hidden decodes in the current session with
+plain-English reasons and one-click *Unhide*.

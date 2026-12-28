@@ -73,7 +73,9 @@ reasonably stable, such as EME (Earth-Moon-Earth) communication.  The
 callsign file name is `CALL3.TXT`, and you can download it from
 *File | Settings | Advanced | Reference Databases*.
 
-* You can invoke on-line searches for details about a station with a
-simple mouse click. Right-click on the *Lookup* button to search for
-the DX Call on `qrz.com`, the *Add* button for `hamqth.com`, and the
-*Ignore* button `qrzcq.com`.
+* Click *Hide* (or press *Ctrl+I*) to add the current *DX Call* to
+*Hidden stations*, hiding its decodes, muting its alerts, and excluding
+it from automatic calling. You can also invoke on-line searches for
+details about a station with a right-click: right-click *Lookup* to
+search for the DX Call on `qrz.com`, *Add* for `hamqth.com`, and *Hide*
+for `qrzcq.com`.

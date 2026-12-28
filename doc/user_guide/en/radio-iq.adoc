@@ -401,8 +401,8 @@ Only decodes in the mode the main window is in, and outside the
 frequency range the main decoder reads, appear there. The frequency
 column is the offset from the dial and can be negative or above 5000.
 * As call labels on the IQ waterfall.
-* Not in *ALL.TXT*, not sent to PSK Reporter or UDP clients, and the
-ignore list, worked-before colors and CQ-only filter do not apply.
+* Not in *ALL.TXT*, not sent to PSK Reporter or UDP clients, and
+hidden stations, worked-before colors and CQ-only filter do not apply.
 * Double clicking such a line in Band Activity does nothing. Use its
 label in the IQ window.
 

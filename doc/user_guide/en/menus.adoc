@@ -50,7 +50,7 @@ image::view-menu.png[align="left",alt="View Menu"]
 *Color highlighting scheme* opens a small reference window showing all
 decode-highlighting rules in their current priority order and active
 theme colors, with disabled rules dimmed. Configure rules and presets in
-<<DECODE_RULES,*File | Settings | Colors & Alerts*>>.
+<<DECODE_RULES,*File | Settings | Colors, Alerts & Filters*>>.
 
 .Radio IQ Spectrum
 
@@ -482,14 +482,18 @@ image::bandbutton1.png[align="center",alt="bandbutton1"]
 [[FILTERS_MENU]]
 === Filters Menu
 
-Change worked-before, ignore, territory, continent, and related highlight
-toggles directly from the *Filters* menu. Changes take effect immediately and
-are saved to the active profile. Choose *Filters | Edit Filters, Colors & Alerts…*
-to edit lists, filters, highlights and alerts. Click *Apply Rules* to save.
-For the audio switch, voice and sound test, use
-<<DECODE_RULES,*Settings | Colors & Alerts*>>. Use *BP* on the main window to bypass
-display filters temporarily. For example, bypass a continent
-filter to see activity from your own continent again.
+Change worked-before (*Skip worked … (auto-calling)* or *Hide stations
+worked …*), country, continent, and related highlight toggles directly
+from the *Filters* menu. Changes take effect immediately and are saved
+to the active profile.
+
+Choose *Filters | Hidden Stations (N)…* to manage hidden stations, or
+*Filters | Active Filters…* (or click the status bar filter button) to
+inspect active filters and recently hidden decodes. Choose *Filters |
+Edit Filters, Colors & Alerts…* to open the same controls as
+<<DECODE_RULES,*Settings | Colors, Alerts & Filters*>> with an *Apply*
+button. Use *BP* on the main window to bypass display filters
+temporarily (see <<WHAT_TO_HIDE,Filters & Hidden Stations>>).
 
 [[MODE_MENU]]
 === Mode Menu
@@ -517,7 +521,7 @@ input can be taken from a second local receiver or from a WebSDR on
 the internet. Duplex operation works for slow modes (FT8, FT4, Q65, …
 ) and fast modes like MSK144. Your own transmitted messages will be
 highlighted in the *Band Activity* window in the color you selected
-for *Transmitted message* in *File | Settings | Colors & Alerts*.
+for *Transmitted message* in *File | Settings | Colors, Alerts & Filters*.
 
 An additional option to disable mouse clicks on the waterfall, visible
 only when Q65 mode is selected, and VHF Features are enabled, can be 

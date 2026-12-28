@@ -56,7 +56,7 @@ finishes successfully, the program selects at most one eligible QSO
 partner using the normal automatic-selection path. A new DXCC entity has
 first priority; a callsign not worked on the current band has second
 priority. Within either category, the first eligible decode wins.
-Filters, ignored-call rules, and current logbook history are checked at
+Filters, hidden-station rules, and current logbook history are checked at
 completion, allowing another candidate to be selected if an earlier
 candidate is no longer eligible.
 If the operating band is unknown, the new-entity category remains

@@ -1,48 +1,71 @@
-Open *Settings | Colors & Alerts* to edit rules and configure audio.
-For quick changes, *Filters | Edit Filters, Colors & Alerts…* opens the
-same rules with *Filters* selected. Click *Apply Rules* to save them.
-The dialog shows whether audio alerts are on. Close it before opening
-Settings to enable <<AUDIO_ALERTS,audio alerts>>, choose a sound set
-or change the alert output.
+Open *Settings | Colors, Alerts & Filters* to configure highlights,
+audio alerts, and filters in one place. For quick mid-session changes,
+*Filters | Edit Filters, Colors & Alerts…* opens the same page and full
+audio alerts bar in a standalone dialog with an *Apply* button.
 
 The checkable items in the *Filters* menu update the active profile
 immediately. _WSJT-X_ imports each profile’s existing settings the first
-time you open it in this version. Use *Search rules* to find familiar
-entries such as *Blacklist*, *Whitelist*, *Always Pass* and *CQ in message*.
+time you open it in this version, including a one-time import of any
+saved `ignore.list` callsigns into *Hidden stations* (leaving
+`ignore.list` untouched on disk if you downgrade).
 
-Choose *All*, *Highlights*, *Alerts* or *Filters* to narrow the list.
-A list checkbox switches the whole rule on or off in every view.
-To silence a CQ alert while keeping its color, select *CQ in message*
-and turn off only its alert in the details.
+.What to notice
 
-image::colors.png[align="center",alt="Highlights view with CQ in message enabled and its audio alert off",width=900]
+image::colors.png[align="center",alt="Settings Colors, Alerts & Filters tab showing Audio Alerts bar, independent Color and Sound checkboxes on real decoded rows, Wanted lists, and DX Call/Grid controls",width=900]
+
+* Each built-in highlight category has independent *Color* and *Sound*
+  checkboxes on the same row, rendered in your decoded-text font and
+  active theme colors. You can silence a sound without losing its color
+  (for example, uncheck *Sound* on *CQ in message* while keeping *Color*
+  checked), or enable a sound without coloring rows (for example, check
+  *Sound* on *New Grid* while leaving *Color* unchecked).
+* Drag rows in the list—or use *Move Up* and *Move Down*—to set color
+  priority (the highest matching enabled row supplies the background and
+  text color). Click *Edit Color…* (or double-click a row) to set or
+  clear its foreground or background color. An unset color leaves that
+  channel available to a lower-priority rule, and the theme supplies
+  readable text when no rule sets a foreground.
+* Use *Color Presets* to apply a palette without changing enabled states
+  or priority order, or *Reset Colors* to restore *Default 1* or
+  *Default 2*. *Night (Red)* uses theme colors and disables RGB editing;
+  *System Contrast* suppresses rule highlight colors.
+* *Wanted list 1 (Orange)* and *Wanted list 2 (Blue)* provide separate
+  pasteable fields for callsigns, grids, and directional CQ terms (such
+  as `POTA`), callsign prefixes (add `+*+` after a one-letter prefix
+  such as `+K*+` to include compound prefixes), and 2- or 3-character
+  excluded prefixes (such as `KH6`). Each list has independent *Color*
+  and *Sound* checkboxes. If a legacy pattern uses unsupported syntax,
+  you can edit the original text; *Convert to structured fields* becomes
+  available when all entries can be represented.
+* *Selected DX Call & Grid* controls *Highlight DX Call*, *Highlight DX
+  Grid*, and the *DX Call* alert sound. *QSY message received* enables
+  the audio alert for incoming QSY messages.
+* Click the pointers at the bottom of *Colors, Alerts & Filters* to jump
+  directly to <<COLORS,*Logbook*>> (worked-before history, 73/RR73
+  highlighting, and LoTW users) or <<REFERENCE_DATABASES,*Advanced*>>
+  (`cty.dat`, `CALL3.TXT`, and *Best S+P*).
 
 include::settings-filters.adoc[]
 
-.Built-in highlights
-
-* Choose a foreground and background for each built-in row highlight. An
-  unset color leaves that channel available to a lower-priority rule, and the
-  theme supplies readable text when no rule sets a foreground. Use *Up*
-  and *Down* (or drag in the list) to set color priority, or use
-  *Manage | Built-in Color Presets* to apply a palette without changing enabled states
-  or priority order. *Night Red* uses theme colors and disables RGB editing;
-  *System Contrast* suppresses rule highlight colors.
-
-The orange and blue lists provide separate pasteable fields for callsigns,
-grids, and directional CQ terms (such as `POTA`), callsign prefixes (add `+*+`
-after a one-letter prefix such as `+K*+` to include compound prefixes), and
-2- or 3-character excluded prefixes (such as `KH6`). Both lists can highlight
-matches and play the Wanted alert independently. If a legacy pattern uses
-unsupported syntax, you can edit the original text. *Convert to structured
-fields* becomes available when all entries can be represented.
-
 include::settings-alerts.adoc[]
 
-.Custom rules
+.Advanced Rules (custom rules)
+
+Standard built-in highlights, alerts, and filters live on the *Colors,
+Alerts & Filters* page. Click *Advanced Rules…* at the bottom of the
+page to create custom rules that combine multiple conditions—such as
+band, SNR, worked or LoTW-confirmed history, distance, bearing,
+subdivisions, or watchlists. *Advanced Rules* holds only your custom
+rules.
+
+Click *New Rule* (or open its menu) to start from a template (*Highlight
+a decode*, *Play an alert*, *Hide from Band Activity*, or *Mark as
+Wanted in Call Roster*). Use *Search custom rules* to find rules by
+name, condition, or action (for example `hide`, `sound`, or `6m`).
 
 To highlight a new grid on 6 m and hear an alert only for signals at
-or above −15 dB, choose *New Rule* and name it *6m New Grid (Workable)*.
+or above −15 dB, choose *New Rule | Highlight a decode* and name it
+*6m New Grid (Workable)*.
 
 . Under *When*, choose *All conditions match*. Set *Receive band is* to *6m*.
 . Click *Add Condition*. Choose *Sender grid history*, *Not worked*,
@@ -61,7 +84,7 @@ a gold row and *Would play Wanted*. Switch to *CQ VE2XYZ FN35* at −21 dB.
 The signal is below the threshold, so this rule no longer applies.
 Other rules can still color the row.
 
-image::settings-6m-new-grid.png[align="center",alt="6 m rule for an unworked grid at −15 dB or stronger with a gold row and Wanted alert",width=900]
+image::settings-6m-new-grid.png[align="center",alt="Advanced Rules dialog with a 6 m rule for an unworked grid at −15 dB or stronger, gold row highlight, Wanted alert, and live preview",width=900]
 
 A *Highlight* action can color the *Whole decode row* or the *Sender
 callsign*. Click *Clear* for the foreground or background to let a
@@ -120,15 +143,16 @@ Custom whole-row colors override built-in row channels per channel, while
 built-in and custom callsign highlights overlay on top of the row base. A
 custom alert takes priority over the Wanted or DX Call sound at that dispatch
 point. A *Keep in Band Activity* action can override a lower-priority custom
-*Hide*. Built-in filter decisions still apply. Custom visibility actions affect
-*Band Activity* in normal operating activity, respect *BP*, and leave automatic
-station selection to the built-in filters. A custom *Hide* removes the row
-from *Band Activity*. Built-in alerts (such as CQ, My Call, and New DXCC)
-and custom alerts can still play for that decode. Built-in filters that
-reject the decode before it reaches the Band Activity display can prevent
-its built-in row alerts. Decode Rules supports the standard decoded-message
-modes and MSK144. JTTY,
-WSPR, and Echo use separate receive displays.
+*Hide*. Built-in filters and *Hidden stations* still apply.
+
+NOTE: A custom *Hide from Band Activity* rule only hides matching rows
+from *Band Activity* (and respects *BP*); audio alerts and automatic
+calling remain governed by built-in settings. To hide a station across
+all views, mute all of its audio alerts (including *My Call*), and skip
+it for automatic calling, add it to *Hidden stations* instead.
+
+Decode Rules supports the standard decoded-message modes and MSK144.
+JTTY, WSPR, and Echo use separate receive displays.
 
 Set *Cooldown* on a custom *Play alert* action to limit repeats for the full
 sender, grid, or DXCC on the receive band and mode. The interval starts when
@@ -138,32 +162,33 @@ Muted or rejected sounds, playback, and
 preview leave the interval untouched. Highlights and independently eligible built-in alerts
 can still apply while the custom sound is cooling down.
 
-Use *Preview* beside *Search rules* to show or hide the Band Activity preview.
+Use *Preview* beside *Search custom rules* to show or hide the Band Activity preview.
 In a short window the preview starts hidden to leave more room for editing.
 Settings and the Filters shortcut remember your choice separately.
 
 Select a built-in example or a recent decode, including hidden rows.
 The preview uses your decoded-text font and the same colors as *Band
-Activity*. It explains which rules took effect without playing sounds. Recent
-samples retain filtering by *Reduce false decodes* and routing to *Rx
-Frequency* at reception. A message hidden by *CQ only* in *Band Activity*
-can still trigger the *My Call* alert through *Rx Frequency*. For a hidden
-decode, enable *Show colors if visible* to inspect highlights without turning
-off filters. Click *OK* in Settings (or *Apply Rules* when opened from
-*Filters | Edit Filters, Colors & Alerts…*) to apply your changes.
+Activity*. It explains which built-in and custom rules took effect
+without playing sounds. Recent samples retain filtering by *Reduce false
+decodes* and routing to *Rx Frequency* at reception. A message hidden by
+*CQ only* in *Band Activity* can still trigger the *My Call* alert
+through *Rx Frequency*. For a hidden decode, enable *Show colors if
+visible* to inspect highlights without turning off filters. Click *OK*
+in Settings (or *Apply* when opened from *Filters | Edit Filters, Colors
+& Alerts…*) to apply your changes.
 
 .Recover an unreadable profile
 
 If _WSJT-X_ cannot save the initial conversion, it keeps using your older
 settings. Make the profile writable, then choose *Retry Migration* on
-the *Colors & Alerts* page.
+the *Colors, Alerts & Filters* page.
 
-If _WSJT-X_ cannot read the saved rules, open *Settings | Colors & Alerts* and
-choose *Rebuild from Older Settings…*. This immediately rebuilds the rules
-from the older settings still in the profile and preserves the unreadable data
-in that profile. Edits made after migration may be missing from the rebuilt
-rules. If the profile uses a newer format, open it with a version of _WSJT-X_
-that supports that format.
+If _WSJT-X_ cannot read the saved rules, open *Settings | Colors, Alerts
+& Filters* and choose *Rebuild from Older Settings…*. This immediately
+rebuilds the rules from the older settings still in the profile and
+preserves the unreadable data in that profile. Edits made after migration
+may be missing from the rebuilt rules. If the profile uses a newer
+format, open it with a version of _WSJT-X_ that supports that format.
 
 A restore from *File | Settings backup…* replaces the entire settings
 file on restart.

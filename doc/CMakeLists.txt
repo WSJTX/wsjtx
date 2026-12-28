@@ -109,6 +109,7 @@ set (UG_IMGS
   images/EME_Deep_2.png
   images/fast-graph-controls.png
   images/file-menu.png
+  images/filter-status-popup.png
   images/filters1.png
   images/filters2.png
   images/filters3.png
@@ -127,6 +128,7 @@ set (UG_IMGS
   images/ft4_waterfall.png
   images/ft8_decodes.png
   images/help-menu.png
+  images/hidden-stations.png
   images/livecq.png
   images/JT4F.png
   images/JT65B.png

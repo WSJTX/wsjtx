@@ -1,17 +1,19 @@
 [[AUDIO_ALERTS]]
 .Audio alerts
 
-To hear a sound when someone calls you, open *Settings | Colors & Alerts*.
+To hear a sound when someone calls you, open *Settings | Colors, Alerts
+& Filters* (or *Filters | Edit Filters, Colors & Alerts…*).
 
 . For *Alert output*, choose your computer’s speakers or headphones.
   Click *Test* to hear a short test message. If your radio has its own
   USB audio device, you do not need a second sound card.
-. Turn on *Enable Audio Alerts*. In the *Alerts* view, select *My Call
-  in message*. Under *Then*, check *Play My Call in message alert*.
+. Turn on *Enable Audio Alerts* and check the *Sound* box beside *My
+  Call in message*.
 
-Click *OK* to use the supplied sound, or continue below to use your own.
+Click *OK* (or *Apply*) to use the supplied sound, or continue below to
+use your own.
 
-image::settings-alerts.png[align="center",alt="Choose the alert output (1), enable the My Call sound (2) and open Edit sounds (3)",width=900]
+image::settings-alerts.png[align="center",alt="Choose the alert output (1), enable Audio Alerts and check the My Call Sound box (2), and open Edit sounds (3)",width=900]
 
 .To use your own alert sound
 
@@ -33,8 +35,10 @@ to hear other alerts. _WSJT-X_ saves a copy, so you can move the
 original file. To undo a replacement, select the alert and click
 *Restore Original*.
 
-*Preview* beside *Search rules* shows what a rule would do without
-playing a sound. You can set up rules with *Enable Audio Alerts* off.
+If you check a *Sound* box while *Enable Audio Alerts* is off, an inline
+banner reminds you to turn on *Enable Audio Alerts* above. In *Advanced
+Rules…*, *Preview* shows what rules would alert without playing a sound,
+so you can configure rules with *Enable Audio Alerts* off.
 
 .Alert output
 
@@ -70,7 +74,8 @@ _WSJT-X_. To switch permanently, select an installed voice and click *OK*.
 .Worked-before alerts
 
 Worked-before alerts use *Show DXCC, grid and worked-before status* from
-*Settings | General*. If your older settings omitted a highlight color,
-its alert remains available in the *Alerts* view. The CQ alert plays only
-on a parsed CQ. Signoffs can use the CQ row colors when *Highlight also
-messages with 73 or RR73* is enabled in *Logbook*.
+*Settings | General*. Each highlight row has independent *Color* and
+*Sound* checkboxes, so you can enable a sound without coloring the row.
+The CQ alert plays only on a parsed CQ. Signoffs can use the CQ row
+colors when *Highlight also messages with 73 or RR73* is enabled in
+*Logbook*.
