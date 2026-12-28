@@ -360,6 +360,9 @@ public:
   // The radio has no command to start its antenna tuner; nothing was sent.
   Q_SIGNAL void tunerUnavailable ();
 
+  // The radio answered the command to start its antenna tuner with a refusal.
+  Q_SIGNAL void tunerRefused ();
+
   // The receive and transmit antenna ports the radio reports for the slice, 1 up (0 unknown).
   Q_SIGNAL void antennasReported (int rx, int tx);
 

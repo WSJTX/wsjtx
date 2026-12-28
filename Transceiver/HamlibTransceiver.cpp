@@ -1891,8 +1891,13 @@ void HamlibTransceiver::do_tune (bool on)
           update_PTT (true); // we'll change the PTT button while we do this
           CAT_TRACE ("rig_vfo_opt RIG_VFO_OP_TUNE=" << on);
           // ptt button will stay lit if error message is displaye
-          m_->error_check(rig_vfo_op (m_->rig_.data (), RIG_VFO_CURR, RIG_OP_TUNE), "turning TUNE on");
+          auto const rc = rig_vfo_op (m_->rig_.data (), RIG_VFO_CURR, RIG_OP_TUNE);
+          // A refusal is not a connection failure: the radio may have no tuner installed, or may not
+          // be able to transmit now.
+          bool const refused = -RIG_ERJCTED == rc || -RIG_ENAVAIL == rc || -RIG_ENIMPL == rc;
+          if (!refused) m_->error_check (rc, "turning TUNE on");
           update_PTT (false);
+          if (refused) Q_EMIT tunerRefused ();
         }
     }
 #if 0

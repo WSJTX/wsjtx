@@ -1599,6 +1599,11 @@ MainWindow::MainWindow(QDir const& temp_directory,
              cancelRigTune ();
              showStatusWarning (tr ("Hamlib has no tuner command for this radio"));
            });
+  connect (&m_config, &Configuration::transceiverTunerRefused, this,
+           [this] {
+             cancelRigTune ();
+             showStatusWarning (tr ("The radio refused to start its tuner"));
+           });
   connect (&m_config, &Configuration::transceiver_TCImodActive, this, &MainWindow::tci_mod_active);
   connect(&m_config, &Configuration::continuousAudioAvailable, this,
           [this](JttyReceiveMailboxPtr mailbox) {
