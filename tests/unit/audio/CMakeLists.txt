@@ -58,6 +58,17 @@ add_executable (test_tx_audio_queue
 target_link_libraries (test_tx_audio_queue ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_tx_audio_queue test_tx_audio_queue)
 
+add_executable (test_rx_stream_conditioner
+  test_rx_stream_conditioner.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/RxStreamConditioner.cpp)
+target_link_libraries (test_rx_stream_conditioner
+  wsjt_fort_common ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
+target_include_directories (test_rx_stream_conditioner PRIVATE ${CMAKE_BINARY_DIR})
+wsjt_add_qt_test (test_rx_stream_conditioner test_rx_stream_conditioner)
+set_tests_properties (test_rx_stream_conditioner PROPERTIES
+  TIMEOUT 30 LABELS "receive-handoff")
+
 add_executable (test_audio_input_stream_descriptor
   test_audio_input_stream_descriptor.cpp
   ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
