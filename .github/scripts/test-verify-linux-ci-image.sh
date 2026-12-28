@@ -216,6 +216,13 @@ EOF
     echo "Expected a pre-streaming fallback image to omit the prepared prefix" >&2
     exit 1
   fi
+  printf 'hamlib_stream_commit=%040d\n' 1 >> "$manifest"
+  printf '%040d\n' 1 > "$stream_prefix/share/wsjtx-ci/hamlib-streaming-commit"
+  GITHUB_OUTPUT="$output" WSJTX_CI_IMAGE_PROFILE=normal-jammy run_verify true >/dev/null
+  if grep -q '^hamlib_stream_\(prefix\|commit\)=' "$output"; then
+    echo "Expected a fallback image with an older Hamlib pin to require a source build" >&2
+    exit 1
+  fi
 )
 
 tsan_config_dir="$fixture/tsan-config"
