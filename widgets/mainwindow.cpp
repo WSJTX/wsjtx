@@ -12993,6 +12993,8 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
             startPendingRigTune ();
           }
       }
+    else if (!m_closing && !blocked && !m_tx_inhibited)
+      showStatusWarning (tr ("The tuner cannot be started while the radio is transmitting"));
     ui->tuneButton->clearFocus();
   }
   if(ui->DX_Call_Button->hasFocus() && (event->button() & Qt::RightButton)) {  // DX_Call_Button
