@@ -4661,6 +4661,62 @@ private slots:
     QCOMPARE (lost.count (), 0);
   }
 
+  // The radio can still count the connection just closed when the rig is opened again.
+  void aRadioIqRigIsOpenedAgainAtTheClientLimit ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    auto& d = dialog ();
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = radio_iq_rig_;
+    d.radio_iq_open_retries_ = 0;
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+
+    // the radio has taken 11 s to let go, with an attempt every 3 s; leave a margin
+    int const limit = d.radio_iq_open_retry_limit;
+    QVERIFY (limit >= 5);
+    for (int i = 1; i <= limit; ++i)
+      {
+        d.rig_active_ = true;            // as if the rig were being opened
+        d.handle_transceiver_failure ("rig_open: SmartSDR err=0xf3000001");
+        QCOMPARE (failures.count (), 0);
+        QCOMPARE (d.radio_iq_open_retries_, i);
+        QVERIFY (!d.rig_active_);
+      }
+
+    // a radio that stays full is reported
+    d.rig_active_ = true;
+    d.handle_transceiver_failure ("rig_open: SmartSDR err=0xf3000001");
+    QCOMPARE (failures.count (), 1);
+    d.close_rig ();                      // drops the attempts still scheduled
+    d.radio_iq_open_retries_ = 0;
+  }
+
+  // The settings are opened while such an attempt is still to come, and cancelled once the rig is open.
+  void aCancelLeavesARadioIqRigThatWasOpenedAgainAlone ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    auto& d = dialog ();
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = radio_iq_rig_;
+    d.rig_active_ = false;
+    d.have_rig_ = false;                 // as exec () finds it
+    d.rig_changed_ = false;
+    d.recovery_manual_replacement_ = false;
+    d.radio_iq_closed_at_.start ();      // so that the open is put off and no rig is opened here
+
+    QVERIFY (d.open_rig (true, &d.opened_rig_params_));
+    QVERIFY (d.pending_rig_open_);
+    d.pending_rig_open_ = false;
+    d.rig_active_ = true;                // as if it had been opened
+    d.reject ();
+    QVERIFY (d.rig_active_);
+
+    d.radio_iq_closed_at_.invalidate ();
+    d.close_rig ();
+  }
+
   void aRecoveryThatClosesARadioIqRigIsAnnouncedAtEveryClose ()
   {
     if (!HamlibIqReceiver::supported ())
