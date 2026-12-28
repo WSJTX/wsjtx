@@ -27,27 +27,24 @@ namespace
 
   struct Fil4Probe
   {
-    qint16 * d2Base = nullptr;
+    static constexpr qint64 maxScratchFrames = 7 * 512;
+    qint16 * outputBase = nullptr;
     qint64 callCount = 0;
     qint64 invalidAlignmentCalls = 0;
     qint64 outOfBoundsCalls = 0;
-    qint64 maxEndOffset = 0;
-    qint64 lastOffset = -1;
+    qint64 maxOutputFrames = 0;
     qint32 lastInputFrames = 0;
     qint32 lastOutputFrames = 0;
-    bool trackD2Base = true;
 
-    void reset (bool trackBase = true)
+    void reset ()
     {
-      d2Base = nullptr;
+      outputBase = nullptr;
       callCount = 0;
       invalidAlignmentCalls = 0;
       outOfBoundsCalls = 0;
-      maxEndOffset = 0;
-      lastOffset = -1;
+      maxOutputFrames = 0;
       lastInputFrames = 0;
       lastOutputFrames = 0;
-      trackD2Base = trackBase;
     }
   };
 
@@ -100,30 +97,15 @@ extern "C" void fil4_state_ (qint16 * id1, qint32 * n1, qint16 * id2, qint32 * n
   *n2 = outputFrames;
   g_fil4Probe.lastInputFrames = inputFrames;
   g_fil4Probe.lastOutputFrames = outputFrames;
+  if (outputFrames > g_fil4Probe.maxOutputFrames)
+    g_fil4Probe.maxOutputFrames = outputFrames;
 
-  if (g_fil4Probe.trackD2Base)
+  if (!g_fil4Probe.outputBase)
+    g_fil4Probe.outputBase = id2;
+  if (id2 != g_fil4Probe.outputBase || outputFrames > Fil4Probe::maxScratchFrames)
     {
-      if (!g_fil4Probe.d2Base)
-        g_fil4Probe.d2Base = id2;
-      auto const offset = static_cast<qint64> (id2 - g_fil4Probe.d2Base);
-      g_fil4Probe.lastOffset = offset;
-      auto const endOffset = offset + outputFrames;
-      if (endOffset > g_fil4Probe.maxEndOffset)
-        g_fil4Probe.maxEndOffset = endOffset;
-      if (offset < 0 || endOffset > d2Capacity)
-        {
-          ++g_fil4Probe.outOfBoundsCalls;
-          // Clamp actual writes to valid d2 bounds so baseline reproduction
-          // fails via probe assertions instead of corrupting adjacent fields.
-          auto const safeStart = std::max<qint64> (0, offset);
-          auto const safeEnd = std::min<qint64> (d2Capacity, endOffset);
-          for (qint64 pos = safeStart; pos < safeEnd; ++pos)
-            {
-              auto const i = pos - offset;
-              id2[i] = id1[4 * i];
-            }
-          return;
-        }
+      ++g_fil4Probe.outOfBoundsCalls;
+      return;
     }
 
   for (qint32 i = 0; i < outputFrames; ++i)
@@ -171,15 +153,15 @@ private Q_SLOTS:
 
     QCOMPARE (g_fil4Probe.invalidAlignmentCalls, qint64 {0});
     QCOMPARE (g_fil4Probe.outOfBoundsCalls, qint64 {0});
-    QCOMPARE (g_fil4Probe.lastOffset, static_cast<qint64> (blockSize));
     QCOMPARE (g_fil4Probe.lastOutputFrames, qint32 {16});
-    QCOMPARE (g_fil4Probe.maxEndOffset, frameLimit);
+    QVERIFY (g_fil4Probe.maxOutputFrames <= Fil4Probe::maxScratchFrames);
     QCOMPARE (emptyBlocks, 0);
     QCOMPARE (maxEnd, frameLimit);
     QCOMPARE (received->params.kin, static_cast<int> (frameLimit));
     QCOMPARE (received->d2[blockSize - 1], short {1111});
     QCOMPARE (received->d2[blockSize], short {2222});
     QCOMPARE (received->d2[frameLimit - 1], short {2222});
+    QCOMPARE (received->d2[frameLimit], short {0});
   }
 
   void processBufferedFrames_clamps_at_d2_capacity ()
@@ -219,8 +201,7 @@ private Q_SLOTS:
 
     QCOMPARE (g_fil4Probe.invalidAlignmentCalls, qint64 {0});
     QCOMPARE (g_fil4Probe.outOfBoundsCalls, qint64 {0});
-    QCOMPARE (g_fil4Probe.maxEndOffset, d2Capacity);
-    QCOMPARE (g_fil4Probe.lastOffset, fullFrames);
+    QVERIFY (g_fil4Probe.maxOutputFrames <= Fil4Probe::maxScratchFrames);
     QCOMPARE (g_fil4Probe.lastOutputFrames, static_cast<qint32> (tailFrames));
     QCOMPARE (emptyBlocks, 0);
     QVERIFY (contiguous);
@@ -292,7 +273,7 @@ private Q_SLOTS:
 
     QCOMPARE (g_fil4Probe.invalidAlignmentCalls, qint64 {0});
     QCOMPARE (g_fil4Probe.outOfBoundsCalls, qint64 {0});
-    QCOMPARE (g_fil4Probe.maxEndOffset, d2Capacity);
+    QVERIFY (g_fil4Probe.maxOutputFrames <= Fil4Probe::maxScratchFrames);
     QCOMPARE (emptyBlocks, 0);
     QVERIFY (contiguous);
     QCOMPARE (maxEnd, d2Capacity);
@@ -302,12 +283,16 @@ private Q_SLOTS:
     QCOMPARE (lastBlock->samples.front (), short {4004});
     QCOMPARE (lastBlock->samples.back (), short {4004});
 
-    // Further overflow writes must not invoke fil4_state_ or emit empty blocks.
-    auto const callsBefore = g_fil4Probe.callCount;
+    // Further overflow writes must not emit blocks, advance past d2Capacity,
+    // or corrupt the final accepted block.
+    auto const finalBlock = lastBlock;
     QVERIFY (writeRepeatedSamples (detector, static_cast<qint64> (blockSize) * 4, 6006));
-    QCOMPARE (g_fil4Probe.callCount, callsBefore);
+    QCOMPARE (g_fil4Probe.invalidAlignmentCalls, qint64 {0});
+    QCOMPARE (g_fil4Probe.outOfBoundsCalls, qint64 {0});
     QCOMPARE (emptyBlocks, 0);
     QCOMPARE (maxEnd, d2Capacity);
+    QVERIFY (lastBlock == finalBlock);
+    QCOMPARE (lastBlock->samples.back (), short {4004});
   }
 
   void writeData_downsampled_partial_tail_overflow ()
@@ -344,7 +329,7 @@ private Q_SLOTS:
 
     QCOMPARE (g_fil4Probe.invalidAlignmentCalls, qint64 {0});
     QCOMPARE (g_fil4Probe.outOfBoundsCalls, qint64 {0});
-    QCOMPARE (g_fil4Probe.maxEndOffset, d2Capacity);
+    QVERIFY (g_fil4Probe.maxOutputFrames <= Fil4Probe::maxScratchFrames);
     QCOMPARE (emptyBlocks, 0);
     QVERIFY (contiguous);
     QCOMPARE (maxEnd, d2Capacity);
@@ -355,10 +340,14 @@ private Q_SLOTS:
     QCOMPARE (lastBlock->samples.front (), short {2345});
     QCOMPARE (lastBlock->samples.back (), short {2345});
 
-    auto const callsBefore = g_fil4Probe.callCount;
+    auto const finalBlock = lastBlock;
     QVERIFY (writeRepeatedSamples (detector, static_cast<qint64> (blockSize) * 4, 4567));
-    QCOMPARE (g_fil4Probe.callCount, callsBefore);
+    QCOMPARE (g_fil4Probe.invalidAlignmentCalls, qint64 {0});
+    QCOMPARE (g_fil4Probe.outOfBoundsCalls, qint64 {0});
     QCOMPARE (emptyBlocks, 0);
+    QCOMPARE (maxEnd, d2Capacity);
+    QVERIFY (lastBlock == finalBlock);
+    QCOMPARE (lastBlock->samples.back (), short {2345});
   }
 
   void writeData_native_rate_exact_end_and_overflow ()
@@ -439,7 +428,8 @@ private Q_SLOTS:
     QVERIFY (writeRepeatedSamples (detector, fullFrames, 555, blockSize * 64));
     QCOMPARE (maxEnd, fullFrames);
 
-    // Cross d2Capacity inside a single block write; extra samples are dropped.
+    // Cross d2Capacity inside a single block write; extra samples are dropped
+    // and the final tail up to d2Capacity is clamped cleanly.
     std::vector<short> tailAndOverflow (blockSize, 666);
     std::fill (tailAndOverflow.begin () + tailFrames, tailAndOverflow.end (), 777);
     auto const bytes = static_cast<qint64> (tailAndOverflow.size () * sizeof (short));
@@ -447,13 +437,14 @@ private Q_SLOTS:
               bytes);
 
     auto const emissionsAfterTail = emissions;
-    QCOMPARE (maxEnd, fullFrames);
+    QCOMPARE (maxEnd, d2Capacity);
 
     // Additional overflow writes at full capacity must not emit or corrupt tail.
     QVERIFY (writeRepeatedSamples (detector, blockSize * 2, 888));
     QCOMPARE (emissions, emissionsAfterTail);
 
     detector.flushBufferedFrames (d2Capacity + 1000);
+    QCOMPARE (emissions, emissionsAfterTail);
     QCOMPARE (emptyBlocks, 0);
     QVERIFY (contiguous);
     QCOMPARE (maxEnd, d2Capacity);
@@ -467,7 +458,7 @@ private Q_SLOTS:
 
   void continuous_jtty_path_preserved_after_timed_capacity ()
   {
-    g_fil4Probe.reset (false);
+    g_fil4Probe.reset ();
     Detector detector {12000, capacityPeriodSeconds, 1};
     detector.setBlockSize (256);
     QVERIFY (detector.initialize (QIODevice::WriteOnly, AudioDevice::Mono));
@@ -564,7 +555,7 @@ private Q_SLOTS:
     QVERIFY (g_fil4Probe.callCount > 0);
     QCOMPARE (g_fil4Probe.invalidAlignmentCalls, qint64 {0});
     QCOMPARE (g_fil4Probe.outOfBoundsCalls, qint64 {0});
-    QCOMPARE (g_fil4Probe.maxEndOffset, d2Capacity);
+    QVERIFY (g_fil4Probe.maxOutputFrames <= Fil4Probe::maxScratchFrames);
     QCOMPARE (emptyBlocks, 0);
     QVERIFY (contiguous);
     QCOMPARE (maxEnd, d2Capacity);

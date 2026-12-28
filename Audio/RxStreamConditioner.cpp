@@ -450,11 +450,11 @@ void RxStreamConditioner::setRecoveryPolicy (RxStreamRecoveryPolicy policy,
   recoveryBoundaryUtcMs_ = 0;
 }
 
-void RxStreamConditioner::setBlockSize (unsigned n, bool inputBlocked,
-                                        bool resetPositioned,
-                                        RxStreamSink& sink)
+bool RxStreamConditioner::setBlockSize (unsigned n, bool inputBlocked,
+                                       bool resetPositioned,
+                                       RxStreamSink& sink)
 {
-  if (!n || n > max_block_size || n == blockSize_) return;
+  if (!n || n > max_block_size || n == blockSize_) return false;
   endSession (RxStreamReason::SourceChanged, inputBlocked, sink);
   recoveryBoundaryUtcMs_ = 0;
   bool const restarted = resetPositioned && positionedStarted_;
@@ -481,6 +481,7 @@ void RxStreamConditioner::setBlockSize (unsigned n, bool inputBlocked,
       discardPartialBuffer (sink, RxStreamReason::SourceChanged);
     }
   blockSize_ = n;
+  return restarted;
 }
 
 void RxStreamConditioner::setContextToken (quint64 contextToken,

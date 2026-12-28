@@ -52,7 +52,8 @@ public:
   void setGapPolicy (RxStreamGapPolicy policy) noexcept { gapPolicy_ = policy; }
   void setRecoveryPolicy (RxStreamRecoveryPolicy policy, bool discardPending,
                           bool inputBlocked, RxStreamSink& sink);
-  void setBlockSize (unsigned n, bool inputBlocked, bool resetPositioned,
+  // Returns whether positioned state was reset after ending the outgoing session.
+  bool setBlockSize (unsigned n, bool inputBlocked, bool resetPositioned,
                      RxStreamSink& sink);
   void setContextToken (quint64 contextToken, bool inputBlocked,
                         RxStreamSink& sink);

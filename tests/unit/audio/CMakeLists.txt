@@ -75,6 +75,7 @@ add_executable (test_audio_input_stream_descriptor
   ${CMAKE_SOURCE_DIR}/Audio/AudioInputSource.hpp
   ${CMAKE_SOURCE_DIR}/Audio/FixtureAudioInput.cpp
   ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/RxStreamConditioner.cpp
   ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
 target_link_libraries (test_audio_input_stream_descriptor
   wsjt_qtmm ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
@@ -85,6 +86,7 @@ add_executable (test_detector_d2_capacity
   test_detector_d2_capacity.cpp
   ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
   ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/RxStreamConditioner.cpp
   ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
 target_link_libraries (test_detector_d2_capacity
   ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
@@ -150,6 +152,7 @@ add_executable (test_receive_audio_handoff
   receive_reference_probe.f90
   ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
   ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/RxStreamConditioner.cpp
   ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
 target_link_libraries (test_receive_audio_handoff
   wsjt_fort_common ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
@@ -160,6 +163,7 @@ set (receive_handoff_scenarios
     arrival_backlog_keeps_counted_positions
     arrival_stall_waits_for_counted_catchup
     arrival_catchup_discards_uncertain_pending_audio
+    arrival_catchup_setting_changes
     arrival_catchup_context_cancellation_does_not_compress_time
     arrival_catchup_repeated_stall_preserves_accepted_prefix
     arrival_continuous_catchup_preserves_segment
@@ -245,6 +249,7 @@ add_executable (test_fast_decode_ownership
   ${CMAKE_SOURCE_DIR}/FastDecode.cpp
   ${CMAKE_SOURCE_DIR}/Audio/AudioDevice.cpp
   ${CMAKE_SOURCE_DIR}/DecDataMutex.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/RxStreamConditioner.cpp
   ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp)
 target_link_libraries (test_fast_decode_ownership
   wsjt_fort_common ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
@@ -355,6 +360,7 @@ endif ()
 
 add_executable (test_hamlib_audio_input
   test_hamlib_audio_input.cpp
+  ${CMAKE_SOURCE_DIR}/Audio/RxStreamConditioner.cpp
   ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp)
 target_link_libraries (test_hamlib_audio_input
@@ -371,6 +377,7 @@ set_tests_properties (test_hamlib_audio_input PROPERTIES TIMEOUT 90)
 if (HAVE_HAMLIB_STREAM_API)
   add_executable (test_hamlib_audio_decode
     test_hamlib_audio_decode.cpp
+    ${CMAKE_SOURCE_DIR}/Audio/RxStreamConditioner.cpp
     ${CMAKE_SOURCE_DIR}/Detector/Detector.cpp
     ${CMAKE_SOURCE_DIR}/Logger.cpp)
   target_link_libraries (test_hamlib_audio_decode
