@@ -18,6 +18,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
        mtd_refresh_candidate
   use decode_completion_module, only : write_decode_progress
   use ft8_symbol_spectrum, only : ft8_symbol_spectra
+  use ft8var_frequency_rotation, only : apply_fine_frequency_rotation,fine_step_hz
   use ft8_bit_metrics, only : ft8_bit_marginals
   use ft8_fft32, only : fft32_first_eight
   use ft8var_waveform_generator, only : gen_ft8wavevar_samples
@@ -47,7 +48,8 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
        csymb(32),cs(0:7,79),csymbf(0:7),csymbr(0:7),csr(0:7,79),csig(32),z1,    &
        csymb256(256),cstmp2(0:7,79),csold(0:7,79),cscs(0:7,79)
   complex, allocatable :: csig0(:)
-  real a(5),s8(0:7,79),s82(0:7,79),s2(0:511),sp(0:7),s81(0:7),snrsync(21),        &
+  integer :: frequency_step,best_step
+  real s8(0:7,79),s82(0:7,79),s2(0:511),sp(0:7),s81(0:7),snrsync(21),        &
        syncw(7),sumkw(7),scoreratiow(7),s256(0:8),s2563(0:26),                   &
        syncavpart(3)
   real bmeta(174),bmetb(174),bmetc(174),bmetd(174)
@@ -101,7 +103,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
   max_iterations=30
   nharderrors=-1
   nbadcrc=1
-  delfbest=0.
+  best_step=0
   ibest=0
   dfqso=500.
   rrxdt=0.5
@@ -239,23 +241,21 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
      do ifr=-5,5
         if(iqso.eq.1 .or. iqso.eq.4) then
            ctwk=ctwkw(kstep,:)
-           delf=ifr*0.5 ! Search over +/- 2.5 Hz
+           frequency_step=2*ifr ! Search over +/- 2.5 Hz
         else
            ctwk=ctwkn(kstep,:)
-           delf=ifr*0.25 ! Search over +/- 1.25 Hz
+           frequency_step=ifr ! Search over +/- 1.25 Hz
         endif
         call sync8dvar(cd0,i0,ctwk,1,sync,ipass,lastsync,iqso,lcq,lcallsstd,lcqcand)
         if(sync.gt.smax) then
            smax=sync
-           delfbest=delf
+           best_step=frequency_step
         endif
         kstep=kstep+1
      enddo
-     a=0.0
-     a(1)=-delfbest
-     call twkfreq1var(cd0,-800,3199,4000,fs2,a,cd0)
+     call apply_fine_frequency_rotation(cd0(0:3199),best_step)
      xdt=xdt2
-     f1=f10+delfbest                           !Improved estimate of DF
+     f1=f10+best_step*fine_step_hz             !Improved estimate of DF
      dfqso=abs(nfqso-f1)
      lastsync=.true.
      call sync8dvar(cd0,i0,ctwk,2,sync,ipass,lastsync,iqso,lcq,lcallsstd,lcqcand)

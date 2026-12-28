@@ -4,6 +4,7 @@ subroutine cwfilter(first,knowledge,render_legacy)
   use ft8_codec_context, only: get_ft8_codec_state
   use ft8var_codec_context, only: genft8sdvar_for_state
 
+  use ft8var_frequency_rotation, only: prepare_fine_frequency_rotation
   use ft8_mod1, only : windowc1,windowx,pivalue,facx,mcq,m73,mrrr,one,twopi,facc1,dt,csync,idtone25,csynccq, &
                        idtone25_valid, &
                        NFILT1,endcorr,window1_sum,ctwkw,ctwkn,ctwk256
@@ -58,6 +59,7 @@ subroutine cwfilter(first,knowledge,render_legacy)
     facc1=0.01/sqrt(61440.) ! 1.0/sqrt(192000.*3200.) NFFT1*NFFT2
 
     if(.not.process_initialized) then
+      call prepare_fine_frequency_rotation(twopi)
       mcq=2*mcq-1
       mrrr=2*mrrr-1
       m73=2*m73-1
