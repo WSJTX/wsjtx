@@ -157,12 +157,12 @@ contains
           if(n.lt.15) then
             do t=1,width
               signal_cq(t)=signal_cq(t)+s(lo+t-1,k)
-              baseline_cq(t)=baseline_cq(t)+tile_baseline(t,k)-s(lo+t-1,k+1)
+              baseline_cq(t)=baseline_cq(t)+tile_baseline(t,k)-s(lo+t-1+1,k)
             enddo
           else
             do t=1,width
               signal_cq(t)=signal_cq(t)+s(lo+t-1+2,k)
-              baseline_cq(t)=baseline_cq(t)+tile_baseline(t,k)-s(lo+t-1,k+3)
+              baseline_cq(t)=baseline_cq(t)+tile_baseline(t,k)-s(lo+t-1+3,k)
             enddo
           endif
         endif

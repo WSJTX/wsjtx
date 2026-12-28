@@ -226,12 +226,12 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
           if(n.lt.15) then
             do i=iaw,ibw
               signal_cq(i)=signal_cq(i)+s(i,k)
-              baseline_cq(i)=baseline_cq(i)+baseline(i,k)-s(i,k+1)
+              baseline_cq(i)=baseline_cq(i)+baseline(i,k)-s(i+1,k)
             enddo
           else
             do i=iaw,ibw
               signal_cq(i)=signal_cq(i)+s(i+2,k)
-              baseline_cq(i)=baseline_cq(i)+baseline(i,k)-s(i,k+3)
+              baseline_cq(i)=baseline_cq(i)+baseline(i,k)-s(i+3,k)
             enddo
           endif
         endif
