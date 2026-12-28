@@ -58,6 +58,8 @@ dec_data_t& dec_data = test_dec_data;
 int volatile itone[tone_buffer_size] {};
 int volatile icw[tone_buffer_size] {};
 
+extern bool play_MyCall;
+
 float gran ()
 {
   return 0.0f;
@@ -2303,6 +2305,51 @@ private slots:
     QVERIFY (!formatted.text.contains ("Alaska"));
     QVERIFY (formatted.text.contains ("CO"));
     QVERIFY (formatted.text.contains ("[1234 km]"));
+  }
+
+  void hiddenStationMutesMyCallAlerts ()
+  {
+    configuration_.reset ();
+    settings_.reset (new QSettings {directory_.filePath ("settings.ini"), QSettings::IniFormat});
+    settings_->clear ();
+    settings_->setValue ("Configuration/alert_Enabled", true);
+    settings_->setValue ("Configuration/alert_MyCall", true);
+    settings_->setValue ("Configuration/alert_CQ", true);
+    settings_->sync ();
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
+    LogBook logbook {&configuration_->history_settings ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+
+    DecodedText const caller {"073000 -10  0.3 1500 ~  K1ABC K8WNT -10"};
+    DecodeClassification facts;
+    facts.sender = "K8WNT";
+    facts.addHighlights (false);
+    DisplayText::FormatDecodeRowOptions opts;
+    opts.my_call = "K1ABC";
+    opts.mode = "FT8";
+    auto const formatted = DisplayText::formatDecodedRow (configuration_.get (), caller, facts, logbook, opts);
+
+    auto const my_name = DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::MyCall);
+    // Ordinary runtime mute (e.g. worked-today skip) keeps My Call audible.
+    auto const ordinary_preview = DisplayText::previewDecodeAlerts (
+      configuration_->builtin_decode_rules (), caller, facts, {&formatted}, false, true, false);
+    QVERIFY (ordinary_preview.queued.contains (my_name));
+    play_MyCall = false;
+    QVERIFY (display.displayDecodedText (caller, "K1ABC", "FT8", false, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, {}, true,
+                                         &facts, true, {}, true, {}, false));
+    QVERIFY (play_MyCall);
+
+    // Hidden station mutes all alerts including My Call.
+    auto const hidden_preview = DisplayText::previewDecodeAlerts (
+      configuration_->builtin_decode_rules (), caller, facts, {&formatted}, false, true, true);
+    QVERIFY (!hidden_preview.queued.contains (my_name));
+    play_MyCall = false;
+    QVERIFY (display.displayDecodedText (caller, "K1ABC", "FT8", false, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, {}, true,
+                                         &facts, true, {}, true, {}, true));
+    QVERIFY (!play_MyCall);
   }
 };
 

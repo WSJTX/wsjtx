@@ -410,6 +410,8 @@ bool BestSPApplicationTestController::startRequest (quint64 frequency, QString c
   window_->ui->actionIgnoreB4->setChecked (false);
   window_->ui->actionIgnoreIgnored->setChecked (false);
   ignoreList.clear ();
+  window_->m_config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+  window_->m_config.set_decode_rule_menu_switch ("ShowHiddenCallers", false);
   window_->ui->respondComboBox->setCurrentIndex (
     window_->ui->respondComboBox->findData (static_cast<int> (AutoRespondPolicy::None)));
   window_->ui->cbBypass->setChecked (false);
@@ -490,15 +492,12 @@ bool BestSPApplicationTestController::run ()
     if (!startRequest (14080000, "Keep callers visible with explicit display exclusions")) return false;
     auto& config = window_->m_config;
     auto * pane = window_->bandActivityDisplay ();
-    auto * ignore_action = window_->ui->actionHideIgnored;
     auto * cq_only = window_->ui->cbCQonly;
-    auto const ignored_before = ignore_action->isChecked ();
     auto const cq_only_before = cq_only->isChecked ();
-    auto const previous_ignore_list = ignoreList;
     auto restore = qScopeGuard ([&] {
-      if (ignore_action->isChecked () != ignored_before) ignore_action->trigger ();
       cq_only->setChecked (cq_only_before);
-      ignoreList = previous_ignore_list;
+      config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+      config.set_decode_rule_menu_switch ("ShowHiddenCallers", false);
       config.set_decode_rule_menu_switch ("KeepCallersVisible", false);
       config.set_decode_rule_menu_switch ("Whitelisted", false);
       config.set_decode_rule_menu_switch ("FiltersForWaitAndPounceOnly", false);
@@ -506,7 +505,7 @@ bool BestSPApplicationTestController::run ()
     if (!require (config.set_decode_rule_menu_switch ("KeepCallersVisible", true),
                   "Could not enable caller visibility.")) return false;
     cq_only->setChecked (true);
-    auto check_caller = [&] (QString const& payload, bool visible) {
+    auto check_caller = [&] (QString const& payload, bool visible, bool expect_keep_caller = true) {
       pane->clear ();
       if (!record (payload)) return false;
       auto const samples = window_->decodeRuleSamples ();
@@ -514,7 +513,7 @@ bool BestSPApplicationTestController::run ()
       auto const preview = window_->previewBuiltinDecodeRules (config.builtin_decode_rules (), samples.first ());
       auto const sender_and_exchange = payload.section (QLatin1Char (' '), 1);
       return require (pane->toPlainText ().contains (sender_and_exchange) == visible
-                        && preview.keeps_caller_visible == visible
+                        && preview.keeps_caller_visible == (visible && expect_keep_caller)
                         && preview.hides_band_activity != visible
                         && preview.filters_automatic_selection,
                       QString {"Live or preview caller visibility disagreed for %1."}.arg (payload));
@@ -534,11 +533,18 @@ bool BestSPApplicationTestController::run ()
         || !check_caller ("K1ABC JA2BAD -10", false)
         || !check_caller ("<...> VE3ABC R-10", false)) return false;
 
-    ignoreList = "VE3ABC,";
-    if (!ignore_action->isChecked ()) ignore_action->trigger ();
+    // Hidden stations stay hidden even when calling us unless ShowHiddenCallers is enabled.
+    config.mutate_hidden_stations ([] (auto& list) {
+      list = {DecodeRules::HiddenStationEntry {QStringLiteral ("VE3ABC"), false, true}};
+    });
     if (!check_caller ("K1ABC VE3ABC R-10", false)) return false;
+    if (!require (config.set_decode_rule_menu_switch ("ShowHiddenCallers", true),
+                  "Could not enable ShowHiddenCallers.")) return false;
+    if (!check_caller ("K1ABC VE3ABC R-09", true, true)) return false;
+    if (!require (config.set_decode_rule_menu_switch ("ShowHiddenCallers", false),
+                  "Could not disable ShowHiddenCallers.")) return false;
 
-    ignoreList.clear ();
+    config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
     if (!require (config.set_decode_rule_menu_switch ("Whitelisted", true),
                   "Could not enable the whitelist.")) return false;
     if (!check_caller ("K1ABC VE3ABC -11", false)) return false;
@@ -677,7 +683,7 @@ bool BestSPApplicationTestController::workedTodaySelections ()
           auto const& rules = config.builtin_decode_rules ();
           auto const preview = window_->previewBuiltinDecodeRules (rules, samples.first ());
           bool const hidden = !ignore && !bypass;
-          bool const excluded = ignore || hidden;
+          bool const excluded = true;
           if (!require (pane->toPlainText ().contains ("CQ JA1ABC PM95") == !hidden
                         && preview.hides_band_activity == hidden
                         && preview.filters_automatic_selection == excluded,
@@ -1738,10 +1744,12 @@ bool BestSPApplicationTestController::contextAndReplyPaths ()
                 "Completion selected a station from an obsolete operating context.")) return false;
   std::cerr << "WSJT-X Best S+P integration: " << scenario_.toStdString () << " passed" << std::endl;
 
-  if (!startRequest (1000000, "unknown-band ignored call stays ineligible")) return false;
-  window_->ui->actionIgnoreIgnored->setChecked (true);
-  ignoreList = "JA1ABC,";
+  if (!startRequest (1000000, "unknown-band hidden call stays ineligible")) return false;
+  window_->m_config.mutate_hidden_stations ([] (auto& list) {
+    list = {DecodeRules::HiddenStationEntry {QStringLiteral ("JA1ABC"), false, true}};
+  });
   if (!record ("CQ JA1ABC PM95") || !complete ({})) return false;
+  window_->m_config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
 
   if (!startRequest (14080000, "rearming retains all in-flight observations")
       || !record ("CQ W1AW FN31")) return false;

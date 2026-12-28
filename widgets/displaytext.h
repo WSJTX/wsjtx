@@ -85,7 +85,8 @@ public:
                                                   DecodedText const& decodedText,
                                                   DecodeClassification const& classification,
                                                   std::initializer_list<FormattedDecodeRow const *> panes,
-                                                  bool displayDXCCEntity, bool muted);
+                                                  bool displayDXCCEntity, bool muted,
+                                                  bool muteMyCall = false);
 
   bool displayDecodedText(DecodedText const& decodedText, QString const& myCall, QString const& mode,
                           bool displayDXCCEntity, LogBook const& logBook,
@@ -94,7 +95,7 @@ public:
                           int points=-99, QString distance = "", bool alertsMuted=false,
                           DecodeClassification const * classification = nullptr, bool showRow = true,
                           StateColors const& customRowColors = {}, bool queueAlerts = true,
-                          std::function<void()> const& beforeRow = {});
+                          std::function<void()> const& beforeRow = {}, bool muteMyCall = false);
   void displayTransmittedText(QString text, QString modeTx, qint32 txFreq, bool bFastMode,
                               double TRperiod, bool bSuperfox);
   void displayQSY(QString text);

@@ -1848,6 +1848,7 @@ HighlightingRules::HighlightingRuleItems const& Configuration::highlighting_rule
 DecodeRules::PolicySet const * Configuration::decode_rule_policy () const {return m_->decode_rule_profile_.custom.policy.get ();}
 bool Configuration::decode_rule_filters_enabled () const {return m_->decode_rule_profile_.custom.filters_enabled;}
 DecodeRules::BuiltinRuleSettings const& Configuration::builtin_decode_rules () const {return m_->decode_rule_profile_.builtins;}
+int Configuration::imported_paused_ignore_entries () const {return m_->decode_rule_profile_.imported_paused_ignore_entries;}
 bool Configuration::unified_decode_rules_available () const {return m_->decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid;}
 void Configuration::select_decode_rules_page ()
 {
@@ -1908,6 +1909,42 @@ bool Configuration::set_decode_rule_menu_switch (QString const& key, bool enable
       if (!DecodeRules::save_decode_rule_profile (*m_->settings_, current.custom.rules, builtins)) return false;
     }
   current.builtins.options.insert (key, enabled);
+  Q_EMIT decode_rules_changed ();
+  return true;
+}
+
+bool Configuration::set_worked_filter_mode (QString const& hide_key, QString const& skip_key, bool hide, bool skip)
+{
+  if (m_->direct_rule_editor_active_ || m_->isVisible ()) return false;
+  auto& current = m_->decode_rule_profile_;
+  auto builtins = current.builtins;
+  if (builtins.options.value (hide_key).userType () != QMetaType::Bool
+      || builtins.options.value (skip_key).userType () != QMetaType::Bool)
+    return false;
+  if (builtins.enabled (hide_key) == hide && builtins.enabled (skip_key) == skip) return true;
+  if (!unified_decode_rules_available ())
+    {
+      if (!set_decode_rule_menu_switch (hide_key, hide)) return false;
+      return set_decode_rule_menu_switch (skip_key, skip);
+    }
+  builtins.options.insert (hide_key, hide);
+  builtins.options.insert (skip_key, skip);
+  if (!DecodeRules::save_decode_rule_profile (*m_->settings_, current.custom.rules, builtins)) return false;
+  current.builtins = std::move (builtins);
+  Q_EMIT decode_rules_changed ();
+  return true;
+}
+
+bool Configuration::mutate_hidden_stations (std::function<void (QList<DecodeRules::HiddenStationEntry>&)> mutator)
+{
+  if (!mutator || m_->direct_rule_editor_active_ || m_->isVisible () || !unified_decode_rules_available ())
+    return false;
+  auto& current = m_->decode_rule_profile_;
+  auto builtins = current.builtins;
+  mutator (builtins.hidden_stations);
+  if (builtins.hidden_stations == current.builtins.hidden_stations) return true;
+  if (!DecodeRules::save_decode_rule_profile (*m_->settings_, current.custom.rules, builtins)) return false;
+  current.builtins = std::move (builtins);
   Q_EMIT decode_rules_changed ();
   return true;
 }
@@ -4088,7 +4125,8 @@ Configuration::InterfaceTheme Configuration::impl::selected_interface_theme () c
 void Configuration::impl::read_settings ()
 {
   interface_theme_ = Configuration::read_interface_theme (*settings_);
-  decode_rule_profile_ = DecodeRules::load_decode_rule_profile (*settings_);
+  decode_rule_profile_ = DecodeRules::load_decode_rule_profile (
+    *settings_, writeable_data_dir_.absoluteFilePath (QStringLiteral ("ignore.list")));
   history_settings_.load (*settings_, {writeable_data_dir_, data_dir_});
   station_identity_.load (*settings_);
   logging_preferences_.load (*settings_);
@@ -5819,7 +5857,8 @@ void Configuration::impl::recover_decode_rules ()
 {
   if (decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::MigrationPending)
     {
-      auto profile = DecodeRules::load_decode_rule_profile (*settings_);
+      auto profile = DecodeRules::load_decode_rule_profile (
+        *settings_, writeable_data_dir_.absoluteFilePath (QStringLiteral ("ignore.list")));
       if (profile.status == DecodeRules::RuleSettingsStatus::MigrationPending)
         {
           MessageBox::warning_message (this, tr ("Could not migrate decode rules"),
@@ -5827,6 +5866,7 @@ void Configuration::impl::recover_decode_rules ()
           return;
         }
       decode_rule_profile_.status = profile.status;
+      decode_rule_profile_.imported_paused_ignore_entries = profile.imported_paused_ignore_entries;
       apply_decode_rules (std::move (profile.custom), profile.builtins);
       return;
     }
@@ -5838,7 +5878,8 @@ void Configuration::impl::recover_decode_rules ()
             "The rebuild takes effect immediately."),
         {}, MessageBox::Yes | MessageBox::No, MessageBox::No))
     return;
-  auto recovered = DecodeRules::recover_decode_rule_profile (*settings_);
+  auto recovered = DecodeRules::recover_decode_rule_profile (
+    *settings_, writeable_data_dir_.absoluteFilePath (QStringLiteral ("ignore.list")));
   if (!recovered)
     {
       MessageBox::warning_message (this, tr ("Could not rebuild decode rules"),
@@ -5846,6 +5887,7 @@ void Configuration::impl::recover_decode_rules ()
       return;
     }
   decode_rule_profile_.status = recovered->status;
+  decode_rule_profile_.imported_paused_ignore_entries = recovered->imported_paused_ignore_entries;
   apply_decode_rules (std::move (recovered->custom), recovered->builtins);
 }
 

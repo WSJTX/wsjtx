@@ -876,6 +876,9 @@ private:
     DecodedText const& dt, DecodedMessageReaction::WaitDecodeSource source,
     bool * block_right_display = nullptr);
   bool waitDecodeEligible (DecodedMessageReaction::WaitDecodeSource, QString const& mode, SpecialOperatingActivity) const;
+  bool isActiveQsoPartner (QString const& sender) const;
+  bool isStationHidden (QString const& sender, DecodeRules::BuiltinRuleSettings const * draft = nullptr,
+                        DecodeRules::HiddenStationEntry * matched = nullptr) const;
   DecodeOutputPlan::SelectionExclusions selectionExclusions (
     DecodeClassification const&, QDate const& todayUtc, DecodeRules::BuiltinRuleSettings const * draft = nullptr,
     bool example = false) const;
@@ -976,7 +979,8 @@ private:
   bool displayDecodedTextLine (DecodedText const& dt, std::function<void()> const& beforeRow, QString const& distance,
                               bool haveFSpread, float fSpread, bool bDisplayPoints,
                               DecodeClassification const& classification, bool showRow,
-                              StateColors const& customRowColors = {}, bool queueAlerts = true);
+                              StateColors const& customRowColors = {}, bool queueAlerts = true,
+                              bool muteMyCall = false, bool applyCqOnly = true);
   QString calculateDistanceAndBearing(const DecodedText& dt) const;
   void processSuperHoundVerification(const DecodedText& dt);
 

@@ -233,6 +233,8 @@ void MainWindow::updateCallRosterEntry (CallRosterEntry& entry, DecodedText cons
     }
   if (ui->actionHighlight_Whitelist_entries->isChecked () && matchesHighlightWhitelist (entry.call))
     sender_role = Theme::Text::Whitelist;
+  if (!entry.call.isEmpty () && isStationHidden (entry.call) && !isActiveQsoPartner (entry.call))
+    sender_role = Theme::Text::Blocked;
   entry.senderHighlightStyle = {};
   if (sender_role || effects.sender_background.isValid () || effects.sender_foreground.isValid ())
     entry.senderHighlightStyle = Theme::TextStyle {{effects.sender_background, effects.sender_foreground}, sender_role};

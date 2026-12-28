@@ -349,7 +349,7 @@ namespace DecodeOutputPlan
   {
     if (sender.isEmpty ()) return {};
     return {
-      context.ignoreListed && ignoreListContains (context.ignoreList, sender),
+      context.hiddenStation || (context.ignoreListed && ignoreListContains (context.ignoreList, sender)),
       context.ignoreWorkedOnBand && !context.bypass && workedOnBand,
       context.ignoreWorkedToday && context.ignoreWorkedToday (sender)
     };

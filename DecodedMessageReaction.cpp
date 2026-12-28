@@ -1135,7 +1135,7 @@ namespace DecodedMessageReaction
       plan.reason = "tuning does not accept Wait messages";
       return plan;
     }
-    if (snapshot.specOp == SpecOp::NONE && snapshot.waitStationIgnored) {
+    if (snapshot.waitStationIgnored) {
       plan.reason = "selected station is ignored";
       return plan;
     }

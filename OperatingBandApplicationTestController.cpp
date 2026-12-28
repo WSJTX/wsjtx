@@ -1835,25 +1835,16 @@ bool OperatingBandApplicationTestController::callRosterReception ()
   if (!require (dxCall->text () == "W9XYZ" && !window_->m_auto && !window_->m_rigState.ptt (),
                 "Calling a station after a directed final 73 did not start a fresh QSO.")) return false;
   dxCall->clear ();
-  auto const hideIgnoredKey = QStringLiteral ("HideIgnored");
-  auto const wasHideIgnored = config.builtin_decode_rules ().enabled (hideIgnoredKey);
-  if (!require (config.set_decode_rule_menu_switch (hideIgnoredKey, true), "Could not enable HideIgnored.")) return false;
   {
-    QFile ignoreFile {window_->m_config.writeable_data_dir ().absoluteFilePath ("ignore.list")};
-    if (!require (ignoreFile.open (QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate),
-                  "Could not write ignore.list fixture.")) return false;
-    ignoreFile.write ("JA1ABC,\n");
-    ignoreFile.close ();
-    window_->read_ignoreList ();
+    config.mutate_hidden_stations ([] (auto& list) {
+      list = {DecodeRules::HiddenStationEntry {QStringLiteral ("JA1ABC"), false, true}};
+    });
     if (!require (roster->entryForCall ("JA1ABC") && !roster->entryForCall ("JA1ABC")->visibleByDecodeRules,
-                  "Updating ignore.list did not refresh retained Call Roster visibility.")) return false;
-    ignoreFile.remove ();
-    window_->read_ignoreList ();
+                  "Hiding a station did not refresh retained Call Roster visibility.")) return false;
+    config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
     if (!require (roster->entryForCall ("JA1ABC") && roster->entryForCall ("JA1ABC")->visibleByDecodeRules,
-                  "Clearing ignore.list did not restore retained Call Roster visibility.")) return false;
+                  "Unhiding a station did not restore retained Call Roster visibility.")) return false;
   }
-  if (!require (config.set_decode_rule_menu_switch (hideIgnoredKey, wasHideIgnored),
-                "Could not restore HideIgnored setting.")) return false;
 
   scenario_ = "Call Roster calling in the live operating context";
   {

@@ -1067,7 +1067,7 @@ private slots:
         auto const source = fast ? DecodedMessageReaction::WaitDecodeSource::Msk144FastDecoder
                                  : DecodedMessageReaction::WaitDecodeSource::SlowDecoder;
         auto const ignored = DecodedMessageReaction::planWaitReplyCall(message, snapshot, source);
-        QCOMPARE(hasEffect(ignored, Effect::Kind::SetAutoEnabled), specOp != SpecialOperatingActivity::NONE);
+        QVERIFY(!hasEffect(ignored, Effect::Kind::SetAutoEnabled));
         snapshot.tuning = true;
         QVERIFY(DecodedMessageReaction::planWaitReplyCall(message, snapshot, source).effects.isEmpty());
       }

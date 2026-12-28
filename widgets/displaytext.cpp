@@ -96,8 +96,9 @@ namespace
 
   AlertMask eligibleRowAlerts (DecodeRules::BuiltinRuleSettings const& settings, DecodedText const& message,
                               DecodeClassification const& facts, DisplayText::FormattedDecodeRow const& formatted,
-                              bool display_dxcc, bool muted)
+                              bool display_dxcc, bool muted, bool mute_my_call = false)
   {
+    if (muted && mute_my_call) return 0;
     AlertMask matches {};
     if (!muted && message.fields ().cq) matches |= alertBit (Highlight::CQ);
     if (formatted.visible_under_cq_only)
@@ -1047,12 +1048,13 @@ DisplayText::DecodeAlertPreview DisplayText::previewDecodeAlerts (DecodeRules::B
                                                                    DecodedText const& decodedText,
                                                                    DecodeClassification const& classification,
                                                                    std::initializer_list<FormattedDecodeRow const *> panes,
-                                                                   bool displayDXCCEntity, bool muted)
+                                                                   bool displayDXCCEntity, bool muted,
+                                                                   bool muteMyCall)
 {
   DecodeAlertPreview result;
   AlertMask eligible {};
   for (auto const * pane : panes)
-    if (pane) eligible |= eligibleRowAlerts (settings, decodedText, classification, *pane, displayDXCCEntity, muted);
+    if (pane) eligible |= eligibleRowAlerts (settings, decodedText, classification, *pane, displayDXCCEntity, muted, muteMyCall);
   AlertMask coalesced {};
   for (auto const& alert : row_alerts)
     {
@@ -1077,7 +1079,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
                                      int points, QString distance, bool alertsMuted,
                                      DecodeClassification const * classification, bool showRow,
                                      StateColors const& customRowColors, bool queueAlerts,
-                                     std::function<void()> const& beforeRow)
+                                     std::function<void()> const& beforeRow, bool muteMyCall)
 {
   auto const ownClassification = classification ? DecodeClassification {}
     : classifyDecode (decodedText, mode, currentBand, logBook, &m_config->lotw_users ());
@@ -1100,7 +1102,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
   if (queueAlerts && m_config->alert_Enabled ())
     {
       auto const eligible = eligibleRowAlerts (m_config->builtin_decode_rules (), decodedText, facts, formatted,
-                                               displayDXCCEntity, alertsMuted);
+                                               displayDXCCEntity, alertsMuted, muteMyCall);
       if (eligible)
         for (auto const& alert : row_alerts)
           if (eligible & alertBit (alert.type)) *alert.pending = true;

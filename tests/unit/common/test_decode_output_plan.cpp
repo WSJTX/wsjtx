@@ -1467,6 +1467,16 @@ private slots:
     todayUtc = todayUtc.addDays (1);
     QVERIFY (!decision ("W1AW").workedRecently);
     QVERIFY (decision ("JA1ABC").workedRecently);
+
+    // Structured hidden stations are always excluded regardless of BP or ignoreListed.
+    DecodeOutputPlan::SelectionFilterContext hiddenCtx;
+    hiddenCtx.hiddenStation = true;
+    hiddenCtx.bypass = false;
+    QVERIFY (DecodeOutputPlan::selectionExclusions ("K8WNT", false, hiddenCtx).listed);
+    hiddenCtx.bypass = true;
+    QVERIFY (DecodeOutputPlan::selectionExclusions ("K8WNT", false, hiddenCtx).listed);
+    hiddenCtx.hiddenStation = false;
+    QVERIFY (!DecodeOutputPlan::selectionExclusions ("K8WNT", false, hiddenCtx).excluded ());
   }
 
   void alertMutingMatchesIgnoreListAndSelectionExclusions ()

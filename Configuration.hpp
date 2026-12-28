@@ -53,6 +53,8 @@ class DecodeHighlightingModel;
 class HistorySettingsStore;
 class HamlibUpdateState;
 
+namespace DecodeRules { struct HiddenStationEntry; }
+
 //
 // Class Configuration
 //
@@ -182,10 +184,13 @@ public:
   bool decode_rule_filters_enabled () const;
   void set_decode_rule_samples (std::function<QList<DecodeRules::EditorSample> ()>);
   DecodeRules::BuiltinRuleSettings const& builtin_decode_rules () const;
+  int imported_paused_ignore_entries () const;
   bool unified_decode_rules_available () const;
   void select_decode_rules_page ();
   bool edit_decode_rules (QWidget * parent);
   bool set_decode_rule_menu_switch (QString const& key, bool enabled);
+  bool set_worked_filter_mode (QString const& hide_key, QString const& skip_key, bool hide, bool skip);
+  bool mutate_hidden_stations (std::function<void (QList<DecodeRules::HiddenStationEntry>&)> mutator);
   void set_builtin_decode_rule_preview (
     std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)>);
   QStringList pass_keywords () const;
