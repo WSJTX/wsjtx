@@ -563,6 +563,17 @@ private slots:
     auto const iq = registry.value (QStringLiteral ("FlexRadio (Receive IQ)"));
     QCOMPARE (iq.model_number_, 23014u);
     QVERIFY (iq.may_have_radio_iq_);
+    // A saved dial uses the full RF frequency for radio-side transverters.
+    for (auto model : {RIG_MODEL_SMARTSDR_A, RIG_MODEL_SMARTSDR, RIG_MODEL_SMARTSDR_IQ})
+      {
+        auto const * caps = rig_get_caps (model);
+        QVERIFY (caps);
+        for (auto ranges : {caps->rx_range_list1, caps->rx_range_list2})
+          {
+            QVERIFY (rig_get_range (ranges, 432174000., RIG_MODE_ALL));
+            QVERIFY (rig_get_range (ranges, 10368100000., RIG_MODE_ALL));
+          }
+      }
     std::unique_ptr<RIG, decltype (&rig_cleanup)> receiver {rig_init (iq.model_number_), rig_cleanup};
     QVERIFY (receiver);
     QVERIFY (rig_token_lookup (receiver.get (), "iq_center") != RIG_CONF_END);
