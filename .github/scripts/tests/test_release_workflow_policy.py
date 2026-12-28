@@ -4,6 +4,7 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+CANDIDATE = (ROOT / ".github/workflows/release.yml").read_text()
 PUBLIC = (ROOT / ".github/workflows/public-release.yml").read_text()
 SIGN = (ROOT / ".github/workflows/sign-windows-release.yml").read_text()
 PREPARE = (ROOT / ".github/workflows/prepare-release-dependencies.yml").read_text()
@@ -22,9 +23,23 @@ def job(workflow: str, name: str) -> str:
 
 
 class ReleaseWorkflowPolicyTests(unittest.TestCase):
+    def test_the_tag_helper_passes_version_and_commit_and_qualification_reports_the_verified_tag(self):
+        helper = (ROOT / ".github/workflows/release-tag-helper.yml").read_text()
+        candidate = job(helper, "candidate")
+        self.assertIn("needs: prepare", candidate)
+        self.assertIn("uses: ./.github/workflows/release.yml", candidate)
+        self.assertIn("version: ${{ inputs.version }}", candidate)
+        self.assertIn("expected_sha: ${{ inputs.expected_sha }}", candidate)
+
+        prepare = job(CANDIDATE, "prepare")
+        self.assertNotIn("ref:", prepare)
+        self.assertIn("candidate_tag: ${{ steps.tag.outputs.candidate_tag }}", prepare)
+        tag = "${{ needs.prepare.outputs.candidate_tag }}"
+        self.assertIn(f'--tag "{tag}"', step(CANDIDATE, "Verify candidate packaging reports"))
+        self.assertIn(f"CANDIDATE_TAG: {tag}", step(CANDIDATE, "Record candidate provenance"))
+
     def test_both_macos_jobs_are_required_before_candidate_and_public_assembly(self):
-        release = (ROOT / ".github/workflows/release.yml").read_text()
-        for workflow, gate in ((release, "candidate-ready"), (PUBLIC, "assemble")):
+        for workflow, gate in ((CANDIDATE, "candidate-ready"), (PUBLIC, "assemble")):
             self.assertIn("needs: [prepare, macos, macos-intel, linux, linux-arm, linux-armhf, windows]", job(workflow, gate))
             for name, arch, runner, target in (
                 ("macos", "arm64", "macos-15", "14.4"),
@@ -248,8 +263,7 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
                 self.assertIn("linux-armhf", aggregate.split("steps:", 1)[0])
 
     def test_full_artifact_downloads_drop_the_armhf_build_tree(self):
-        release = (ROOT / ".github/workflows/release.yml").read_text()
-        for workflow, job_name, next_step in ((release, "candidate-ready", "Verify all candidate artifacts"), (PUBLIC, "assemble", "Build corresponding source archive")):
+        for workflow, job_name, next_step in ((CANDIDATE, "candidate-ready", "Verify all candidate artifacts"), (PUBLIC, "assemble", "Build corresponding source archive")):
             body = job(workflow, job_name)
             download = body.index("uses: actions/download-artifact@v8\n        with:\n          path: artifacts\n")
             drop = body.index("      - name: Drop the ARMHF build tree\n        run: rm -rf artifacts/armhf-build-tree-bookworm artifacts/armhf-build-tree-trixie\n")
