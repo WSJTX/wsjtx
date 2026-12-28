@@ -48,6 +48,7 @@ TxInhibitTransceiver::TxInhibitTransceiver (logger_type * logger,
   connect (wrapped_.get (), &Transceiver::tci_mod_active, this, &Transceiver::tci_mod_active);
   connect (wrapped_.get (), &Transceiver::receiveStatus, this, &Transceiver::receiveStatus);
   connect (wrapped_.get (), &Transceiver::keyDownRefused, this, &Transceiver::keyDownRefused);
+  connect (wrapped_.get (), &Transceiver::tunerUnavailable, this, &Transceiver::tunerUnavailable);
   connect (wrapped_.get (), &Transceiver::antennasReported, this, &Transceiver::antennasReported);
   connect (wrapped_.get (), &Transceiver::iqSpectrum, this, &Transceiver::iqSpectrum);
   connect (wrapped_.get (), &Transceiver::txSourceCommitted, this, &Transceiver::txSourceCommitted);

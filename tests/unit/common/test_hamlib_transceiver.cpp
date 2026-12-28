@@ -155,6 +155,13 @@ namespace
             }
           return active->original.set_ptt (rig, vfo, ptt);
         };
+      caps.vfo_ops = vfo_op_t (caps.vfo_ops | RIG_OP_TUNE);
+      caps.vfo_op = [] (RIG * rig, vfo_t vfo, vfo_op_t op)
+        {
+          if (RIG_OP_TUNE != op) return active->original.vfo_op (rig, vfo, op);
+          ++active->tune_count;
+          return active->tune_result;
+        };
 #if HAVE_HAMLIB_IQ_API
       if (stream_read) caps.stream_read = stream_read;
 #endif
@@ -272,6 +279,8 @@ namespace
     int vfo_queries = 0;
     int split_mode_queries = 0;
     int ptt_on_count = 0;
+    int tune_count = 0;
+    int tune_result = RIG_OK;
     int mode_at_ptt_result = -RIG_EIO;
     rmode_t mode_at_ptt = RIG_MODE_NONE;
   };
@@ -574,6 +583,43 @@ private:
     QCOMPARE (fixture.ptt_on_count, 1);
     QCOMPARE (fixture.mode_at_ptt_result, RIG_OK);
     QCOMPARE (fixture.mode_at_ptt, rmode_t {RIG_MODE_PKTUSB});
+  }
+
+  Q_SLOT void rigTuneNeedsATunerCommand_data ()
+  {
+    QTest::addColumn<bool> ("has_command");
+    QTest::addColumn<int> ("result");
+    QTest::addColumn<bool> ("emulate_split");
+    QTest::newRow ("no command") << false << int {RIG_OK} << false;
+    QTest::newRow ("no command, Fake It") << false << int {RIG_OK} << true;
+    QTest::newRow ("command accepted") << true << int {RIG_OK} << false;
+    QTest::newRow ("command fails") << true << int {-RIG_EIO} << false;
+  }
+
+  Q_SLOT void rigTuneNeedsATunerCommand ()
+  {
+    QFETCH (bool, has_command);
+    QFETCH (int, result);
+    QFETCH (bool, emulate_split);
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    if (!has_command) fixture.caps.vfo_ops = vfo_op_t (fixture.caps.vfo_ops & ~RIG_OP_TUNE);
+    fixture.tune_result = result;
+    fixture.start (false, true, emulate_split);
+    QSignalSpy unavailable {fixture.transceiver.get (), &Transceiver::tunerUnavailable};
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    fixture.state.tune (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QCOMPARE (fixture.tune_count, has_command ? 1 : 0);
+    QCOMPARE (unavailable.count (), has_command ? 0 : 1);
+    QCOMPARE (fixture.failure.isEmpty (), RIG_OK == result);
+    if (!has_command) QVERIFY (!fixture.state.ptt ());
   }
 
   Q_SLOT void radioInterlockRefusalIsNotARigFailure ()
