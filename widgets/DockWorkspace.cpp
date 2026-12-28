@@ -233,7 +233,11 @@ namespace
           auto const titleHeight = area->titleBar ()->isVisible () ? area->titleBar ()->minimumSizeHint ().height () : 0;
           int height = qMax (widget ()->minimumHeight (), widget ()->minimumSizeHint ().height ()) + titleHeight;
           if (auto * layout = area->layout (); layout && layout->hasHeightForWidth ())
-            height = qMax (height, layout->totalMinimumHeightForWidth (area->width ()));
+            {
+              auto const margins = area->contentsMargins ();
+              auto const contentHeight = layout->minimumHeightForWidth (area->contentsRect ().width ());
+              height = qMax (height, contentHeight + margins.top () + margins.bottom ());
+            }
           if (area->minimumHeight () != height) area->setMinimumHeight (height);
         }
       return handled;
