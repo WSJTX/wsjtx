@@ -1882,9 +1882,10 @@ void HamlibTransceiver::do_tune (bool on)
     {
        if (ptt_port_configured (m_->rig_.data ()))
         {
-          if (!rig_has_vfo_op (m_->rig_.data (), RIG_OP_TUNE))
+          // some models list the command but have no function for it
+          if (!rig_has_vfo_op (m_->rig_.data (), RIG_OP_TUNE)
+              || !rig_get_function_ptr (m_->model_, RIG_FUNCTION_VFO_OP))
             {
-              // Hamlib would refuse the command, and an error here closes the rig.
               Q_EMIT tunerUnavailable ();
               return;
             }

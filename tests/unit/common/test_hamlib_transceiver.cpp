@@ -588,29 +588,33 @@ private:
   Q_SLOT void rigTuneNeedsATunerCommand_data ()
   {
     QTest::addColumn<bool> ("has_command");
+    QTest::addColumn<bool> ("listed_only");
     QTest::addColumn<int> ("result");
     QTest::addColumn<bool> ("emulate_split");
     QTest::addColumn<bool> ("refused");
-    QTest::newRow ("no command") << false << int {RIG_OK} << false << false;
-    QTest::newRow ("no command, Fake It") << false << int {RIG_OK} << true << false;
-    QTest::newRow ("command accepted") << true << int {RIG_OK} << false << false;
-    QTest::newRow ("radio rejects it") << true << int {-RIG_ERJCTED} << false << true;
-    QTest::newRow ("radio rejects it, Fake It") << true << int {-RIG_ERJCTED} << true << true;
-    QTest::newRow ("not available") << true << int {-RIG_ENAVAIL} << false << true;
-    QTest::newRow ("not implemented") << true << int {-RIG_ENIMPL} << false << true;
-    QTest::newRow ("no answer") << true << int {-RIG_ETIMEOUT} << false << false;
-    QTest::newRow ("connection lost") << true << int {-RIG_EIO} << false << false;
+    QTest::newRow ("no command") << false << false << int {RIG_OK} << false << false;
+    QTest::newRow ("no command, Fake It") << false << false << int {RIG_OK} << true << false;
+    QTest::newRow ("command without a function") << false << true << int {RIG_OK} << false << false;
+    QTest::newRow ("command accepted") << true << false << int {RIG_OK} << false << false;
+    QTest::newRow ("radio rejects it") << true << false << int {-RIG_ERJCTED} << false << true;
+    QTest::newRow ("radio rejects it, Fake It") << true << false << int {-RIG_ERJCTED} << true << true;
+    QTest::newRow ("not available") << true << false << int {-RIG_ENAVAIL} << false << true;
+    QTest::newRow ("not implemented") << true << false << int {-RIG_ENIMPL} << false << true;
+    QTest::newRow ("no answer") << true << false << int {-RIG_ETIMEOUT} << false << false;
+    QTest::newRow ("connection lost") << true << false << int {-RIG_EIO} << false << false;
   }
 
   Q_SLOT void rigTuneNeedsATunerCommand ()
   {
     QFETCH (bool, has_command);
+    QFETCH (bool, listed_only);
     QFETCH (int, result);
     QFETCH (bool, emulate_split);
     QFETCH (bool, refused);
     RigFixture fixture {RIG_VFO_A};
     QVERIFY (fixture.registered);
-    if (!has_command) fixture.caps.vfo_ops = vfo_op_t (fixture.caps.vfo_ops & ~RIG_OP_TUNE);
+    if (listed_only) fixture.caps.vfo_op = nullptr;
+    else if (!has_command) fixture.caps.vfo_ops = vfo_op_t (fixture.caps.vfo_ops & ~RIG_OP_TUNE);
     fixture.tune_result = result;
     fixture.start (false, true, emulate_split);
     QSignalSpy unavailable {fixture.transceiver.get (), &Transceiver::tunerUnavailable};
