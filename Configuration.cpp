@@ -1442,7 +1442,8 @@ private:
   QElapsedTimer radio_iq_closed_at_;
   int radio_iq_open_retries_ {0};
   static constexpr int radio_iq_reopen_pause_ms = 2500;
-  static constexpr int radio_iq_open_retry_limit = 3;
+  // the radio can keep the place of a closed connection for more than 10 seconds
+  static constexpr int radio_iq_open_retry_limit = 6;
   static constexpr int radio_iq_open_retry_ms = 2000;
   bool rig_active_;
   bool tx_inhibit_active_ {false};
@@ -8414,7 +8415,9 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
             {
               Q_EMIT self_->footswitch_port_needed ();
             }
-          rig_changed_ = true;
+          // Not when a radio IQ rig is opened again with the parameters it had: a Cancel in the dialog
+          // must leave that connection alone.
+          if (!parameters || !transceiver_factory_.may_have_radio_iq (rig_data.rig_name)) rig_changed_ = true;
           if (!parameters && radio_iq_rig_open ()) Q_EMIT self_->radio_iq_rig_replaced ();
           // Deferred opens and recovery retries already closed the old connection.
           // Closing again would also cancel a PTT test waiting for this replacement.
