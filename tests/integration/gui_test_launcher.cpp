@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QLockFile>
 #include <QProcess>
@@ -97,6 +98,17 @@ namespace
   class Driver final : public QProcess
   {
   public:
+    bool waitForTreeExit (int timeoutMs) const
+    {
+      QDeadlineTimer const deadline {timeoutMs};
+      while (!empty ())
+        {
+          if (deadline.hasExpired ()) return false;
+          QThread::msleep (10);
+        }
+      return true;
+    }
+
 #ifdef Q_OS_WIN
     ~Driver () override
     {
@@ -219,17 +231,19 @@ int main (int argc, char ** argv)
   bool const finished = started && (driver.state () == QProcess::NotRunning
       || driver.waitForFinished (int (qMax<qint64> (0, seconds * 1000 - elapsed.elapsed ()))));
   bool ok = finished && driver.exitStatus () == QProcess::NormalExit && driver.exitCode () == 0;
-  if (!finished || !driver.empty ())
+  // Driver exit and the process tree becoming empty are separate events.
+  auto const exitBudget = int (qBound (qint64 {0}, seconds * 1000 - elapsed.elapsed (), qint64 {1000}));
+  bool treeExited = finished && driver.waitForTreeExit (exitBudget);
+  if (!treeExited)
     {
       std::cerr << (!started ? "driver launch failed" : !finished ? "driver timeout" : "surviving descendant")
                 << std::endl;
       ok = false;
       driver.stopTree ();
       if (driver.state () != QProcess::NotRunning) driver.waitForFinished (1000);
-      elapsed.restart ();
-      while (!driver.empty () && elapsed.elapsed () < 1000) QThread::msleep (10);
+      treeExited = driver.waitForTreeExit (1000);
     }
-  if (!driver.empty () || driver.state () != QProcess::NotRunning)
+  if (!treeExited || driver.state () != QProcess::NotRunning)
     {
       std::cerr << "Cannot confirm process cleanup. Retaining workspace." << std::endl;
       return 1;
