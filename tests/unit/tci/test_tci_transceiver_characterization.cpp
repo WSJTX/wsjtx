@@ -3802,6 +3802,97 @@ private slots:
               qPrintable (harness.diagnostics ()));
   }
 
+  void an_unconfirmed_key_down_is_followed_by_ptt_off ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    // The radio keys, but its confirmation does not come within the time allowed.
+    auto keyed = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [keyed] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("trx")) return false;
+        *keyed = args.value (1) == QStringLiteral ("true");
+        return true;
+      });
+    auto state = state_from (harness);
+    state.ptt (true);
+    auto const failure_cursor = harness.failure_count ();
+    harness.set (state, 2);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.server ().wait_for ([&] {return harness.server ().client_disconnected ();}, 5000),
+              qPrintable (harness.diagnostics ()));
+    auto const commands = harness.server ().messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QVERIFY2 (!commands.isEmpty (), qPrintable (harness.diagnostics ()));
+    QCOMPARE (commands.first ().args.mid (0, 2), (QStringList {"0", "true"}));
+    QVERIFY2 (!*keyed, qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed to set ptt")),
+              qPrintable (harness.diagnostics ()));
+  }
+
+  void a_frequency_failure_while_keyed_unkeys ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 50;
+    auto keyed = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [keyed] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb == QStringLiteral ("trx")) *keyed = args.value (1) == QStringLiteral ("true");
+        // The radio does not follow VFO A.
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto state = state_from (harness);
+    state.ptt (true);
+    auto const failure_cursor = harness.failure_count ();
+    harness.set (state, 2);
+    QVERIFY2 (harness.server ().wait_for ([&harness] {return harness.state ().ptt ();}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QVERIFY (*keyed);
+    state.frequency (14100000);
+    for (unsigned i = 1; i <= 5 && harness.failure_count () == failure_cursor; ++i)
+      {
+        state.frequency_request ({1, i, Path::Rx, 14100000});
+        harness.set (state, 2 + i);
+        harness.server ().wait_for ([&] {return harness.failure_count () > failure_cursor;}, 300);
+      }
+    QVERIFY2 (harness.server ().wait_for ([&] {return harness.server ().client_disconnected ();}, 5000),
+              qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set rxfreq")),
+              qPrintable (harness.diagnostics ()));
+    QVERIFY2 (!*keyed, qPrintable (harness.diagnostics ()));
+  }
+
+  void closing_during_the_key_down_acknowledgement_unkeys ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto keyed = std::make_shared<bool> (false);
+    auto * rig = &harness.rig ();
+    harness.set_command_handler (
+      [keyed, rig] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("trx")) return false;
+        *keyed = args.value (1) == QStringLiteral ("true");
+        if (*keyed) QTimer::singleShot (0, rig, [rig] {rig->stop ();});
+        return true;
+      });
+    auto state = state_from (harness);
+    state.ptt (true);
+    harness.set (state, 2);
+    QVERIFY2 (harness.server ().wait_for ([&] {return harness.server ().client_disconnected ();}, 5000),
+              qPrintable (harness.diagnostics ()));
+    auto const commands = harness.server ().messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QVERIFY2 (!commands.isEmpty (), qPrintable (harness.diagnostics ()));
+    QCOMPARE (commands.first ().args.mid (0, 2), (QStringList {"0", "true"}));
+    QVERIFY2 (!*keyed, qPrintable (harness.diagnostics ()));
+  }
+
   void ptt_off_during_the_key_down_acknowledgement_unkeys ()
   {
     RigHarness harness;

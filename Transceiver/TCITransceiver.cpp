@@ -597,6 +597,9 @@ void TCITransceiver::do_stop ()
   if (endingContinuous) Q_EMIT continuousReceptionStopped (m_jttyPublisher.mailbox ());
   CAT_TRACE ("TCITransceiver TCI close\n");
   if (!commander_) return;
+  // A failure can close the connection with the radio keyed, or with a key-down that the server has
+  // not carried out yet; nothing can unkey it afterwards.
+  if (PTT_ || requested_PTT_) sendTextMessage (CmdTrx + SmDP + rx_ + SmCM + "false" + SmTZ);
   if (stream_audio_ && tci_Ready && inConnected && _power_) {
     stream_audio (false);
     mysleep7(500);
