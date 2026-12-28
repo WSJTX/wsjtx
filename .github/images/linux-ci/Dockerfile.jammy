@@ -12,7 +12,7 @@ RUN chmod +x /usr/local/bin/run-apt-get /usr/local/bin/install-packages \
     && test -n "$IMAGE_REFRESH_EPOCH" \
     && /usr/local/bin/install-packages jammy \
     && /usr/local/bin/run-apt-get update \
-    && /usr/local/bin/run-apt-get install -y --no-install-recommends libsamplerate0-dev \
+    && /usr/local/bin/run-apt-get install -y --no-install-recommends libsamplerate0-dev libopus-dev \
     && /usr/local/bin/run-apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

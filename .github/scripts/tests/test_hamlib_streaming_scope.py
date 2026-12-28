@@ -41,6 +41,9 @@ class PolicyTests(unittest.TestCase):
             "Configuration.ui",
             "CMake/Dependencies.cmake",
             "tests/unit/audio/test_hamlib_audio_input.cpp",
+            "tests/unit/common/test_hamlib_transceiver.cpp",
+            ".github/scripts/hamlib-streaming-config.sh",
+            ".github/scripts/build-hamlib-streaming-linux.sh",
             ".github/workflows/build-hamlib-streaming.yml",
         )
         for path in paths:

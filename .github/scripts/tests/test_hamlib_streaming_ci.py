@@ -39,13 +39,20 @@ class StreamingChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires libsamplerate"):
             ci.dependency(self.root)
         self.assertEqual(metadata.read_text(), original)
-        header.write_text("#define HAVE_SAMPLERATE 1\n")
+        features = "#define HAVE_SAMPLERATE 1\n#define HAVE_K4_OPENSSL 1\n#define HAVE_K4_OPUS 1\n"
+        header.write_text(features)
         with self.assertRaisesRegex(ValueError, "private samplerate dependency"):
             ci.dependency(self.root)
         expected = original.replace("libusb-1.0", "libusb-1.0 samplerate >= 0.1.9")
         metadata.write_text(expected)
         ci.dependency(self.root)
         self.assertEqual(metadata.read_text(), expected)
+        for feature in ("HAVE_K4_OPENSSL", "HAVE_K4_OPUS"):
+            with self.subTest(feature=feature):
+                header.write_text(features.replace(f"{feature} 1", f"{feature} 0"))
+                with self.assertRaisesRegex(ValueError, feature):
+                    ci.dependency(self.root)
+        header.write_text(features)
         metadata.write_text("Name: Hamlib\nLibs: -lhamlib\n")
         with self.assertRaisesRegex(ValueError, "private samplerate dependency"):
             ci.dependency(self.root)
@@ -198,7 +205,7 @@ class StreamingWorkflowCoverage(unittest.TestCase):
         "test_hamlib_stream_session", "test_hamlib_audio_input",
         "test_hamlib_audio_output", "test_hamlib_audio_decode",
         "test_configuration_radio", "test_audio_source_router",
-        "test_sound_output_router",
+        "test_sound_output_router", "test_hamlib_transceiver",
     }
 
     @classmethod
@@ -219,6 +226,7 @@ class StreamingWorkflowCoverage(unittest.TestCase):
         self.assertIsNotNone(targets)
         self.assertEqual(set(shlex.split(targets.group(1))), self.expected | {"wsjtx"})
         run = self.step("Run Hamlib and routing tests")
+        self.assertIn('WSJTX_TEST_HAMLIB_INTEGRATION: "1"', run)
         selection = re.search(r"-R '\^\(([^']+)\)\$'", run)
         self.assertIsNotNone(selection)
         self.assertEqual(set(selection.group(1).split("|")), self.expected)
