@@ -4,5 +4,5 @@
 # shellcheck disable=SC2034
 
 HAMLIB_STREAM_REPOSITORY=https://github.com/dchristle/Hamlib.git
-HAMLIB_STREAM_COMMIT=e71e4ed2d293cc26861fa43f3e26531793fb8691
+HAMLIB_STREAM_COMMIT=6fdda30b5c685db81c0043cda5f5e4f57cc5624c
 HAMLIB_STREAM_PREFIX=/opt/wsjtx/hamlib-stream
