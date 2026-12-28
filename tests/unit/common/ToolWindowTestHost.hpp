@@ -53,7 +53,7 @@ public:
             QCOMPARE (combo->accessibleName (), name);
             if (combo->isEditable ())
               {
-                auto * editor = accessible->focusChild ();
+                auto * editor = QAccessible::queryAccessibleInterface (combo->lineEdit ());
                 QVERIFY (editor);
                 QCOMPARE (editor->text (QAccessible::Name), name);
               }
