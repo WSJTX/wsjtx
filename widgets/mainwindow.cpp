@@ -4731,7 +4731,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
         on_txb6_clicked();
         return;
       } else {
-        on_actionOnline_User_Guide_triggered();
+        ui->actionOnline_User_Guide->trigger ();  // does nothing while the action is disabled
         return;
       }
     case Qt::Key_F2:
