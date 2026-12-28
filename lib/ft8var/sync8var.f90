@@ -348,6 +348,7 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
     if(abs(candidate0(1,j)-nfqso).le.3.0 .and. candidate0(3,j).ge.1.1 .and. abs(candidate0(1,j)-fprev).gt.3.0) then
       candidate(1,k)=candidate0(1,j); candidate(2,k)=candidate0(2,j)
       candidate(3,k)=candidate0(3,j); candidate(4,k)=candidate0(4,j)
+      candidate0(3,j)=0.
       fprev=candidate0(1,j)
       k=k+1; ncandfqso=ncandfqso+1
     endif
