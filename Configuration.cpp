@@ -8517,6 +8517,7 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           rig_connections_ << connect (rig.get (), &Transceiver::receiveStatus, self_, &Configuration::transceiverReceiveStatus);
           rig_connections_ << connect (rig.get (), &Transceiver::keyDownRefused, self_, &Configuration::transceiverKeyDownRefused);
           rig_connections_ << connect (rig.get (), &Transceiver::tunerUnavailable, self_, &Configuration::transceiverTunerUnavailable);
+          rig_connections_ << connect (rig.get (), &Transceiver::tunerRefused, self_, &Configuration::transceiverTunerRefused);
           rig_connections_ << connect (rig.get (), &Transceiver::antennasReported, self_, &Configuration::transceiverAntennas);
           qRegisterMetaType<IqSpectrumRow> ("IqSpectrumRow");
           rig_connections_ << connect (rig.get (), &Transceiver::iqSpectrum, self_, &Configuration::transceiverIqSpectrum);

@@ -1614,6 +1614,11 @@ MainWindow::MainWindow(QDir const& temp_directory,
              cancelRigTune ();
              showStatusWarning (tr ("Hamlib has no tuner command for this radio"));
            });
+  connect (&m_config, &Configuration::transceiverTunerRefused, this,
+           [this] {
+             cancelRigTune ();
+             showStatusWarning (tr ("The radio refused to start its tuner"));
+           });
   connect (&m_config, &Configuration::transceiver_TCImodActive, this, &MainWindow::tci_mod_active);
   connect(&m_config, &Configuration::continuousAudioAvailable, this,
           [this](JttyReceiveMailboxPtr mailbox) {
@@ -13003,6 +13008,8 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
             startPendingRigTune ();
           }
       }
+    else if (!m_closing && !blocked && !m_tx_inhibited)
+      showStatusWarning (tr ("The tuner cannot be started while the radio is transmitting"));
     ui->tuneButton->clearFocus();
   }
   if(ui->DX_Call_Button->hasFocus() && (event->button() & Qt::RightButton)) {  // DX_Call_Button
