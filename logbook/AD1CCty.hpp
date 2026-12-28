@@ -60,6 +60,9 @@ public:
   void reload (DataDirectories const&);
   ~AD1CCty ();
   Record lookup (QString const& call) const;
+  QStringList abbreviated_names (EntityView view) const;
+  bool is_primary_prefix (QString const& token, EntityView view = EntityView::WAE) const;
+  bool is_known_prefix (QString const& token, EntityView view = EntityView::WAE) const;
   QString version () const;
   Q_SIGNAL void cty_loaded (QString const& version) const;
 

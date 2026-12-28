@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include <QDataStream>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -19,6 +20,19 @@ class TestDecodeRuleSettings : public QObject
 
   static constexpr auto unified_key = "Configuration/UnifiedDecodeRules";
   static constexpr auto authored_key = "Configuration/DecodeRules";
+  inline static bool reject_settings_writes = false;
+
+  static QVariantMap v2_document (QVariantMap document)
+  {
+    document["version"] = 2;
+    auto options = document["options"].toMap ();
+    options.remove ("ShowHiddenCallers");
+    document["options"] = options;
+    auto resources = QJsonDocument::fromJson (document["resources"].toByteArray ()).object ();
+    resources.remove ("hiddenStations");
+    document["resources"] = QJsonDocument {resources}.toJson (QJsonDocument::Compact);
+    return document;
+  }
 
   static Expression predicate (Field field, Operator op, QStringList values)
   {
@@ -460,6 +474,7 @@ private Q_SLOTS:
       old.remove ("resources");
       auto options = old.value ("options").toMap ();
       options.remove ("KeepCallersVisible");
+      options.remove ("ShowHiddenCallers");
       old["options"] = options;
       root.setValue (unified_key, old);
       root.sync ();
@@ -467,7 +482,8 @@ private Q_SLOTS:
       QCOMPARE (migrated.status, RuleSettingsStatus::Valid);
       QVERIFY (!migrated.builtins.enabled ("KeepCallersVisible"));
       QVERIFY (migrated.builtins.watchlists.isEmpty ());
-      QCOMPARE (root.value (unified_key).toMap (), old);
+      root.sync ();
+      QCOMPARE (root.value (unified_key).toMap ().value ("version").toInt (), 3);
 
       expected = migrated.builtins;
       expected.options["KeepCallersVisible"] = true;
@@ -499,7 +515,7 @@ private Q_SLOTS:
       downgraded["version"] = 2;
       QCOMPARE (decode_rule_settings (QJsonDocument {downgraded}.toJson ()).status, RuleSettingsStatus::Invalid);
       QVERIFY (save_decode_rule_profile (root, {authored}, expected));
-      QCOMPARE (root.value (unified_key).toMap ().value ("version").toInt (), 2);
+      QCOMPARE (root.value (unified_key).toMap ().value ("version").toInt (), 3);
     }
 
     auto const restarted = directory.filePath ("restart.ini");
@@ -616,6 +632,267 @@ private Q_SLOTS:
     QCOMPARE (settings.status, RuleSettingsStatus::Invalid);
     QVERIFY (settings.rules.isEmpty ());
     QVERIFY (!settings.policy);
+  }
+
+  void v3_hidden_stations_migration_roundtrip_and_downgrade_protection ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    auto const ignore_path = directory.filePath ("ignore.list");
+    {
+      QFile file {ignore_path};
+      QVERIFY (file.open (QIODevice::WriteOnly | QIODevice::Text));
+      file.write ("W1AW/4KY,\nkd0bto,\nW1AW/4KY,\ninvalid,\n");
+    }
+
+    // Legacy profile with HideIgnored=false imports ignore.list entries paused (no unexpected hiding).
+    {
+      QSettings root {directory.filePath ("paused.ini"), QSettings::IniFormat};
+      root.setValue ("Configuration/Blacklist1", "TEST");
+      root.setValue ("Configuration/Blacklisted", false);
+      root.setValue ("Common/HideIgnored", false);
+      auto const profile = load_decode_rule_profile (root, ignore_path);
+      QCOMPARE (profile.status, RuleSettingsStatus::Valid);
+      QCOMPARE (profile.imported_paused_ignore_entries, 2);
+      QCOMPARE (profile.builtins.hidden_stations.size (), 2);
+      QCOMPARE (profile.builtins.active_hidden_station_count (), 0);
+      QCOMPARE (profile.builtins.paused_hidden_station_count (), 2);
+      QVERIFY (!profile.builtins.matches_hidden_station (QStringLiteral ("W1AW/4KY")));
+      QVERIFY (!profile.builtins.enabled ("Blacklisted"));
+      QVERIFY (!profile.builtins.enabled ("ShowHiddenCallers"));
+    }
+
+    // Legacy profile with HideIgnored=true imports ignore.list entries active, leaving ignore.list intact.
+    {
+      auto const ini = directory.filePath ("active.ini");
+      QSettings root {ini, QSettings::IniFormat};
+      root.setValue ("Common/HideIgnored", true);
+      auto profile = load_decode_rule_profile (root, ignore_path);
+      QCOMPARE (profile.status, RuleSettingsStatus::Valid);
+      QCOMPARE (profile.imported_paused_ignore_entries, 0);
+      QCOMPARE (profile.builtins.active_hidden_station_count (), 2);
+      QVERIFY (profile.builtins.matches_hidden_station (QStringLiteral ("W1AW/4KY")));
+      QVERIFY (!profile.builtins.matches_hidden_station (QStringLiteral ("W1AW/8OH")));
+
+      // Upgrade KD0BTO to include portable versions and round-trip through v3.
+      profile.builtins.hidden_stations[1].include_portable_ = true;
+      profile.builtins.options["ShowHiddenCallers"] = true;
+      profile.builtins.hidden_stations << HiddenStationEntry {"K1A/VP2E", true, true, false, "K1A"};
+      QVERIFY (save_decode_rule_profile (root, {}, profile.builtins));
+
+      auto const reopened = load_decode_rule_profile (root, ignore_path);
+      QCOMPARE (reopened.status, RuleSettingsStatus::Valid);
+      QVERIFY (reopened.builtins == profile.builtins);
+      QVERIFY (reopened.builtins.matches_hidden_station (QStringLiteral ("PJ2/KD0BTO")));
+      QVERIFY (reopened.builtins.matches_hidden_station (QStringLiteral ("KD0BTO/PJ2")));
+      QVERIFY (reopened.builtins.matches_hidden_station (QStringLiteral ("K1A/P")));
+      QVERIFY (!reopened.builtins.matches_hidden_station (QStringLiteral ("VP2E/P")));
+      QVERIFY (reopened.builtins.enabled ("ShowHiddenCallers"));
+
+      // Future v4 profile is rejected as UnsupportedVersion and never overwritten.
+      auto future = root.value (unified_key).toMap ();
+      future["version"] = 4;
+      root.setValue (unified_key, future);
+      QCOMPARE (load_decode_rule_profile (root, ignore_path).status, RuleSettingsStatus::UnsupportedVersion);
+      QVERIFY (!save_decode_rule_profile (root, {}, profile.builtins));
+      QVERIFY (QFileInfo::exists (ignore_path));
+    }
+
+    // Upgrading an existing v2 profile imports ignore.list once and persists v3 immediately.
+    {
+      auto const v2_path = directory.filePath ("v2.ini");
+      QSettings root {v2_path, QSettings::IniFormat};
+      QCOMPARE (load_decode_rule_profile (root).status, RuleSettingsStatus::Valid);
+      root.setValue (unified_key, v2_document (root.value (unified_key).toMap ()));
+      root.sync ();
+
+      auto const upgraded = load_decode_rule_profile (root, ignore_path);
+      QCOMPARE (upgraded.status, RuleSettingsStatus::Valid);
+      QCOMPARE (upgraded.imported_paused_ignore_entries, 2);
+      QCOMPARE (upgraded.builtins.hidden_stations.size (), 2);
+      root.sync ();
+      QCOMPARE (root.value (unified_key).toMap ().value ("version").toInt (), 3);
+
+      // Subsequent changes or removal of legacy ignore.list must not re-import into the v3 profile.
+      auto const changed_ignore = directory.filePath ("changed-ignore.list");
+      {
+        QFile file {changed_ignore};
+        QVERIFY (file.open (QIODevice::WriteOnly | QIODevice::Text));
+        file.write ("K9NEW,\n");
+      }
+      auto const copy = directory.filePath ("v2-upgraded-copy.ini");
+      QVERIFY (QFile::copy (v2_path, copy));
+      QSettings reopened {copy, QSettings::IniFormat};
+      auto const reloaded = load_decode_rule_profile (reopened, changed_ignore);
+      QCOMPARE (reloaded.status, RuleSettingsStatus::Valid);
+      QCOMPARE (reloaded.imported_paused_ignore_entries, 0);
+      QVERIFY (reloaded.builtins.hidden_stations == upgraded.builtins.hidden_stations);
+      QVERIFY (!reloaded.builtins.matches_hidden_station (QStringLiteral ("K9NEW")));
+    }
+
+    // Run the migration against a readable profile whose backend rejects writes.
+    {
+      auto const format = QSettings::registerFormat ("profile",
+        [] (QIODevice& device, QSettings::SettingsMap& settings) {
+          QDataStream stream {&device};
+          stream >> settings;
+          return stream.status () == QDataStream::Ok;
+        },
+        [] (QIODevice& device, QSettings::SettingsMap const& settings) {
+          if (reject_settings_writes) return false;
+          QDataStream stream {&device};
+          stream << settings;
+          return stream.status () == QDataStream::Ok;
+        });
+      QVERIFY (format != QSettings::InvalidFormat);
+      auto const path = directory.filePath ("v2.profile");
+      QVariantMap v2_doc;
+      {
+        QSettings seed {path, format};
+        QCOMPARE (load_decode_rule_profile (seed).status, RuleSettingsStatus::Valid);
+        v2_doc = v2_document (seed.value (unified_key).toMap ());
+        seed.setValue (unified_key, v2_doc);
+        seed.sync ();
+        QCOMPARE (seed.status (), QSettings::NoError);
+      }
+      QSettings root {path, format};
+      {
+        reject_settings_writes = true;
+        auto allow_writes = qScopeGuard ([] { reject_settings_writes = false; });
+        auto const pending = load_decode_rule_profile (root, ignore_path);
+        QCOMPARE (pending.status, RuleSettingsStatus::MigrationPending);
+        QCOMPARE (pending.builtins.paused_hidden_station_count (), 2);
+
+        auto const copy = directory.filePath ("after-failure.profile");
+        QVERIFY (QFile::copy (path, copy));
+        QSettings reopened {copy, format};
+        QCOMPARE (reopened.value (unified_key).toMap (), v2_doc);
+      }
+      QCOMPARE (load_decode_rule_profile (root, ignore_path).status, RuleSettingsStatus::Valid);
+      auto const copy = directory.filePath ("after-retry.profile");
+      QVERIFY (QFile::copy (path, copy));
+      QSettings reopened {copy, format};
+      QCOMPARE (reopened.value (unified_key).toMap ().value ("version").toInt (), 3);
+      auto const migrated = load_decode_rule_profile (reopened);
+      QCOMPARE (migrated.status, RuleSettingsStatus::Valid);
+      QCOMPARE (migrated.builtins.paused_hidden_station_count (), 2);
+    }
+  }
+
+  void legacy_ignore_import_retries_and_retains_skip_only_settings_data ()
+  {
+    QTest::addColumn<bool> ("unified");
+    QTest::newRow ("legacy") << false;
+    QTest::newRow ("v2") << true;
+  }
+
+  void legacy_ignore_import_retries_and_retains_skip_only_settings ()
+  {
+    QFETCH (bool, unified);
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    auto const profile_path = directory.filePath ("profile.ini");
+    auto const ignore_path = directory.filePath ("ignore.list");
+    QSettings root {profile_path, QSettings::IniFormat};
+    root.setValue ("Common/IgnoreIgnored", true);
+    root.setValue (authored_key, encode_rule_settings ({rule ()}));
+    if (unified)
+      {
+        QCOMPARE (load_decode_rule_profile (root).status, RuleSettingsStatus::Valid);
+        root.setValue (unified_key, v2_document (root.value (unified_key).toMap ()));
+      }
+    root.sync ();
+    QCOMPARE (root.status (), QSettings::NoError);
+    auto const original = root.value (unified_key);
+
+    QVERIFY (QDir {}.mkdir (ignore_path));
+    auto const pending = load_decode_rule_profile (root, ignore_path);
+    QCOMPARE (pending.status, RuleSettingsStatus::MigrationPending);
+    QVERIFY (pending.custom.rules == QList<PolicyRule> {rule ()});
+    QVERIFY (!save_decode_rule_profile (root, {}, pending.builtins));
+    QCOMPARE (root.value (unified_key), original);
+
+    QVERIFY (QDir {}.rmdir (ignore_path));
+    {
+      QFile list {ignore_path};
+      QVERIFY (list.open (QIODevice::WriteOnly));
+      QCOMPARE (list.write ("K1ABC,\n"), 7);
+    }
+    auto const migrated = load_decode_rule_profile (root, ignore_path);
+    QCOMPARE (migrated.status, RuleSettingsStatus::Valid);
+    QVERIFY (migrated.custom.rules == pending.custom.rules);
+
+    auto const copy = directory.filePath ("reopened.ini");
+    QVERIFY (QFile::copy (profile_path, copy));
+    QSettings reloaded {copy, QSettings::IniFormat};
+    auto const profile = load_decode_rule_profile (reloaded);
+    QCOMPARE (profile.status, RuleSettingsStatus::Valid);
+    QCOMPARE (profile.builtins.active_hidden_station_count (), 0);
+    QCOMPARE (profile.builtins.active_skip_only_station_count (), 1);
+    QCOMPARE (profile.builtins.paused_hidden_station_count (), 0);
+    QVERIFY (!profile.builtins.matches_hidden_station (QStringLiteral ("K1ABC")));
+    QVERIFY (profile.builtins.skips_station (QStringLiteral ("K1ABC")));
+    QVERIFY (!profile.builtins.skips_station (QStringLiteral ("K1ABC/P")));
+    QVERIFY (profile.builtins.skips_station (QStringLiteral ("K1ABC/P"), true));
+    QVERIFY (!profile.builtins.skips_station (QStringLiteral ("K1XYZ"), true));
+  }
+
+  void v2_resources_at_the_size_limit_migrate_and_reopen ()
+  {
+    constexpr int resource_limit = 2 * 1024 * 1024;
+    auto const sender = [] (int size) {
+      return QJsonObject {{"operation", "equals-any"}, {"pattern", QString (size, QLatin1Char ('A'))}};
+    };
+    auto const encode = [] (QJsonArray const& senders) {
+      QJsonObject watchlist {{"id", "test"}, {"name", "Test"}, {"senders", senders}, {"slots", QJsonArray {}}};
+      QJsonObject resources {{"watchlists", QJsonArray {watchlist}}, {"subdivisions", QJsonArray {}}};
+      return QJsonDocument {resources}.toJson (QJsonDocument::Compact);
+    };
+    constexpr int sender_count = 512;
+    auto const sender_overhead = QJsonDocument {sender (0)}.toJson (QJsonDocument::Compact).size () + 1;
+    auto const pattern_bytes = resource_limit - encode ({}).size () - sender_count * sender_overhead + 1;
+    QJsonArray senders;
+    for (int index = 0; index < sender_count; ++index)
+      senders << sender (pattern_bytes / sender_count + (index < pattern_bytes % sender_count));
+    auto const resources = encode (senders);
+    QCOMPARE (resources.size (), resource_limit);
+
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    auto const path = directory.filePath ("profile.ini");
+    auto const ignore_path = directory.filePath ("ignore.list");
+    {
+      QFile list {ignore_path};
+      QVERIFY (list.open (QIODevice::WriteOnly));
+      QCOMPARE (list.write ("K1ABC,\n"), 7);
+    }
+    QSettings root {path, QSettings::IniFormat};
+    QCOMPARE (load_decode_rule_profile (root).status, RuleSettingsStatus::Valid);
+    auto v2 = v2_document (root.value (unified_key).toMap ());
+    v2["resources"] = resources;
+    v2["custom"] = encode_rule_settings ({rule ()});
+    root.setValue (unified_key, v2);
+    root.sync ();
+    QCOMPARE (root.status (), QSettings::NoError);
+
+    auto const migrated = load_decode_rule_profile (root, ignore_path);
+    QCOMPARE (migrated.status, RuleSettingsStatus::Valid);
+    QVERIFY (migrated.custom.rules == QList<PolicyRule> {rule ()});
+    QCOMPARE (migrated.builtins.watchlists.size (), 1);
+    QCOMPARE (migrated.builtins.watchlists.front ().senders_.size (), senders.size ());
+    QCOMPARE (migrated.builtins.paused_hidden_station_count (), 1);
+
+    auto over_limit = migrated.builtins;
+    over_limit.watchlists.front ().senders_ << SenderPattern {Operator::EqualsAny, "W1AW"};
+    QVERIFY (!save_decode_rule_profile (root, migrated.custom.rules, over_limit));
+
+    auto const copy = directory.filePath ("reopened.ini");
+    QVERIFY (QFile::copy (path, copy));
+    QSettings reloaded {copy, QSettings::IniFormat};
+    auto const profile = load_decode_rule_profile (reloaded);
+    QCOMPARE (profile.status, RuleSettingsStatus::Valid);
+    QVERIFY (profile.custom.rules == migrated.custom.rules);
+    QVERIFY (profile.builtins == migrated.builtins);
   }
 };
 

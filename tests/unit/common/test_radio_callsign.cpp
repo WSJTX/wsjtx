@@ -15,6 +15,8 @@ private Q_SLOTS:
   void standard ();
   void decodedGrid_data ();
   void decodedGrid ();
+  void stationMatching ();
+  void suggestedPortableBase ();
 };
 
 void TestRadioCallsign::identity_data ()
@@ -121,6 +123,42 @@ void TestRadioCallsign::decodedGrid ()
   QFETCH (QString, grid);
   QFETCH (bool, valid);
   QCOMPARE (grid.contains (QRegularExpression {Radio::decoded_grid_pattern ()}), valid);
+}
+
+void TestRadioCallsign::stationMatching ()
+{
+  QCOMPARE (Radio::normalize_callsign (QStringLiteral (" <w1aw/4ky> ")), QStringLiteral ("W1AW/4KY"));
+
+  // Exact matching ignores portable variants.
+  QVERIFY (Radio::callsign_matches_station (QStringLiteral ("W1AW/4KY"), QStringLiteral ("W1AW/4KY"), false));
+  QVERIFY (Radio::callsign_matches_station (QStringLiteral ("<W1AW/4KY>"), QStringLiteral ("w1aw/4ky"), false));
+  QVERIFY (!Radio::callsign_matches_station (QStringLiteral ("W1AW/4KY"), QStringLiteral ("W1AW"), false));
+  QVERIFY (!Radio::callsign_matches_station (QStringLiteral ("PJ2/KD0BTO"), QStringLiteral ("KD0BTO"), false));
+
+  // Portable matching accepts strokes on either side and operating suffixes without prefix false positives.
+  for (auto const& variant : {"KD0BTO", "PJ2/KD0BTO", "KD0BTO/PJ2", "KD0BTO/P", "PJ2/KD0BTO/P", "<PJ2/KD0BTO>"})
+    {
+      QVERIFY2 (Radio::callsign_matches_station (QString::fromLatin1 (variant), QStringLiteral ("KD0BTO"), true), variant);
+      QVERIFY2 (Radio::callsign_matches_station (QString::fromLatin1 (variant), QStringLiteral ("PJ2/KD0BTO"), true), variant);
+    }
+  for (auto const& variant : {"K1A", "K1A/VP2E", "VP2E/K1A", "K1A/P"})
+    QVERIFY2 (Radio::callsign_matches_station (QString::fromLatin1 (variant), QStringLiteral ("K1A"), true), variant);
+  QVERIFY (Radio::callsign_matches_station (QStringLiteral ("W1AW/4KY"), QStringLiteral ("W1AW"), true));
+  QVERIFY (!Radio::callsign_matches_station (QStringLiteral ("W1AWB"), QStringLiteral ("W1AW"), true));
+  QVERIFY (!Radio::callsign_matches_station (QStringLiteral ("KW1AW"), QStringLiteral ("W1AW"), true));
+  QVERIFY (!Radio::callsign_matches_station (QStringLiteral (""), QStringLiteral ("W1AW"), true));
+}
+
+void TestRadioCallsign::suggestedPortableBase ()
+{
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("PJ2/KD0BTO")), QStringLiteral ("KD0BTO"));
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("KD0BTO/PJ2")), QStringLiteral ("KD0BTO"));
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("PJ2/KD0BTO/P")), QStringLiteral ("KD0BTO"));
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("W1AW/4KY")), QStringLiteral ("W1AW"));
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("EA8/K1A")), QStringLiteral ("K1A"));
+  auto const is_dxcc_prefix = [] (QString const& token) { return token == QLatin1String {"VP2E"}; };
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("K1A/VP2E"), is_dxcc_prefix), QStringLiteral ("K1A"));
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("VP2E/K1A"), is_dxcc_prefix), QStringLiteral ("K1A"));
 }
 
 QTEST_GUILESS_MAIN (TestRadioCallsign)

@@ -6,6 +6,7 @@
 
 #include <QByteArray>
 #include <QSet>
+#include <QStringView>
 #include <QVariant>
 #include <memory>
 #include <optional>
@@ -31,16 +32,36 @@ namespace DecodeRules
 
   QString builtin_alert_key (DecodeHighlightingModel::Highlight type);
 
+  struct HiddenStationEntry final
+  {
+    QString callsign_;
+    bool include_portable_ {false};
+    bool enabled_ {true};
+    bool skip_only_ {false};
+    QString portable_base_ {};
+
+    bool matches (QStringView sender) const;
+  };
+
+  bool operator == (HiddenStationEntry const&, HiddenStationEntry const&);
+  bool operator != (HiddenStationEntry const&, HiddenStationEntry const&);
+
   struct BuiltinRuleSettings final
   {
     QVariantMap options;
     DecodeHighlightingModel::HighlightItems colors;
     QList<Watchlist> watchlists {};
     QList<SubdivisionMapping> subdivisions {};
+    QList<HiddenStationEntry> hidden_stations {};
 
     bool enabled (QString const& key) const;
     QStringList entries (QString const& key) const;
     QString text (QString const& key) const;
+    bool matches_hidden_station (QStringView sender, HiddenStationEntry * matched = nullptr) const;
+    bool skips_station (QStringView sender, bool legacy_wait_reply_match = false) const;
+    int active_hidden_station_count () const;
+    int active_skip_only_station_count () const;
+    int paused_hidden_station_count () const;
   };
 
   bool operator == (BuiltinRuleSettings const&, BuiltinRuleSettings const&);
@@ -80,10 +101,12 @@ namespace DecodeRules
     RuleSettings custom;
     BuiltinRuleSettings builtins;
     RuleSettingsStatus status {RuleSettingsStatus::Valid};
+    int imported_paused_ignore_entries {0};
   };
 
-  DecodeRuleProfile load_decode_rule_profile (QSettings& root);
-  std::optional<DecodeRuleProfile> recover_decode_rule_profile (QSettings& root);
+  DecodeRuleProfile load_decode_rule_profile (QSettings& root, QString const& legacy_ignore_list_path = {});
+  std::optional<DecodeRuleProfile> recover_decode_rule_profile (QSettings& root, QString const& legacy_ignore_list_path = {});
+  QVariantMap decode_rule_profile_update (QSettings const&, QList<PolicyRule> const&, BuiltinRuleSettings const&);
   bool save_decode_rule_profile (QSettings& root, QList<PolicyRule> const&, BuiltinRuleSettings const&);
 }
 

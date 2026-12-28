@@ -224,4 +224,59 @@ namespace Radio
       }
     return prefix;
   }
+
+  QString normalize_callsign (QStringView callsign)
+  {
+    auto trimmed = callsign.trimmed ();
+    if (trimmed.size () >= 2 && trimmed.startsWith (QLatin1Char ('<')) && trimmed.endsWith (QLatin1Char ('>')))
+      trimmed = trimmed.mid (1, trimmed.size () - 2).trimmed ();
+    return trimmed.toString ().toUpper ();
+  }
+
+  bool callsign_matches_station (QStringView sender, QStringView target, bool include_portable)
+  {
+    auto const normalized_sender = normalize_callsign (sender);
+    auto const normalized_target = normalize_callsign (target);
+    if (normalized_sender.isEmpty () || normalized_target.isEmpty ()) return false;
+    if (normalized_sender == normalized_target) return true;
+    if (!include_portable) return false;
+    auto const sender_parts = normalized_sender.split (QLatin1Char ('/'), Qt::SkipEmptyParts);
+    for (auto const& part : sender_parts)
+      if (part == normalized_target) return true;
+    if (normalized_target.contains (QLatin1Char ('/')))
+      {
+        auto const target_base = suggested_portable_base (normalized_target);
+        if (!target_base.isEmpty () && target_base != normalized_target)
+          {
+            for (auto const& part : sender_parts)
+              if (part == target_base) return true;
+          }
+      }
+    return false;
+  }
+
+  QString suggested_portable_base (QString const& callsign,
+                                   std::function<bool (QString const&)> const& is_known_prefix)
+  {
+    auto stripped = callsign_without_operating_suffixes (normalize_callsign (callsign));
+    auto const slash_pos = stripped.indexOf (QLatin1Char ('/'));
+    if (slash_pos < 0) return stripped;
+    auto const parts = stripped.split (QLatin1Char ('/'), Qt::SkipEmptyParts);
+    if (parts.size () == 2)
+      {
+        auto const& left = parts.at (0);
+        auto const& right = parts.at (1);
+        static QRegularExpression const full_call_shape {QStringLiteral (R"(^[A-Z0-9]*[A-Z][0-9]+[A-Z]+$)")};
+        bool const left_full = full_call_shape.match (left).hasMatch ();
+        bool const right_full = full_call_shape.match (right).hasMatch ();
+        if (left_full != right_full) return left_full ? left : right;
+        if (is_known_prefix)
+          {
+            bool const left_prefix = is_known_prefix (left);
+            bool const right_prefix = is_known_prefix (right);
+            if (left_prefix != right_prefix) return left_prefix ? right : left;
+          }
+      }
+    return base_callsign (stripped);
+  }
 }

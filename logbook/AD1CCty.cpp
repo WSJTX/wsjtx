@@ -923,6 +923,37 @@ auto AD1CCty::lookup (QString const& call) const -> Record
   return result;
 }
 
+QStringList AD1CCty::abbreviated_names (EntityView view) const
+{
+  QStringList names;
+  for (auto const& entity : m_->entities_)
+    {
+      if (view == EntityView::DXCC && entity.WAE_only_) continue;
+      auto const name = view == EntityView::DXCC && entity.primary_prefix_ == QLatin1String {"TA"}
+        ? QStringLiteral ("Turkey") : entity.abbreviated_name_;
+      if (!name.isEmpty () && !names.contains (name)) names << name;
+    }
+  names.sort (Qt::CaseInsensitive);
+  return names;
+}
+
+bool AD1CCty::is_primary_prefix (QString const& token, EntityView view) const
+{
+  auto const key = token.trimmed ().toUpper ();
+  if (key.isEmpty ()) return false;
+  auto const& by_prefix = m_->entities_.get<primary_prefix> ();
+  auto const it = by_prefix.find (key);
+  if (it == by_prefix.end ()) return false;
+  return view == EntityView::WAE || !it->WAE_only_;
+}
+
+bool AD1CCty::is_known_prefix (QString const& token, EntityView view) const
+{
+  auto const key = token.trimmed ().toUpper ();
+  if (key.isEmpty ()) return false;
+  return m_->find_alias (key, view, false) != nullptr;
+}
+
 auto AD1CCty::version () const -> QString
 {
   return m_->cty_version_date_;
