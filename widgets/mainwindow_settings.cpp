@@ -248,18 +248,15 @@ void MainWindow::writeSettings()
   m_settings->endGroup();
 }
 
-std::array<std::pair<char const *, QAction *>, 25> MainWindow::decodeRuleActions () const
+std::array<std::pair<char const *, QAction *>, 22> MainWindow::decodeRuleActions () const
 {
   return {{
     {"HighlightB4", ui->actionHighlightB4},
     {"HighlightToday", ui->actionHighlightToday},
-    {"HighlightIgnored", ui->actionHighlightIgnored},
     {"HideB4", ui->actionHideB4},
     {"HideToday", ui->actionHideToday},
-    {"HideIgnored", ui->actionHideIgnored},
     {"IgnoreB4", ui->actionIgnoreB4},
     {"IgnoreToday", ui->actionIgnoreToday},
-    {"IgnoreIgnored", ui->actionIgnoreIgnored},
     {"HideTerritory1", ui->actionHideTerritory1},
     {"HideTerritory2", ui->actionHideTerritory2},
     {"HideTerritory3", ui->actionHideTerritory3},
@@ -284,6 +281,7 @@ void MainWindow::updateDecodeRuleActions ()
   auto const& rules = m_config.builtin_decode_rules ();
   for (auto const& effect : decodeRuleActions ())
     effect.second->setChecked (rules.enabled (QLatin1String (effect.first)));
+  updateHiddenStationsActionLabel ();
   refreshCallRosterPresentation ();
 }
 

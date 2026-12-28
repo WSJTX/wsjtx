@@ -442,7 +442,8 @@ private slots:
     QVERIFY (display.displayDecodedText (directed, "W1AAA", "FT8", false, logbook));
     display.setTextCursor (display.document ()->find ("selected text"));
     auto const point = positionWithin (display, "CQ");
-    QStringList const actions {"Select K1ABC (no Tx)", "", "Copy Callsign", "Copy Grid", "Copy Message", ""};
+    QStringList const actions {"Select K1ABC (no Tx)", "", "Copy Callsign", "Copy Grid", "Copy Message", "",
+                                "Hide K1ABC", "Manage Filters…", ""};
     QCOMPARE (ContextMenuTest::open (display, point), actions + standard);
     auto * clipboard = QApplication::clipboard ();
     QVERIFY (clipboard);
@@ -455,7 +456,8 @@ private slots:
     QCOMPARE (display.textCursor ().selectedText (), QString {"selected text"});
 
     auto const destination = positionWithin (display, "W9XYZ");
-    QStringList const noGrid {"Select G3BBB (no Tx)", "", "Copy Callsign", "Copy Message", ""};
+    QStringList const noGrid {"Select G3BBB (no Tx)", "", "Copy Callsign", "Copy Message", "",
+                                "Hide G3BBB", "Manage Filters…", ""};
     QCOMPARE (ContextMenuTest::open (display, destination, "Copy Callsign"), noGrid + standard);
     QCOMPARE (clipboard->text (), QString {"G3BBB"});
     display.setTextCursor (display.document ()->find ("K1ABC"));
@@ -2350,6 +2352,74 @@ private slots:
                                          false, false, false, 0.0f, false, -99, {}, true,
                                          &facts, true, {}, true, {}, true));
     QVERIFY (!play_MyCall);
+  }
+
+  void contextMenuHideAndUndoStrip ()
+  {
+    createConfiguration (false);
+    LogBook logbook {&configuration_->history_settings ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get (), true);
+    display.resize (480, 200);
+    display.setFrameStyle (QFrame::Box | QFrame::Plain);
+    display.setLineWidth (10);
+    display.show ();
+
+    DecodedText const previous {"072945 -11  0.4 1400 ~  CQ K9XYZ EN51"};
+    QVERIFY (display.displayDecodedText (previous, "K1ABC", "FT8", false, logbook, "20m"));
+    DecodedText const compound {"073000 -10  0.3 1500 ~  CQ W1AW/4KY FN31"};
+    QVERIFY (display.displayDecodedText (compound, "K1ABC", "FT8", false, logbook, "20m"));
+    auto cursor = display.document ()->find ("W1AW/4KY");
+    QVERIFY (!cursor.isNull ());
+    cursor.clearSelection ();
+    auto const rect = display.cursorRect (cursor);
+    QPoint const pos {rect.x (), rect.top () + 1};
+
+    bool hidden_state {false};
+    display.setHiddenStationQuery ([&hidden_state] (QString const&) { return hidden_state; });
+
+    QSignalSpy hide_spy (&display, &DisplayText::hideStationRequested);
+    QSignalSpy unhide_spy (&display, &DisplayText::unhideStationRequested);
+    QSignalSpy manage_spy (&display, &DisplayText::manageFiltersRequested);
+
+    auto const labels = ContextMenuTest::open (display, pos, "Hide W1AW/4KY");
+    QVERIFY (labels.contains ("Copy Callsign"));
+    QVERIFY (labels.contains ("Copy Grid"));
+    ContextMenuTest::open (display, pos, "Hide all W1AW (incl. portable)");
+    ContextMenuTest::open (display, pos, "Manage Filters…");
+    QCOMPARE (hide_spy.count (), 2);
+    QCOMPARE (hide_spy.at (0).at (0).toString (), QStringLiteral ("W1AW/4KY"));
+    QCOMPARE (hide_spy.at (0).at (1).toBool (), false);
+    QCOMPARE (hide_spy.at (1).at (0).toString (), QStringLiteral ("W1AW"));
+    QCOMPARE (hide_spy.at (1).at (1).toBool (), true);
+    QCOMPARE (manage_spy.count (), 1);
+
+    hidden_state = true;
+    ContextMenuTest::open (display, pos, "Unhide W1AW/4KY");
+    QCOMPARE (unhide_spy.count (), 1);
+    QCOMPARE (unhide_spy.at (0).at (0).toString (), QStringLiteral ("W1AW/4KY"));
+
+    // Transient Undo strip shows without stealing focus and runs secondary / undo callbacks.
+    bool secondary_ran {false};
+    bool undo_ran {false};
+    display.setFocus ();
+    display.showHideConfirmation ("W1AW/4KY hidden", "Hide all W1AW portable",
+                                  [&] { secondary_ran = true; }, [&] { undo_ran = true; });
+    auto * strip = display.findChild<QWidget *> ("hideConfirmationStrip");
+    auto * undo_btn = display.findChild<QToolButton *> ("hideConfirmationUndoButton");
+    auto * secondary_btn = display.findChild<QToolButton *> ("hideConfirmationSecondaryButton");
+    QVERIFY (strip && strip->isVisible ());
+    QVERIFY (undo_btn && undo_btn->isVisible () && secondary_btn && secondary_btn->isVisible ());
+    QVERIFY (!strip->isAncestorOf (QApplication::focusWidget ()));
+    secondary_btn->click ();
+    QVERIFY (secondary_ran);
+    QVERIFY (!strip->isVisible ());
+
+    display.showHideConfirmation ("W1AW hidden", {}, {}, [&] { undo_ran = true; });
+    QVERIFY (strip->isVisible ());
+    undo_btn->click ();
+    QVERIFY (undo_ran);
+    QVERIFY (!strip->isVisible ());
   }
 };
 

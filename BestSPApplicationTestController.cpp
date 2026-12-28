@@ -60,7 +60,6 @@ extern bool m_muted;
 extern bool pounce;
 extern bool wait_and_call;
 extern bool no_wait_and_call;
-extern QString ignoreList;
 extern bool programStart;
 
 namespace
@@ -408,8 +407,6 @@ bool BestSPApplicationTestController::startRequest (quint64 frequency, QString c
   window_->ui->dxGridEntry->clear ();
   window_->ui->actionHideAS->setChecked (false);
   window_->ui->actionIgnoreB4->setChecked (false);
-  window_->ui->actionIgnoreIgnored->setChecked (false);
-  ignoreList.clear ();
   window_->m_config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
   window_->m_config.set_decode_rule_menu_switch ("ShowHiddenCallers", false);
   window_->ui->respondComboBox->setCurrentIndex (

@@ -241,6 +241,12 @@ void MainWindow::prepareActiveStations ()
     });
     connect (m_ActiveStationsWidget.data (), &ActiveStations::callRosterCallRequested,
              this, &MainWindow::callFromRoster);
+    auto * roster = m_ActiveStationsWidget->callRoster ();
+    roster->setHiddenStationQuery ([this] (QString const& call) { return isStationHidden (call); });
+    roster->setKnownPrefixResolver ([this] (QString const& token) { return isKnownDxccPrefix (token); });
+    connect (roster, &CallRosterWidget::hideStationRequested, this, &MainWindow::hideStation);
+    connect (roster, &CallRosterWidget::unhideStationRequested, this, &MainWindow::unhideStation);
+    connect (roster, &CallRosterWidget::manageFiltersRequested, this, &MainWindow::openDecodeRulesEditor);
   }
   configActiveStations ();
   if (m_specOp == SpecOp::ARRL_DIGI) updateRate ();

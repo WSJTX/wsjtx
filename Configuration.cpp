@@ -255,6 +255,7 @@
 #include "Network/NetworkServerLookup.hpp"
 #include "Network/FoxVerifier.hpp"
 #include "widgets/DecodeRulesDialog.hpp"
+#include "widgets/HiddenStationsDialog.hpp"
 #include "widgets/MessageBox.hpp"
 #include "widgets/SettingsDialogLayout.hpp"
 #include "widgets/SuggestedFrequenciesDialog.hpp"
@@ -1874,6 +1875,39 @@ bool Configuration::edit_decode_rules (QWidget * parent)
     }
   return false;
 }
+bool Configuration::edit_hidden_stations (QWidget * parent)
+{
+  if (m_->direct_rule_editor_active_) return false;
+  if (m_->isVisible ())
+    {
+      m_->raise ();
+      m_->activateWindow ();
+      return false;
+    }
+  if (!unified_decode_rules_available ()) return false;
+  QScopedValueRollback<bool> active {m_->direct_rule_editor_active_, true};
+  auto const& current = m_->decode_rule_profile_;
+  HiddenStationsDialog dialog {current.builtins.hidden_stations,
+                               current.imported_paused_ignore_entries > 0,
+                               true, parent};
+  while (dialog.exec () == QDialog::Accepted)
+    {
+      auto builtins = current.builtins;
+      builtins.hidden_stations = dialog.entries ();
+      if (builtins.hidden_stations == current.builtins.hidden_stations) return true;
+      if (!DecodeRules::save_decode_rule_profile (*m_->settings_, current.custom.rules, builtins))
+        {
+          MessageBox::warning_message (&dialog, tr ("Could not save Hidden Stations"),
+                                       tr ("The hidden station list could not be written to this profile."));
+          continue;
+        }
+      m_->decode_rule_profile_.builtins = std::move (builtins);
+      Q_EMIT decode_rules_changed ();
+      return true;
+    }
+  return false;
+}
+
 bool Configuration::set_decode_rule_menu_switch (QString const& key, bool enabled)
 {
   if (m_->direct_rule_editor_active_ || m_->isVisible ()) return false;

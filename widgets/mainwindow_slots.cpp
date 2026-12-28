@@ -62,7 +62,6 @@ extern bool programStart;
 extern int m_msk144_tr;
 extern int m_msk144_tr2;
 extern int m_msk144_tr6;
-extern QString ignoreList;
 extern QString ALLCALL7;
 extern QString m_hisCall0;
 
@@ -434,9 +433,9 @@ void MainWindow::addCallToDatabase ()
   if (!error.isEmpty ()) MessageBox::warning_message (this, title, error);
 }
 
-void MainWindow::on_ignoreButton_clicked()                    //Ignore button
+void MainWindow::on_ignoreButton_clicked()                    //Hide button
 {
-  addCallsignToignoreList();
+  hideStation (m_hisCall, false);
 }
 
 void MainWindow::on_DX_Call_Button_clicked (bool checked)

@@ -20,6 +20,8 @@
 #include "DecodeRules.hpp"
 
 class QAction;
+class QFrame;
+class QLabel;
 class QResizeEvent;
 class QToolButton;
 class Configuration;
@@ -110,6 +112,17 @@ public:
   Q_SIGNAL void selectStationWithoutTx (QString const& call, QString const& grid, QString const& mode,
                                         int frequency, int snr, unsigned timeSeconds);
   Q_SIGNAL void erased ();
+  Q_SIGNAL void hideStationRequested (QString const& callsign, bool includePortable);
+  Q_SIGNAL void unhideStationRequested (QString const& callsign);
+  Q_SIGNAL void manageFiltersRequested ();
+
+  void setHiddenStationQuery (std::function<bool (QString const&)> query);
+  void setKnownPrefixResolver (std::function<bool (QString const&)> resolver);
+  void showHideConfirmation (QString const& text,
+                             QString const& secondaryLabel = {},
+                             std::function<void ()> onSecondary = {},
+                             std::function<void ()> onUndo = {});
+  void dismissHideConfirmation ();
 
   Q_SLOT void insertText (QString const& text, QColor bg = QColor {}, QColor fg = QColor {}
                           , QString const& call1 = QString {}, QString const& call2 = QString {}, QTextCursor::MoveOperation location=QTextCursor::End);
@@ -139,6 +152,7 @@ private:
   void contextMenuEvent (QContextMenuEvent *) override;
   void showContextMenu (QPoint const&);
   void resizeEvent (QResizeEvent *) override;
+  bool eventFilter (QObject * watched, QEvent * event) override;
 
   bool decodesFromTop () const;
   bool stickyScrollEnabled () const;
@@ -146,6 +160,7 @@ private:
   void scrollRangeChanged (int minimum, int maximum);
   void userScrolledTo (int position);
   void updateReturnToLiveButton ();
+  void updateHideConfirmationStrip ();
 
   Configuration const * m_config;
   bool m_bPrincipalPrefix;
@@ -180,6 +195,16 @@ private:
   QMetaObject::Connection configuration_connection_;
   long long modified_vertical_scrollbar_max_;
   QToolButton * return_to_live_button_;
+  QFrame * hide_confirmation_strip_;
+  QLabel * hide_confirmation_label_;
+  QToolButton * hide_confirmation_secondary_;
+  QToolButton * hide_confirmation_undo_;
+  QToolButton * hide_confirmation_close_;
+  QTimer hide_confirmation_timer_;
+  std::function<void ()> hide_confirmation_on_secondary_;
+  std::function<void ()> hide_confirmation_on_undo_;
+  std::function<bool (QString const&)> hidden_station_query_;
+  std::function<bool (QString const&)> known_prefix_resolver_;
   int live_scroll_position_;
   QTextCursor last_decoded_cursor_;
 };

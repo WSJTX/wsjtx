@@ -21,6 +21,10 @@
 #include <QTextBlock>
 #include <QMenu>
 #include <QAction>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
 #include <QListIterator>
 #include <QScrollBar>
 #include <QToolButton>
@@ -139,6 +143,11 @@ DisplayText::DisplayText(QWidget *parent)
   , following_live_activity_ {true}
   , modified_vertical_scrollbar_max_ {-1}
   , return_to_live_button_ {new QToolButton {viewport ()}}
+  , hide_confirmation_strip_ {new QFrame {viewport ()}}
+  , hide_confirmation_label_ {new QLabel {hide_confirmation_strip_}}
+  , hide_confirmation_secondary_ {new QToolButton {hide_confirmation_strip_}}
+  , hide_confirmation_undo_ {new QToolButton {hide_confirmation_strip_}}
+  , hide_confirmation_close_ {new QToolButton {hide_confirmation_strip_}}
   , live_scroll_position_ {0}
 {
   setReadOnly (true);
@@ -151,6 +160,52 @@ DisplayText::DisplayText(QWidget *parent)
 
   connect (this, &DisplayText::customContextMenuRequested, this, &DisplayText::showContextMenu);
   connect (erase_action_, &QAction::triggered, this, &DisplayText::erase);
+
+  hide_confirmation_strip_->setObjectName (QStringLiteral ("hideConfirmationStrip"));
+  hide_confirmation_strip_->setFrameShape (QFrame::StyledPanel);
+  hide_confirmation_strip_->setAutoFillBackground (true);
+  hide_confirmation_strip_->setCursor (Qt::ArrowCursor);
+  Theme::setState (hide_confirmation_strip_, Theme::State::Information);
+  auto * strip_layout = new QHBoxLayout {hide_confirmation_strip_};
+  strip_layout->setContentsMargins (8, 3, 6, 3);
+  strip_layout->setSpacing (6);
+  hide_confirmation_label_->setObjectName (QStringLiteral ("hideConfirmationLabel"));
+  hide_confirmation_secondary_->setObjectName (QStringLiteral ("hideConfirmationSecondaryButton"));
+  hide_confirmation_secondary_->setAutoRaise (true);
+  hide_confirmation_secondary_->setFocusPolicy (Qt::TabFocus);
+  hide_confirmation_undo_->setObjectName (QStringLiteral ("hideConfirmationUndoButton"));
+  hide_confirmation_undo_->setText (tr ("Undo"));
+  hide_confirmation_undo_->setAutoRaise (true);
+  hide_confirmation_undo_->setFocusPolicy (Qt::TabFocus);
+  hide_confirmation_close_->setObjectName (QStringLiteral ("hideConfirmationCloseButton"));
+  hide_confirmation_close_->setText (QStringLiteral ("×"));
+  hide_confirmation_close_->setAccessibleName (tr ("Dismiss notification"));
+  hide_confirmation_close_->setToolTip (tr ("Dismiss"));
+  hide_confirmation_close_->setAutoRaise (true);
+  hide_confirmation_close_->setFocusPolicy (Qt::TabFocus);
+  strip_layout->addWidget (hide_confirmation_label_);
+  strip_layout->addWidget (hide_confirmation_secondary_);
+  strip_layout->addWidget (hide_confirmation_undo_);
+  strip_layout->addWidget (hide_confirmation_close_);
+  hide_confirmation_strip_->hide ();
+  hide_confirmation_strip_->installEventFilter (this);
+  hide_confirmation_secondary_->installEventFilter (this);
+  hide_confirmation_undo_->installEventFilter (this);
+  hide_confirmation_close_->installEventFilter (this);
+  hide_confirmation_timer_.setSingleShot (true);
+  hide_confirmation_timer_.setInterval (8000);
+  connect (&hide_confirmation_timer_, &QTimer::timeout, this, &DisplayText::dismissHideConfirmation);
+  connect (hide_confirmation_close_, &QToolButton::clicked, this, &DisplayText::dismissHideConfirmation);
+  connect (hide_confirmation_secondary_, &QToolButton::clicked, this, [this] {
+      auto callback = std::move (hide_confirmation_on_secondary_);
+      dismissHideConfirmation ();
+      if (callback) callback ();
+    });
+  connect (hide_confirmation_undo_, &QToolButton::clicked, this, [this] {
+      auto callback = std::move (hide_confirmation_on_undo_);
+      dismissHideConfirmation ();
+      if (callback) callback ();
+    });
 
   return_to_live_button_->setObjectName (QStringLiteral ("returnToLiveActivityButton"));
   return_to_live_button_->setText (tr ("Return to live activity"));
@@ -268,8 +323,15 @@ void DisplayText::updateReturnToLiveButton ()
                                    , available_height);
   auto const button_width = qMin (hint.width () + 8, available_width);
   return_to_live_button_->resize (button_width, button_height);
-  return_to_live_button_->move (qMax (margin, viewport ()->width () - button_width - margin)
-                                , qMax (margin, viewport ()->height () - button_height - margin));
+  int y = qMax (margin, viewport ()->height () - button_height - margin);
+  if (hide_confirmation_strip_->isVisible ())
+    {
+      auto const strip_right = hide_confirmation_strip_->x () + hide_confirmation_strip_->width () + margin;
+      auto const button_left = qMax (margin, viewport ()->width () - button_width - margin);
+      if (button_left < strip_right)
+        y = qMax (margin, hide_confirmation_strip_->y () - button_height - margin);
+    }
+  return_to_live_button_->move (qMax (margin, viewport ()->width () - button_width - margin), y);
   auto const wanted = stickyScrollEnabled ()
     && vertical_scroll_bar->maximum () > vertical_scroll_bar->minimum ()
     && !following_live_activity_
@@ -287,9 +349,95 @@ void DisplayText::updateReturnToLiveButton ()
   return_to_live_button_->setVisible (wanted);
 }
 
+void DisplayText::updateHideConfirmationStrip ()
+{
+  if (!hide_confirmation_strip_->isVisible ()) return;
+  auto const margin = 4;
+  auto const hint = hide_confirmation_strip_->sizeHint ();
+  auto const max_width = qMax (0, viewport ()->width () - 2 * margin);
+  auto const width = qMin (hint.width (), max_width);
+  auto const height = qMin (hint.height (), qMax (0, viewport ()->height () - 2 * margin));
+  hide_confirmation_strip_->resize (width, height);
+  hide_confirmation_strip_->move (margin, qMax (margin, viewport ()->height () - height - margin));
+  hide_confirmation_strip_->raise ();
+  updateReturnToLiveButton ();
+}
+
+void DisplayText::setHiddenStationQuery (std::function<bool (QString const&)> query)
+{
+  hidden_station_query_ = std::move (query);
+}
+
+void DisplayText::setKnownPrefixResolver (std::function<bool (QString const&)> resolver)
+{
+  known_prefix_resolver_ = std::move (resolver);
+}
+
+void DisplayText::showHideConfirmation (QString const& text,
+                                        QString const& secondaryLabel,
+                                        std::function<void ()> onSecondary,
+                                        std::function<void ()> onUndo)
+{
+  hide_confirmation_label_->setText (text);
+  hide_confirmation_on_secondary_ = std::move (onSecondary);
+  hide_confirmation_on_undo_ = std::move (onUndo);
+  hide_confirmation_secondary_->setText (secondaryLabel);
+  hide_confirmation_secondary_->setVisible (!secondaryLabel.isEmpty () && static_cast<bool> (hide_confirmation_on_secondary_));
+  hide_confirmation_undo_->setVisible (static_cast<bool> (hide_confirmation_on_undo_));
+  hide_confirmation_strip_->setVisible (true);
+  updateHideConfirmationStrip ();
+  hide_confirmation_timer_.start ();
+}
+
+void DisplayText::dismissHideConfirmation ()
+{
+  hide_confirmation_timer_.stop ();
+  hide_confirmation_on_secondary_ = {};
+  hide_confirmation_on_undo_ = {};
+  bool const had_focus = hide_confirmation_strip_->isAncestorOf (focusWidget ());
+  hide_confirmation_strip_->hide ();
+  if (had_focus) setFocus (Qt::OtherFocusReason);
+  updateReturnToLiveButton ();
+}
+
+bool DisplayText::eventFilter (QObject * watched, QEvent * event)
+{
+  if (watched == hide_confirmation_strip_
+      || watched == hide_confirmation_secondary_
+      || watched == hide_confirmation_undo_
+      || watched == hide_confirmation_close_)
+    {
+      switch (event->type ())
+        {
+        case QEvent::Enter:
+        case QEvent::FocusIn:
+          hide_confirmation_timer_.stop ();
+          break;
+        case QEvent::Leave:
+        case QEvent::FocusOut:
+          if (hide_confirmation_strip_->isVisible ()
+              && !hide_confirmation_strip_->underMouse ()
+              && !hide_confirmation_strip_->isAncestorOf (focusWidget ()))
+            hide_confirmation_timer_.start ();
+          break;
+        case QEvent::KeyPress:
+          if (static_cast<QKeyEvent *> (event)->key () == Qt::Key_Escape)
+            {
+              dismissHideConfirmation ();
+              return true;
+            }
+          break;
+        default:
+          break;
+        }
+    }
+  return QTextEdit::eventFilter (watched, event);
+}
+
 void DisplayText::resizeEvent (QResizeEvent * e)
 {
   QTextEdit::resizeEvent (e);
+  updateHideConfirmationStrip ();
   updateReturnToLiveButton ();
 }
 
@@ -500,6 +648,24 @@ void DisplayText::showContextMenu (QPoint const& position)
       copy (tr ("Copy Callsign"), row.sender);
       if (!row.grid.isEmpty ()) copy (tr ("Copy Grid"), row.grid);
       copy (tr ("Copy Message"), row.payload.isEmpty () ? line : row.payload);
+      menu->insertSeparator (before);
+
+      auto const call = row.sender;
+      bool const hidden = hidden_station_query_ && hidden_station_query_ (call);
+      if (hidden)
+        insert (tr ("Unhide %1").arg (call), [this, call] { Q_EMIT unhideStationRequested (call); });
+      else
+        insert (tr ("Hide %1").arg (call), [this, call] { Q_EMIT hideStationRequested (call, false); });
+
+      if (call.contains (QLatin1Char ('/')))
+        {
+          auto const base = Radio::suggested_portable_base (call, known_prefix_resolver_);
+          if (!base.isEmpty () && base != call && !(hidden && hidden_station_query_ (base)))
+            insert (tr ("Hide all %1 (incl. portable)").arg (base), [this, base] {
+              Q_EMIT hideStationRequested (base, true);
+            });
+        }
+      insert (tr ("Manage Filters…"), &DisplayText::manageFiltersRequested);
       menu->insertSeparator (before);
     }
   menu->exec (viewport ()->mapToGlobal (point));

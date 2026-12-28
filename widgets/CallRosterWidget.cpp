@@ -39,6 +39,7 @@
 
 #include "CallRosterSpotDialog.hpp"
 #include "PanelControlRow.hpp"
+#include "Radio.hpp"
 #include "SettingsGroup.hpp"
 #include "Theme.hpp"
 #include "qt_helpers.hpp"
@@ -1694,6 +1695,16 @@ void CallRosterWidget::requestCall (CallTarget const& target, Qt::KeyboardModifi
   emit callRequested (target.call, decodeId, modifiers);
 }
 
+void CallRosterWidget::setHiddenStationQuery (std::function<bool (QString const&)> query)
+{
+  hiddenStationQuery_ = std::move (query);
+}
+
+void CallRosterWidget::setKnownPrefixResolver (std::function<bool (QString const&)> resolver)
+{
+  knownPrefixResolver_ = std::move (resolver);
+}
+
 void CallRosterWidget::showHeaderContextMenu (QPoint const& pos)
 {
   syncColumnActions ();
@@ -1734,6 +1745,34 @@ void CallRosterWidget::showTableContextMenu (QPoint const& pos)
                   if (auto * cb = QGuiApplication::clipboard ()) cb->setText (grid);
                 });
             }
+          menu.addSeparator ();
+          bool const hidden = hiddenStationQuery_ && hiddenStationQuery_ (call);
+          if (hidden)
+            {
+              connect (menu.addAction (tr ("Unhide %1").arg (call)), &QAction::triggered, this, [this, call] {
+                  emit unhideStationRequested (call);
+                });
+            }
+          else
+            {
+              connect (menu.addAction (tr ("Hide %1").arg (call)), &QAction::triggered, this, [this, call] {
+                  emit hideStationRequested (call, false);
+                });
+            }
+          if (call.contains (QLatin1Char ('/')))
+            {
+              auto const base = Radio::suggested_portable_base (call, knownPrefixResolver_);
+              if (!base.isEmpty () && base != call
+                  && !(hidden && hiddenStationQuery_ && hiddenStationQuery_ (base)))
+                {
+                  connect (menu.addAction (tr ("Hide all %1 (incl. portable)").arg (base)), &QAction::triggered,
+                           this, [this, base] {
+                               emit hideStationRequested (base, true);
+                             });
+                }
+            }
+          connect (menu.addAction (tr ("Manage Filters…")), &QAction::triggered, this,
+                   &CallRosterWidget::manageFiltersRequested);
           menu.addSeparator ();
         }
     }

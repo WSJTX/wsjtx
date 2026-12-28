@@ -43,7 +43,6 @@ extern bool m_txing;
 extern bool pounce;
 extern bool wait_and_call;
 extern bool no_wait_and_call;
-extern QString ignoreList;
 extern QSet<QString> earlyDecodeKeys;
 extern bool programStart;
 extern bool m_muted;
@@ -166,13 +165,10 @@ bool WaitFeaturesApplicationTestController::startReception (
   g_iptt = 0;
   m_txing = false;
   earlyDecodeKeys.clear ();
-  ignoreList.clear ();
   window_->m_config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
   window_->m_config.set_decode_rule_menu_switch ("ShowHiddenCallers", false);
   window_->ui->DX_Call_Button->setChecked (false);
   window_->ui->tuneButton->setChecked (false);
-  window_->ui->actionIgnoreIgnored->setChecked (false);
-  window_->ui->actionHideIgnored->setChecked (false);
   window_->ui->cbBypass->setChecked (false);
   window_->ui->cbAutoSeq->setChecked (true);
   window_->ui->respondComboBox->setCurrentIndex (

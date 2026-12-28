@@ -188,6 +188,7 @@ public:
   bool unified_decode_rules_available () const;
   void select_decode_rules_page ();
   bool edit_decode_rules (QWidget * parent);
+  bool edit_hidden_stations (QWidget * parent);
   bool set_decode_rule_menu_switch (QString const& key, bool enabled);
   bool set_worked_filter_mode (QString const& hide_key, QString const& skip_key, bool hide, bool skip);
   bool mutate_hidden_stations (std::function<void (QList<DecodeRules::HiddenStationEntry>&)> mutator);

@@ -625,9 +625,10 @@ private slots:
   void on_logQSOButton_clicked();
   void read_txLog();
   void on_actionErase_Tx_Log_triggered();
-  void read_ignoreList();
-  void addCallsignToignoreList();
-  void on_actionErase_Ignore_List_triggered();
+  void hideStation (QString const& callsign, bool includePortable);
+  void unhideStation (QString const& callsign);
+  void openDecodeRulesEditor ();
+  void updateHiddenStationsActionLabel ();
   void read_ALLCALL7();
   void remove_old_files(const QString &directoryPath, int daysOld);
   void on_actionJT9_triggered();
@@ -879,6 +880,7 @@ private:
   bool isActiveQsoPartner (QString const& sender) const;
   bool isStationHidden (QString const& sender, DecodeRules::BuiltinRuleSettings const * draft = nullptr,
                         DecodeRules::HiddenStationEntry * matched = nullptr) const;
+  bool isKnownDxccPrefix (QString const& token) const;
   DecodeOutputPlan::SelectionExclusions selectionExclusions (
     DecodeClassification const&, QDate const& todayUtc, DecodeRules::BuiltinRuleSettings const * draft = nullptr,
     bool example = false) const;
@@ -931,7 +933,7 @@ private:
   DecodeRules::BuiltinRulePreview previewBuiltinDecodeRules (
     DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&) const;
   void updateDecodeRuleActions ();
-  std::array<std::pair<char const *, QAction *>, 25> decodeRuleActions () const;
+  std::array<std::pair<char const *, QAction *>, 22> decodeRuleActions () const;
   static void highlight_rule_sender (DisplayText&, DecodeRules::DecodeContext const&,
                                      QColor const& background, QColor const& foreground = {});
   bool hideByDecodeRule (DecodeRules::EditorRuleEffects const&, DecodeOperatingContext const&) const;
@@ -1428,6 +1430,7 @@ private:
   bool iqTxKeyed () const;                 // a transmission, PTT request or rig tune is under way
   std::optional<int> iqStoredTxAntenna (QString const& band) const;   // the confirmed port of a band, if valid
   QAction * m_actionIqSpectrum {nullptr};
+  QAction * m_hiddenStationsAction {nullptr};
   QScopedPointer<LogQSO> m_logDlg;
   QScopedPointer<Astro> m_astroWidget;
   QScopedPointer<SunNoiseDialog> m_sunNoiseDialog;

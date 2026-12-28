@@ -507,7 +507,6 @@ bool programStart = true;
 int m_msk144_tr {30};
 int m_msk144_tr2 {30};
 int m_msk144_tr6 {15};
-QString ignoreList;
 QString ALLCALL7 = "";
 QString m_hisCall0 = "";
 QSet<QString> earlyDecodeKeys;
@@ -1343,31 +1342,54 @@ MainWindow::MainWindow(QDir const& temp_directory,
   auto * edit_rules = new QAction {tr ("Edit Filters, Colors && Alerts…"), ui->menuFilters};
   edit_rules->setObjectName (QStringLiteral ("actionEditDecodeRules"));
   ui->menuFilters->insertAction (first_filter_action, edit_rules);
+  m_hiddenStationsAction = new QAction {tr ("Hidden Stations…"), ui->menuFilters};
+  m_hiddenStationsAction->setObjectName (QStringLiteral ("actionHiddenStations"));
+  ui->menuFilters->insertAction (first_filter_action, m_hiddenStationsAction);
   auto * bypass_filters = new QAction {tr ("Bypass Filters (BP)"), ui->menuFilters};
   bypass_filters->setCheckable (true);
   ui->menuFilters->insertAction (first_filter_action, bypass_filters);
   ui->menuFilters->insertSeparator (first_filter_action);
   connect (bypass_filters, &QAction::toggled, ui->cbBypass, &QCheckBox::setChecked);
   connect (ui->cbBypass, &QCheckBox::toggled, bypass_filters, &QAction::setChecked);
-  connect (edit_rules, &QAction::triggered, this, [this] {
+  connect (edit_rules, &QAction::triggered, this, &MainWindow::openDecodeRulesEditor);
+  connect (m_hiddenStationsAction, &QAction::triggered, this, [this] {
     if (!m_config.unified_decode_rules_available ())
       {
         m_config.select_decode_rules_page ();
         on_actionSettings_triggered ();
       }
-    else if (m_config.edit_decode_rules (this))
+    else if (m_config.edit_hidden_stations (this))
       {
         cancelBestSPForCQSelection ();
         check_button_color ();
       }
   });
+  for (auto * pane : {bandActivityDisplay (), rxFrequencyDisplay ()})
+    {
+      pane->setHiddenStationQuery ([this] (QString const& call) { return isStationHidden (call); });
+      pane->setKnownPrefixResolver ([this] (QString const& token) { return isKnownDxccPrefix (token); });
+      connect (pane, &DisplayText::hideStationRequested, this, &MainWindow::hideStation);
+      connect (pane, &DisplayText::unhideStationRequested, this, &MainWindow::unhideStation);
+      connect (pane, &DisplayText::manageFiltersRequested, this, &MainWindow::openDecodeRulesEditor);
+    }
   connect (&m_config, &Configuration::decode_rules_changed, this, &MainWindow::updateDecodeRuleActions);
   connect (&m_config, &Configuration::decode_highlighting_changed, this, &MainWindow::refreshCallRosterPresentation);
   connect (ui->cbBypass, &QCheckBox::toggled, this, &MainWindow::refreshCallRosterPresentation);
   connect (ui->cbCQonly, &QCheckBox::toggled, this, &MainWindow::refreshCallRosterPresentation);
   for (auto const& effect : decodeRuleActions ())
     connect (effect.second, &QAction::triggered, this, [this, key = QString::fromLatin1 (effect.first), action = effect.second] (bool checked) {
-      if (!m_config.set_decode_rule_menu_switch (key, checked))
+      bool saved {false};
+      if (checked && key == QLatin1String ("HideB4"))
+        saved = m_config.set_worked_filter_mode (QStringLiteral ("HideB4"), QStringLiteral ("IgnoreB4"), true, false);
+      else if (checked && key == QLatin1String ("IgnoreB4"))
+        saved = m_config.set_worked_filter_mode (QStringLiteral ("HideB4"), QStringLiteral ("IgnoreB4"), false, true);
+      else if (checked && key == QLatin1String ("HideToday"))
+        saved = m_config.set_worked_filter_mode (QStringLiteral ("HideToday"), QStringLiteral ("IgnoreToday"), true, false);
+      else if (checked && key == QLatin1String ("IgnoreToday"))
+        saved = m_config.set_worked_filter_mode (QStringLiteral ("HideToday"), QStringLiteral ("IgnoreToday"), false, true);
+      else
+        saved = m_config.set_decode_rule_menu_switch (key, checked);
+      if (!saved)
         {
           action->setChecked (m_config.builtin_decode_rules ().enabled (key));
           MessageBox::warning_message (this, tr ("Could not save filter setting"),
@@ -2504,10 +2526,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   {
     PerformanceTrace::Phase tx_log_load {m_startup_trace_run, "tx_log.load"};
     read_txLog();
-  }
-  {
-    PerformanceTrace::Phase ignore_list_load {m_startup_trace_run, "ignore_list.load"};
-    read_ignoreList();
   }
   {
     PerformanceTrace::Phase allcall_load {m_startup_trace_run, "allcall.load"};
@@ -5006,7 +5024,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
       break;
     case Qt::Key_I:
       if(e->modifiers() & Qt::ControlModifier) {
-        addCallsignToignoreList();
+        hideStation (m_hisCall, false);
         return;
       }
       break;
@@ -11330,7 +11348,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
         // switching tx_status_label text and color when filters are enabled
         if (((SpecOp::NONE==m_specOp or SpecOp::HOUND==m_specOp) && !m_config.filters_for_Wait_and_Pounce_only() &&
              (m_config.Blacklisted () or m_config.Whitelisted ())) or cqOnlyActive ()
-              or ui->actionHideToday->isChecked() or ui->actionHideIgnored->isChecked()
+              or ui->actionHideToday->isChecked()
               or m_config.builtin_decode_rules ().active_hidden_station_count () > 0
               or ui->actionHideTerritory1->isChecked() or ui->actionHideTerritory2->isChecked()
               or ui->actionHideTerritory3->isChecked() or ui->actionHideTerritory4->isChecked()
@@ -13984,7 +14002,7 @@ void MainWindow::updateMainWindowAccessibility()
   ui->DX_Call_Button->setAccessibleDescription (ui->DX_Call_Button->toolTip ());
   ui->lookupButton->setAccessibleName (tr ("Lookup DX call"));
   ui->addButton->setAccessibleName (tr ("Add DX call"));
-  ui->ignoreButton->setAccessibleName (tr ("Ignore DX call"));
+  ui->ignoreButton->setAccessibleName (tr ("Hide DX call"));
 
   ui->respondComboBox->setAccessibleName (tr ("CQ response mode"));
   ui->respondComboBox->setAccessibleDescription (tr ("Selects a station automatically from replies to your pending CQ after Enable Tx is armed in the current receive period, or from CQ messages for Wait & Pounce."));
@@ -19374,13 +19392,13 @@ void MainWindow::check_button_color()
     }
 
     if (m_config.twoDays()) {
-      ui->actionHideToday->setText("Hide stations worked today or yesterday");
-      ui->actionIgnoreToday->setText("Ignore stations worked today or yesterday");
-      ui->actionHighlightToday->setText("Highlight callsigns worked today or yesterday");
+      ui->actionHideToday->setText(tr ("Hide stations worked today or yesterday"));
+      ui->actionIgnoreToday->setText(tr ("Skip worked today or yesterday (auto-calling)"));
+      ui->actionHighlightToday->setText(tr ("Highlight callsigns worked today or yesterday"));
     } else {
-      ui->actionHideToday->setText("Hide stations worked today");
-      ui->actionIgnoreToday->setText("Ignore stations worked today");
-      ui->actionHighlightToday->setText("Highlight callsigns worked today");
+      ui->actionHideToday->setText(tr ("Hide stations worked today"));
+      ui->actionIgnoreToday->setText(tr ("Skip worked today (auto-calling)"));
+      ui->actionHighlightToday->setText(tr ("Highlight callsigns worked today"));
     }
 
     auto const set_button_state = [less_coloring = m_config.button_coloring_disabled ()] (QPushButton * button, State state) {
@@ -19602,53 +19620,132 @@ void MainWindow::on_actionErase_Tx_Log_triggered()
   }
 }
 
-void MainWindow::addCallsignToignoreList()
+void MainWindow::openDecodeRulesEditor ()
 {
-  if (m_hisCall!="") {
-    QFile ignoreFile {writable_file_path (m_config.writeable_data_dir (), "ignore.list")};
-    ensure_parent_directory (ignoreFile.fileName ());
-    if(ignoreFile.open(QIODevice::Text | QIODevice::Append)) {
-      QString ignoreEntry= (m_hisCall + ",");
-      QTextStream out(&ignoreFile);
-      out << ignoreEntry <<
-  #if QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
-                   endl
-  #else
-                   Qt::endl
-  #endif
-                   ;
-      ignoreFile.close();
-      QTimer::singleShot (2000, this, [=] {read_ignoreList();});
-      QTimer::singleShot (7000, this, [=] {read_ignoreList();});
-      MessageBox::information_message (this, tr ("\"%1\" added to Ignore List").arg (m_hisCall));
+  if (!m_config.unified_decode_rules_available ())
+    {
+      m_config.select_decode_rules_page ();
+      on_actionSettings_triggered ();
     }
-  }
+  else if (m_config.edit_decode_rules (this))
+    {
+      cancelBestSPForCQSelection ();
+      check_button_color ();
+    }
 }
 
-void MainWindow::read_ignoreList()
+void MainWindow::updateHiddenStationsActionLabel ()
 {
-    auto const previous = ignoreList;
-    QFile ignoreFile {writable_file_path (m_config.writeable_data_dir (), "ignore.list")};
-    QTextStream ignoreStream(&ignoreFile);
-    if(ignoreFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        ignoreList = ignoreStream.readAll();
-        ignoreFile.close();
-    } else if (!ignoreFile.exists ()) {
-        ignoreList.clear ();
-    }
-    if (ignoreList != previous) refreshCallRosterPresentation ();
+  if (!m_hiddenStationsAction) return;
+  auto const active = m_config.builtin_decode_rules ().active_hidden_station_count ();
+  m_hiddenStationsAction->setText (active > 0
+    ? tr ("Hidden Stations (%1)…").arg (active)
+    : tr ("Hidden Stations…"));
 }
 
-void MainWindow::on_actionErase_Ignore_List_triggered()
+void MainWindow::hideStation (QString const& callsign, bool includePortable)
 {
-  int ret = MessageBox::query_message (this, tr ("Confirm Erase"),
-          tr ("Are you sure you want to erase the Ignore List?"));
-  if(ret==MessageBox::Yes) {
-    QFile ignoreFile {writable_file_path (m_config.writeable_data_dir (), "ignore.list")};
-    ignoreFile.remove();
-    ignoreList = "";
-    refreshCallRosterPresentation ();
-  }
+  auto const normalized = Radio::normalize_callsign (callsign);
+  if (normalized.isEmpty ()) return;
+  DecodeRules::HiddenStationEntry saved_entry;
+  std::optional<DecodeRules::HiddenStationEntry> prior_entry;
+  bool const saved = m_config.mutate_hidden_stations ([&] (auto& list) {
+    auto it = std::find_if (list.begin (), list.end (), [&normalized] (auto const& e) {
+      return Radio::normalize_callsign (e.callsign_) == normalized;
+    });
+    if (it != list.end ())
+      {
+        prior_entry = *it;
+        it->skip_only_ = false;
+        it->enabled_ = true;
+        saved_entry = *it;
+        it->include_portable_ = it->include_portable_ || includePortable;
+      }
+    else
+      {
+        saved_entry = {normalized, includePortable, true};
+        list.append (saved_entry);
+      }
+  });
+  if (!saved)
+    {
+      MessageBox::warning_message (this, tr ("Could not save Hidden Stations"),
+                                   tr ("The hidden station list could not be written to this profile."));
+      return;
+    }
+  check_button_color ();
+
+  auto const undo = [this, prior_entry, saved_entry] {
+    if (!m_config.mutate_hidden_stations ([&] (auto& list) {
+      auto const it = std::find (list.begin (), list.end (), saved_entry);
+      if (it == list.end ()) return;
+      if (prior_entry) *it = *prior_entry;
+      else list.erase (it);
+    }))
+      {
+        MessageBox::warning_message (this, tr ("Could not save Hidden Stations"),
+                                     tr ("The hidden station list could not be written to this profile."));
+        return;
+      }
+    check_button_color ();
+  };
+  if (isActiveQsoPartner (normalized))
+    {
+      bandActivityDisplay ()->showHideConfirmation (
+        tr ("Active QSO with %1 continues; hidden afterward").arg (normalized), {}, {}, undo);
+    }
+  else if (!includePortable && normalized.contains (QLatin1Char ('/')))
+    {
+      auto const base = Radio::suggested_portable_base (normalized, [this] (QString const& token) {
+        return isKnownDxccPrefix (token);
+      });
+      if (!base.isEmpty () && base != normalized)
+        {
+          bandActivityDisplay ()->showHideConfirmation (
+            tr ("%1 hidden").arg (normalized),
+            tr ("Hide all %1 portable").arg (base),
+            [this, base] { hideStation (base, true); },
+            undo);
+        }
+      else
+        {
+          bandActivityDisplay ()->showHideConfirmation (
+            tr ("%1 hidden").arg (normalized),
+            tr ("Include portable"),
+            [this, normalized] { hideStation (normalized, true); },
+            undo);
+        }
+    }
+  else if (!includePortable)
+    {
+      bandActivityDisplay ()->showHideConfirmation (
+        tr ("%1 hidden").arg (normalized),
+        tr ("Include portable"),
+        [this, normalized] { hideStation (normalized, true); },
+        undo);
+    }
+  else
+    {
+      bandActivityDisplay ()->showHideConfirmation (
+        tr ("%1 (incl. portable) hidden").arg (normalized), {}, {}, undo);
+    }
+}
+
+void MainWindow::unhideStation (QString const& callsign)
+{
+  auto const normalized = Radio::normalize_callsign (callsign);
+  if (normalized.isEmpty ()) return;
+  if (!m_config.mutate_hidden_stations ([&normalized] (auto& list) {
+    list.erase (std::remove_if (list.begin (), list.end (), [&normalized] (auto const& entry) {
+      return entry.enabled_ && Radio::callsign_matches_station (normalized, entry.callsign_, entry.include_portable_);
+    }), list.end ());
+  }))
+    {
+      MessageBox::warning_message (this, tr ("Could not save Hidden Stations"),
+                                   tr ("The hidden station list could not be written to this profile."));
+      return;
+    }
+  check_button_color ();
 }
 
 void MainWindow::read_ALLCALL7()
@@ -19938,6 +20035,13 @@ MainWindow::HiddenDecodePresentation MainWindow::hiddenDecodePresentation (
   return rules.matches_hidden_station (sender, matched);
 }
 
+bool MainWindow::isKnownDxccPrefix (QString const& token) const
+{
+  if (!m_logBook.countries ()) return false;
+  return m_logBook.countries ()->is_known_prefix (
+    token, m_config.include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC);
+}
+
 DecodeOutputPlan::SelectionExclusions MainWindow::selectionExclusions (
   DecodeClassification const& facts, QDate const& todayUtc, DecodeRules::BuiltinRuleSettings const * draft,
   bool example) const
@@ -19973,7 +20077,6 @@ DecodeOutputPlan::KeywordFilterDecision MainWindow::decodeFilterDecision (
   auto visibility = visibilityFilterContext (draft);
   visibility.alreadyFiltered = keywordDecision.filtered;
   visibility.alwaysPassed = keywordDecision.alwaysPassed;
-  if (!sample || !sample->example) visibility.ignoreList = ignoreList;
   if (visibility.hideWorkedToday)
     visibility.workedRecently = recentLookup (QDateTime::currentDateTimeUtc ().date (),
                                               rules.enabled (QStringLiteral ("TwoDays")), sample && sample->example);
@@ -20283,7 +20386,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
         {"Whitelisted", QT_TR_NOOP ("Whitelist did not match")},
         {"HideB4", QT_TR_NOOP ("Worked before on this band")},
         {"HideToday", QT_TR_NOOP ("Worked recently")},
-        {"HideIgnored", QT_TR_NOOP ("Ignore List")},
+        {"HideIgnored", QT_TR_NOOP ("Hidden stations")},
         {"HideEU", QT_TR_NOOP ("Europe")}, {"HideAS", QT_TR_NOOP ("Asia")},
         {"HideNA", QT_TR_NOOP ("North America")}, {"HideSA", QT_TR_NOOP ("South America")},
         {"HideAF", QT_TR_NOOP ("Africa")}, {"HideOC", QT_TR_NOOP ("Oceania")},
@@ -20551,7 +20654,7 @@ MainWindow::CustomDecodeAlert MainWindow::decodeRuleAlert (DecodeRules::EditorRu
 bool MainWindow::workedStatusHighlightingEnabled () const
 {
   return ui->actionHighlightB4->isChecked () || ui->actionHighlightToday->isChecked ()
-    || ui->actionHighlightIgnored->isChecked () || ui->actionHighlightTerritory1->isChecked ()
+    || ui->actionHighlightTerritory1->isChecked ()
     || ui->actionHighlightTerritory2->isChecked () || ui->actionHighlightTerritory3->isChecked ()
     || ui->actionHighlightTerritory4->isChecked ();
 }
@@ -20574,7 +20677,6 @@ QList<QPair<QString, Theme::Text>> MainWindow::workedStatusHighlights (DecodeRul
 {
   bool const highlightB4 = ui->actionHighlightB4->isChecked ();
   bool const highlightToday = ui->actionHighlightToday->isChecked ();
-  bool const highlightIgnored = ui->actionHighlightIgnored->isChecked ();
   bool const highlightTerritory1 = ui->actionHighlightTerritory1->isChecked ();
   bool const highlightTerritory2 = ui->actionHighlightTerritory2->isChecked ();
   bool const highlightTerritory3 = ui->actionHighlightTerritory3->isChecked ();
@@ -20582,7 +20684,7 @@ QList<QPair<QString, Theme::Text>> MainWindow::workedStatusHighlights (DecodeRul
   HighlightPolicies::WorkedStatusOptions options;
   options.worked_before_ = highlightB4;
   options.worked_today_ = highlightToday;
-  options.ignored_ = highlightIgnored;
+  options.ignored_ = false;
   options.bypass_ = ui->cbBypass->isChecked ();
   options.territory1_ = highlightTerritory1 ? m_config.Territory1 () : QString {};
   options.territory2_ = highlightTerritory2 ? m_config.Territory2 () : QString {};
