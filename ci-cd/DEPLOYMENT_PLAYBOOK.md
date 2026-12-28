@@ -380,6 +380,7 @@ The release-related files have distinct responsibilities:
 | `release-state.txt` | Tracked numeric version, channel, prerelease number, optional Windows signing mode, and archive revision placeholder |
 | `prepare-release-dependencies.yml` | Verify the six Linux release images against a branch's recipes, copy them to the public packages, and produce `release-linux-images.json` |
 | `release-tag-helper.yml` | Validate the release-branch tip and CI, create an immutable private candidate tag, then call the candidate build |
+| `rehearse-release.yml` | Manually [check the release packages](DEVELOPMENT_WORKFLOW.md#2-create-the-internal-candidate) on `release/X.Y` without creating a tag or a candidate for promotion |
 | `release.yml` | Build private validation artifacts only; never publish or copy source |
 | `promote-release.yml` | Validate the candidate run and atomically create its immutable tag and create or fast-forward its public release branch; advance public `master` only for newest-line GA |
 | `public-release.yml` | Rebuild from public source, enforce the tagged signing policy, verify the bundle, publish (RC and GA after approval; betas through `beta-release`), and preserve Latest on older-line GA |

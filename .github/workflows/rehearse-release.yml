@@ -1,0 +1,27 @@
+name: Rehearse Release
+run-name: Rehearse ${{ inputs.version }} at ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version from release-state.txt (X.Y.Z, X.Y.Z-betaN, or X.Y.Z-rcN)"
+        required: true
+        type: string
+      expected_sha:
+        description: "Full SHA of the release/X.Y commit to rehearse"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  rehearse:
+    if: github.repository == 'WSJTX/wsjtx-internal'
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ inputs.version }}
+      expected_sha: ${{ inputs.expected_sha }}
+      rehearsal: true

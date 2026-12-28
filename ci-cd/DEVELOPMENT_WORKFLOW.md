@@ -468,6 +468,16 @@ Do not put an RC or GA tag on a `DEVEL` commit. The helper rejects disagreement 
 
 Prepare and commit the [Linux image selection](DEPLOYMENT_PLAYBOOK.md#prepared-linux-release-images) first. A line frozen from its beta phase carries the scheduler's selection, which the freeze commit's review covers ([pause and freeze](DEPLOYMENT_PLAYBOOK.md#pause-and-freeze)); prepare a new one only when Prepare Release Candidate reports a stale recipe. Candidate and public builds use those same dependency digests. Native builds report [cache readiness](DEPLOYMENT_PLAYBOOK.md#cache-readiness).
 
+To check packaging before creating a tag, run **Rehearse Release** in `wsjtx-internal`. Select the matching `release/X.Y` branch and enter the version without the leading `v` and the branch tip's full SHA. This example uses the current `release/3.3` tip for `3.3.0-rc1`.
+
+```sh
+git fetch origin release/3.3
+gh workflow run rehearse-release.yml --ref release/3.3 \
+  -f version=3.3.0-rc1 -f expected_sha="$(git rev-parse origin/release/3.3)"
+```
+
+The rehearsal runs the candidate builds and package checks against the committed Linux image selection. Inspect the individual platform artifacts on the Actions run. A rehearsal creates no tag and cannot be promoted.
+
 Run Prepare Release Candidate from `release/3.3` at the intended SHA. Validate the version and full SHA, then use `operation=create`. This creates `build/v3.3.0-rc1` and the internal validation artifacts; it does not publish them.
 
 Inspect the candidate run and installable validation artifacts. Record its run ID for promotion.

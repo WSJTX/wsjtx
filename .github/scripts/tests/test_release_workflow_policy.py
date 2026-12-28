@@ -38,6 +38,37 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         self.assertIn(f'--tag "{tag}"', step(CANDIDATE, "Verify candidate packaging reports"))
         self.assertIn(f"CANDIDATE_TAG: {tag}", step(CANDIDATE, "Record candidate provenance"))
 
+    def test_rehearsals_are_manual_private_and_separate_from_promotion(self):
+        rehearsal = (ROOT / ".github/workflows/rehearse-release.yml").read_text()
+        triggers = rehearsal.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch"])
+        self.assertIn("github.repository == 'WSJTX/wsjtx-internal'", job(rehearsal, "rehearse"))
+        self.assertIn("uses: ./.github/workflows/release.yml", rehearsal)
+        self.assertIn("version: ${{ inputs.version }}", rehearsal)
+        self.assertIn("expected_sha: ${{ inputs.expected_sha }}", rehearsal)
+        self.assertIn("rehearsal: true", rehearsal)
+        self.assertNotIn(": write", rehearsal)
+        self.assertNotIn("secrets:", rehearsal)
+        self.assertNotIn("environment:", rehearsal)
+
+        promotion = (ROOT / ".github/workflows/promote-release.yml").read_text()
+        self.assertIn('!= ".github/workflows/release-tag-helper.yml"', job(promotion, "validate"))
+        continuation = (ROOT / ".github/workflows/beta-continue.yml").read_text()
+        name = re.search(r"^name: (.+)$", rehearsal, re.M).group(1)
+        self.assertNotIn(name, continuation)
+
+    def test_rehearsals_skip_only_the_tag_and_promotion_bundle(self):
+        self.assertIn("default: false", CANDIDATE.split("      rehearsal:", 1)[1].split("permissions:", 1)[0])
+        self.assertIn("inputs.rehearsal", CANDIDATE.split("concurrency:", 1)[1].split("jobs:", 1)[0])
+        source = step(CANDIDATE, "Verify release source")
+        self.assertIn("REHEARSAL: ${{ inputs.rehearsal }}", source)
+        self.assertIn('if [ "$REHEARSAL" = true ] && [ "$GITHUB_REF" != "refs/heads/$BRANCH" ]', source)
+        for name in ("Verify immutable candidate tag", "Record candidate provenance", "Upload complete candidate"):
+            self.assertIn("if: ${{ !inputs.rehearsal }}", step(CANDIDATE, name))
+        for name in ("Verify release source", "Validate prepared Linux images",
+                     "Verify all candidate artifacts", "Verify candidate packaging reports"):
+            self.assertNotIn("        if:", step(CANDIDATE, name))
+
     def test_both_macos_jobs_are_required_before_candidate_and_public_assembly(self):
         for workflow, gate in ((CANDIDATE, "candidate-ready"), (PUBLIC, "assemble")):
             self.assertIn("needs: [prepare, macos, macos-intel, linux, linux-arm, linux-armhf, windows]", job(workflow, gate))
