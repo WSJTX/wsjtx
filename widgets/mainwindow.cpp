@@ -1657,6 +1657,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
       stop_transmit_on_rig_failure (tr ("The radio is being reopened"));
       beginRigRestore (false);
     });
+  // Closing the rig unkeys the radio. A message ends with its period, but Tune has no end of its own.
+  connect (&m_config, &Configuration::rig_replaced, this, [this] {
+      if (m_tune && !m_iq_audio) stop_tuning ();
+    });
   connect (&m_config, &Configuration::hamlib_audio_error, this, &MainWindow::showSoundInError);
   connect (&m_config, &Configuration::recovery_failed, this, [this] (QString const& reason) {
     stop_transmit_on_rig_failure (reason);
