@@ -1058,7 +1058,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
               enddo
            enddo
         endif
-        ! Stage three-symbol sums separately so magnitude calls do not block SIMD.
+        ! Stage sums separately so magnitude calls do not block SIMD.
         do nsym=1,3
            nt=2**(3*nsym)-1
            do ihalf=1,2
@@ -1146,60 +1146,37 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        enddo
                     endif
                  elseif(nsym.eq.3) then
+                    ! Each pair of Gray labels shares one sum across all eight final tones.
                     if(isubp1.lt.3) then
-                       do llr_first=0,511,16
-                          do i=llr_first,min(llr_first+15,511)
-                             i1=i/64
-                             i2=iand(i,63)/8
-                             i33=iand(i,7)
-                             llr_lane=i-llr_first
-                             llr_block_a(llr_lane)=llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1) + llr_gray_cs(i33,ks2)
-                          enddo
-                          do llr_lane=0,min(15,511-llr_first)
-                             s2(llr_first+llr_lane)=abs(llr_block_a(llr_lane))
-                          enddo
+                       do llr_first=0,511,8
+                          i1=llr_first/64
+                          i2=iand(llr_first,63)/8
+                          llr_block_a(0:7)=(llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1)) + llr_gray_cs(:,ks2)
+                          s2(llr_first:llr_first+7)=abs(llr_block_a(0:7))
                        enddo
                     elseif(isubp1.eq.3 .or. isubp1.eq.6 .or. isubp1.eq.9) then
-                       do llr_first=0,511,16
-                          do i=llr_first,min(llr_first+15,511)
-                             i1=i/64
-                             i2=iand(i,63)/8
-                             i33=iand(i,7)
-                             llr_lane=i-llr_first
-                             llr_block_a(llr_lane)=llr_gray_cscs(i1,ks) + llr_gray_cscs(i2,ks1)+llr_gray_cscs(i33,ks2)
-                             llr_block_b(llr_lane)=llr_gray_csr(i1,ks)+llr_gray_csr(i2,ks1) + llr_gray_csr(i33,ks2)
-                          enddo
-                          do llr_lane=0,min(15,511-llr_first)
-                             s2(llr_first+llr_lane)=abs(llr_block_a(llr_lane))**2 + abs(llr_block_b(llr_lane))**2
-                          enddo
+                       do llr_first=0,511,8
+                          i1=llr_first/64
+                          i2=iand(llr_first,63)/8
+                          llr_block_a(0:7)=(llr_gray_cscs(i1,ks)+llr_gray_cscs(i2,ks1)) + llr_gray_cscs(:,ks2)
+                          llr_block_b(0:7)=(llr_gray_csr(i1,ks)+llr_gray_csr(i2,ks1)) + llr_gray_csr(:,ks2)
+                          s2(llr_first:llr_first+7)=abs(llr_block_a(0:7))**2 + abs(llr_block_b(0:7))**2
                        enddo
                     elseif(isubp1.eq.4 .or. isubp1.eq.7 .or. isubp1.eq.10) then
-                       do llr_first=0,511,16
-                          do i=llr_first,min(llr_first+15,511)
-                             i1=i/64
-                             i2=iand(i,63)/8
-                             i33=iand(i,7)
-                             llr_lane=i-llr_first
-                             llr_block_a(llr_lane)=llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1) + llr_gray_cs(i33,ks2)
-                             llr_block_b(llr_lane)=llr_gray_csold(i1,ks)+llr_gray_csold(i2,ks1) + llr_gray_csold(i33,ks2)
-                          enddo
-                          do llr_lane=0,min(15,511-llr_first)
-                             s2(llr_first+llr_lane)=abs(llr_block_a(llr_lane))**2 + abs(llr_block_b(llr_lane))**2
-                          enddo
+                       do llr_first=0,511,8
+                          i1=llr_first/64
+                          i2=iand(llr_first,63)/8
+                          llr_block_a(0:7)=(llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1)) + llr_gray_cs(:,ks2)
+                          llr_block_b(0:7)=(llr_gray_csold(i1,ks)+llr_gray_csold(i2,ks1)) + llr_gray_csold(:,ks2)
+                          s2(llr_first:llr_first+7)=abs(llr_block_a(0:7))**2 + abs(llr_block_b(0:7))**2
                        enddo
                     elseif(isubp1.eq.5 .or. isubp1.eq.8 .or. isubp1.eq.11) then
-                       do llr_first=0,511,16
-                          do i=llr_first,min(llr_first+15,511)
-                             i1=i/64
-                             i2=iand(i,63)/8
-                             i33=iand(i,7)
-                             llr_lane=i-llr_first
-                             llr_block_a(llr_lane)=llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1) + llr_gray_cs(i33,ks2)
-                             llr_block_b(llr_lane)=llr_gray_csold(i1,ks)+llr_gray_csold(i2,ks1) + llr_gray_csold(i33,ks2)
-                          enddo
-                          do llr_lane=0,min(15,511-llr_first)
-                             s2(llr_first+llr_lane)=abs(llr_block_a(llr_lane)) + abs(llr_block_b(llr_lane))
-                          enddo
+                       do llr_first=0,511,8
+                          i1=llr_first/64
+                          i2=iand(llr_first,63)/8
+                          llr_block_a(0:7)=(llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1)) + llr_gray_cs(:,ks2)
+                          llr_block_b(0:7)=(llr_gray_csold(i1,ks)+llr_gray_csold(i2,ks1)) + llr_gray_csold(:,ks2)
+                          s2(llr_first:llr_first+7)=abs(llr_block_a(0:7)) + abs(llr_block_b(0:7))
                        enddo
                     endif
                  endif
