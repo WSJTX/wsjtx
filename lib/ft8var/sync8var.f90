@@ -332,7 +332,7 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
 
 ! Sort by sync
 !  call indexx(candidate0(3,1:ncand),ncand,indx)
-  if(rcandthin.gt.0.99) then; candidate_sync(1:ncand)=candidate0(3,1:ncand)
+  if(rcandthin.ge.0.99) then; candidate_sync(1:ncand)=candidate0(3,1:ncand)
 ! sort by sync value with DT weight
   else; candidate_sync(1:ncand)=candidate0(5,1:ncand)
   endif
