@@ -12,6 +12,7 @@
 
 #include "Audio/IqSpectrum.hpp"
 #include "ReceiveAudio.hpp"
+#include "wsjtx_config.h"
 
 // Receives the IQ stream of a rig opened through Hamlib and turns it into
 // UTC-aligned receive-audio blocks (see IqReceivePipeline, IqReceiveWriter).
@@ -93,8 +94,10 @@ private:
   BlockSink blocks_;
   EventSink events_;
   SpectrumSink spectrum_;
+#if HAVE_HAMLIB_IQ_API
   void * rig_ {nullptr};
   void * stream_ {nullptr};
+#endif
   int rate_ {96000};
   std::thread thread_;
   std::atomic<bool> running_ {false};

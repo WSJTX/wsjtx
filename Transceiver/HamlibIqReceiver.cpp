@@ -10,7 +10,6 @@
 #include "Audio/IqReceivePipeline.hpp"
 #include "Audio/IqReceiveWriter.hpp"
 #include "DecDataMutex.hpp"
-#include "wsjtx_config.h"
 
 #if HAVE_HAMLIB_IQ_API
 #include <hamlib/rig.h>
