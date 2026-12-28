@@ -21,6 +21,7 @@
 #include <QScopedValueRollback>
 #include <QPushButton>
 #include <QSettings>
+#include <QScopeGuard>
 
 #include "BestSPApplicationTestController.hpp"
 #include "DecodeRuleSettings.hpp"
