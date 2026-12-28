@@ -25,6 +25,7 @@ set (wsjt_qt_CXXSRCS
   widgets/DecodeRulesDialog.cpp
   widgets/FilterStatusPopup.cpp
   widgets/HiddenStationsDialog.cpp
+  widgets/SimpleDecodeSettingsWidget.cpp
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
   Network/DecodedTime.cpp

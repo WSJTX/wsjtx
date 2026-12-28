@@ -4034,7 +4034,7 @@ comments field.</string>
      </widget>
      <widget class="QWidget" name="decode_rules_tab">
       <attribute name="title">
-       <string>Colors &amp;&amp; Alerts</string>
+       <string>Colors, Alerts &amp;&amp; Filters</string>
       </attribute>
       <layout class="QVBoxLayout" name="decode_rules_layout">
        <property name="spacing">

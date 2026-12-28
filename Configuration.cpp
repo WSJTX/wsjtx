@@ -256,6 +256,7 @@
 #include "Network/FoxVerifier.hpp"
 #include "widgets/DecodeRulesDialog.hpp"
 #include "widgets/HiddenStationsDialog.hpp"
+#include "widgets/SimpleDecodeSettingsWidget.hpp"
 #include "widgets/MessageBox.hpp"
 #include "widgets/SettingsDialogLayout.hpp"
 #include "widgets/SuggestedFrequenciesDialog.hpp"
@@ -291,6 +292,29 @@ Q_DECLARE_METATYPE (AlertOutputPin)
 
 namespace
 {
+  QVariantMap alert_preferences (bool enabled, AlertOutputPin const& pin, AlertSoundSets const& sounds,
+                                int sound_set, bool sound_set_unavailable)
+  {
+    QVariantMap values {{"alert_Enabled", enabled},
+                        {"AlertSoundOutName", pin.is_default () ? QVariant {} : QVariant {pin.name}},
+                        {"AlertSoundOutId", pin.id.isEmpty () ? QVariant {} : QVariant {pin.id}}};
+    if (!sound_set_unavailable)
+      {
+        values.insert ("Voice", sounds.voice (sound_set));
+        values.insert ("AlertSoundSet", sounds.installed (sound_set) ? QVariant {} : QVariant {sounds.sets.at (sound_set).id});
+      }
+    return values;
+  }
+
+  void set_settings_values (QSettings& settings, QVariantMap const& values)
+  {
+    for (auto it = values.cbegin (); it != values.cend (); ++it)
+      {
+        if (it.value ().isValid ()) settings.setValue (it.key (), it.value ());
+        else settings.remove (it.key ());
+      }
+  }
+
   QFontDialog::FontDialogOptions font_dialog_options (QFontDialog::FontDialogOptions options = {})
   {
 #ifdef Q_OS_MACOS
@@ -937,6 +961,12 @@ private:
   void bind_rule_preview (DecodeRulesEditorWidget&, QString const& key);
   void set_decode_rule_samples_active (bool);
   void recover_decode_rules ();
+  QStringList country_abbreviated_names () const;
+  bool is_known_dxcc_prefix (QString const& token) const;
+  int enabled_custom_rule_count (QList<DecodeRules::PolicyRule> const& rules) const;
+  bool open_staged_advanced_rules (QWidget * parent, QList<DecodeRules::PolicyRule>& rules,
+                                   DecodeRules::BuiltinRuleSettings& builtins, bool audio_enabled,
+                                   QFont const& decode_font, QString const& preview_key);
 
   void find_audio_devices ();
   AudioDeviceInfo find_audio_device (AudioDirection, QComboBox *, QString const& device_name);
@@ -1329,9 +1359,11 @@ private:
   std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)> builtin_rule_preview_;
   QList<DecodeRules::PolicyRule> next_decode_rules_;
   std::function<QList<DecodeRules::EditorSample> ()> decode_rule_samples_;
+  std::function<QStringList ()> country_abbreviated_names_provider_;
+  std::function<bool (QString const&)> known_dxcc_prefix_resolver_;
   bool decode_rule_samples_loaded_ {false};
   bool direct_rule_editor_active_ {false};
-  DecodeRulesEditorWidget * decode_rules_editor_ {nullptr};
+  SimpleDecodeSettingsWidget * simple_decode_settings_ {nullptr};
   bool best_sp_new_dxcc_ {true};
   bool best_sp_new_call_on_band_ {true};
   HistorySettingsStore history_settings_;
@@ -1860,6 +1892,271 @@ bool Configuration::edit_decode_rules (QWidget * parent)
   if (!unified_decode_rules_available () || m_->isVisible () || m_->direct_rule_editor_active_) return false;
   QScopedValueRollback<bool> editing {m_->direct_rule_editor_active_, true};
   auto const& profile = m_->decode_rule_profile_;
+  auto draft_rules = profile.custom.rules;
+  auto draft_builtins = profile.builtins;
+  bool draft_alert_enabled = m_->alert_Enabled_;
+  auto draft_sounds = m_->sounds_;
+  bool draft_sounds_modified = false;
+  int draft_sound_set = m_->sound_set_;
+  bool draft_sound_set_unavailable = m_->sound_set_unavailable_;
+  auto draft_alert_pin = m_->alert_output_pin_;
+
+  QDialog dialog {parent};
+  dialog.setWindowTitle (tr ("Filters, Colors & Alerts"));
+  dialog.setObjectName (QStringLiteral ("simple_decode_settings_dialog"));
+  dialog.setWindowModality (Qt::WindowModal);
+  dialog.resize (820, 740);
+  auto * layout = new QVBoxLayout {&dialog};
+  layout->setSpacing (6);
+
+  // Shared Audio Alerts header bar (same controls and safety checks as Settings).
+  auto * audio_row1 = new QHBoxLayout;
+  auto * alerts_btn = new QPushButton {tr ("Enable Audio Alerts"), &dialog};
+  alerts_btn->setObjectName (QStringLiteral ("pbAlerts"));
+  alerts_btn->setCheckable (true);
+  alerts_btn->setAutoDefault (false);
+  alerts_btn->setChecked (draft_alert_enabled);
+  auto * sound_label = new QLabel {tr ("Sound &set"), &dialog};
+  auto * sound_combo = new QComboBox {&dialog};
+  sound_combo->setObjectName (QStringLiteral ("voices_combo_box"));
+  sound_label->setBuddy (sound_combo);
+  auto * edit_sounds_btn = new QPushButton {tr ("Edit sounds…"), &dialog};
+  edit_sounds_btn->setObjectName (QStringLiteral ("manage_alert_sounds"));
+  edit_sounds_btn->setAutoDefault (false);
+  audio_row1->addWidget (alerts_btn);
+  audio_row1->addWidget (sound_label);
+  audio_row1->addWidget (sound_combo, 1);
+  audio_row1->addWidget (edit_sounds_btn);
+  audio_row1->addStretch (1);
+  layout->addLayout (audio_row1);
+
+  auto * audio_row2 = new QHBoxLayout;
+  auto * out_label = new QLabel {tr ("Alert &output:"), &dialog};
+  auto * out_combo = new QComboBox {&dialog};
+  out_combo->setObjectName (QStringLiteral ("alert_sound_output_combo_box"));
+  out_label->setBuddy (out_combo);
+  auto * test_btn = new QPushButton {tr ("Test"), &dialog};
+  test_btn->setObjectName (QStringLiteral ("pb_test_alerts"));
+  test_btn->setAutoDefault (false);
+  audio_row2->addWidget (out_label);
+  audio_row2->addWidget (out_combo, 1);
+  audio_row2->addWidget (test_btn);
+  layout->addLayout (audio_row2);
+
+  auto * audio_notice = new QLabel {&dialog};
+  audio_notice->setObjectName (QStringLiteral ("decode_rule_audio_notice"));
+  audio_notice->setWordWrap (true);
+  audio_notice->setMargin (4);
+  Theme::setState (audio_notice, Theme::State::Warning);
+  audio_notice->hide ();
+  layout->addWidget (audio_notice);
+
+  auto populate_sound_sets = [&] (int index) {
+    QSignalBlocker const block {sound_combo};
+    sound_combo->clear ();
+    for (int i = 0; i < draft_sounds.sets.size (); ++i)
+      sound_combo->addItem (draft_sounds.sets.at (i).name, draft_sounds.file (i, "Testing123.wav"));
+    if (draft_sound_set_unavailable && index >= 0 && index < sound_combo->count ())
+      {
+        sound_combo->addItem (tr ("Unavailable (using %1)").arg (sound_combo->itemText (index)),
+                              sound_combo->itemData (index));
+        index = sound_combo->count () - 1;
+      }
+    if (index >= 0 && index < sound_combo->count ()) sound_combo->setCurrentIndex (index);
+  };
+  populate_sound_sets (draft_sound_set);
+
+  auto populate_alert_outputs = [&] {
+    QSignalBlocker const block {out_combo};
+    out_combo->clear ();
+    auto devices = available_audio_devices (AudioDirection::Output);
+    auto const resolved = resolve_alert_pin (draft_alert_pin, devices);
+    auto const default_device = default_audio_output_device ();
+    auto const& tx = m_->committed_tx_output_;
+    auto add_out = [&] (AlertOutputPin const& pin, AudioDeviceInfo const& dev) {
+      out_combo->addItem (m_->alert_output_label (pin, dev, devices, Configuration::impl::alert_collides_with_tx (tx, dev)),
+                          QVariant::fromValue (pin));
+    };
+    add_out ({}, default_device);
+    if (!draft_alert_pin.is_default () && resolved.isNull ())
+      {
+        add_out (draft_alert_pin, {});
+        out_combo->setCurrentIndex (1);
+      }
+    for (auto const& dev : devices)
+      {
+        if (dev.isNull ()) continue;
+        bool const current = !resolved.isNull () && dev == resolved;
+        add_out (current && !draft_alert_pin.id.isEmpty () ? draft_alert_pin : alert_pin (dev), dev);
+        if (current) out_combo->setCurrentIndex (out_combo->count () - 1);
+      }
+  };
+  populate_alert_outputs ();
+
+  auto refresh_audio_notice = [&] {
+    auto const pin = out_combo->currentData ().value<AlertOutputPin> ();
+    auto const devices = available_audio_devices (AudioDirection::Output);
+    auto const dev = pin.is_default () ? default_audio_output_device () : resolve_alert_pin (pin, devices);
+    bool const collides = Configuration::impl::alert_collides_with_tx (m_->committed_tx_output_, dev);
+    bool const missing = dev.isNull ();
+    bool const enabled = alerts_btn->isChecked ();
+    audio_notice->setVisible (enabled && (collides || missing));
+    test_btn->setEnabled (!missing);
+    if (enabled && collides)
+      audio_notice->setText (tr ("Audio alerts paused. The selected output matches Radio TX. Choose another alert output."));
+    else if (enabled && missing)
+      audio_notice->setText (tr ("Audio alerts paused. Choose an available output."));
+  };
+  refresh_audio_notice ();
+
+  auto * simple = new SimpleDecodeSettingsWidget {
+    draft_builtins, m_->enabled_custom_rule_count (draft_rules), draft_alert_enabled,
+    m_->decoded_text_font_, [this] { return m_->country_abbreviated_names (); },
+    profile.imported_paused_ignore_entries > 0, false, &dialog,
+    [this] (QString const& token) { return m_->is_known_dxcc_prefix (token); }};
+  layout->addWidget (simple, 1);
+
+  auto * buttons = new QDialogButtonBox {QDialogButtonBox::Apply | QDialogButtonBox::Cancel, &dialog};
+  if (auto * apply = buttons->button (QDialogButtonBox::Apply))
+    {
+      apply->setDefault (true);
+      connect (apply, &QPushButton::clicked, &dialog, &QDialog::accept);
+    }
+  connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  layout->addWidget (buttons);
+
+  connect (alerts_btn, &QPushButton::toggled, &dialog, [&] (bool checked) {
+    simple->set_audio_enabled (checked);
+    refresh_audio_notice ();
+  });
+  connect (out_combo, QOverload<int>::of (&QComboBox::currentIndexChanged), &dialog, [&] (int) {
+    draft_alert_pin = out_combo->currentData ().value<AlertOutputPin> ();
+    refresh_audio_notice ();
+  });
+  connect (edit_sounds_btn, &QPushButton::clicked, &dialog, [&] {
+    if (!draft_sounds.error.isEmpty ())
+      {
+        MessageBox::warning_message (&dialog, tr ("Cannot manage alert sounds"), draft_sounds.error);
+        return;
+      }
+    AlertSoundsDialog sound_dlg {draft_sounds, sound_combo->currentIndex (), &dialog};
+    connect (&sound_dlg, &AlertSoundsDialog::preview, &dialog, [&] (QString const& file) {
+      m_->test_alert_sound (file, &sound_dlg, out_combo->currentData ().value<AlertOutputPin> ());
+    });
+    if (sound_dlg.exec () == QDialog::Accepted)
+      {
+        draft_sounds = sound_dlg.library ();
+        draft_sounds_modified = true;
+        draft_sound_set_unavailable = false;
+        populate_sound_sets (sound_dlg.selection ());
+      }
+  });
+  connect (test_btn, &QPushButton::clicked, &dialog, [&] {
+    m_->test_alert_sound (sound_combo->currentData ().toString (), &dialog,
+                          out_combo->currentData ().value<AlertOutputPin> ());
+  });
+  connect (simple, &SimpleDecodeSettingsWidget::openAdvancedRulesRequested, &dialog, [&] {
+    auto staged_builtins = simple->builtins ();
+    if (m_->open_staged_advanced_rules (&dialog, draft_rules, staged_builtins, alerts_btn->isChecked (),
+                                        m_->decoded_text_font_, QStringLiteral ("Configuration/window/filterPreview")))
+      {
+        simple->reset (staged_builtins, m_->enabled_custom_rule_count (draft_rules), alerts_btn->isChecked (),
+                       m_->decoded_text_font_, profile.imported_paused_ignore_entries > 0);
+      }
+  });
+
+  while (dialog.exec () == QDialog::Accepted)
+    {
+      auto const new_builtins = simple->builtins ();
+      bool const rules_changed = (profile.custom.rules != draft_rules || profile.builtins != new_builtins);
+      auto const new_alert_enabled = alerts_btn->isChecked ();
+      auto const new_pin = out_combo->currentData ().value<AlertOutputPin> ();
+      int const selected_sound = sound_combo->currentIndex ();
+      bool const sound_selected = selected_sound >= 0 && selected_sound < draft_sounds.sets.size ();
+      bool const sound_changed = sound_selected && (selected_sound != m_->sound_set_ || m_->sound_set_unavailable_
+        || draft_sounds.sets.at (selected_sound).id != m_->sounds_.sets.at (m_->sound_set_).id);
+      bool const pin_changed = new_pin.name != m_->alert_output_pin_.name || new_pin.id != m_->alert_output_pin_.id;
+      bool const audio_changed = (new_alert_enabled != m_->alert_Enabled_) || pin_changed || sound_changed;
+      if (!rules_changed && !audio_changed && !draft_sounds_modified) return false;
+
+      auto const& source = *m_->settings_;
+      QSettings writer {source.fileName (), source.format ()};
+      writer.beginGroup (source.group ());
+      writer.sync ();
+      auto const profile_error = tr ("The settings could not be written to this profile.");
+      if (source.status () == QSettings::FormatError || writer.status () != QSettings::NoError)
+        {
+          MessageBox::warning_message (&dialog, tr ("Could not apply settings"), profile_error);
+          continue;
+        }
+
+      auto compiled = rules_changed ? DecodeRules::compile_rule_settings (draft_rules) : DecodeRules::RuleSettings {};
+      QVariantMap updates;
+      if (rules_changed)
+        {
+          updates = DecodeRules::decode_rule_profile_update (writer, draft_rules, new_builtins);
+          if (updates.isEmpty ())
+            {
+              MessageBox::warning_message (&dialog, tr ("Could not save decode rules"), compiled.errors.value (0, profile_error));
+              continue;
+            }
+        }
+      int const new_sound = sound_selected ? selected_sound : m_->sound_set_;
+      bool const sound_unavailable = !sound_selected && m_->sound_set_unavailable_;
+      if (audio_changed)
+        {
+          auto const audio = alert_preferences (new_alert_enabled, new_pin, draft_sounds, new_sound, sound_unavailable);
+          for (auto it = audio.cbegin (); it != audio.cend (); ++it)
+            updates.insert (QStringLiteral ("Configuration/") + it.key (), it.value ());
+        }
+
+      QVariantMap previous;
+      for (auto it = updates.cbegin (); it != updates.cend (); ++it)
+        previous.insert (it.key (), writer.value (it.key ()));
+      set_settings_values (writer, updates);
+      writer.sync ();
+      if (writer.status () != QSettings::NoError)
+        {
+          set_settings_values (writer, previous);
+          MessageBox::warning_message (&dialog, tr ("Could not apply settings"), profile_error);
+          continue;
+        }
+
+      if (draft_sounds_modified)
+        {
+          auto error = draft_sounds.save (m_->sounds_);
+          if (!error.isEmpty ())
+            {
+              // The sound library and the profile have separate atomic writers.
+              set_settings_values (writer, previous);
+              writer.sync ();
+              if (writer.status () != QSettings::NoError)
+                error += QStringLiteral ("\n\n") + tr ("The previous profile settings could not be restored on disk.");
+              MessageBox::warning_message (&dialog, tr ("Could not save alert sounds"), error);
+              continue;
+            }
+          m_->sounds_ = draft_sounds;
+          m_->next_sounds_ = draft_sounds;
+        }
+      if (audio_changed)
+        {
+          m_->sound_set_ = new_sound;
+          m_->sound_set_unavailable_ = sound_unavailable;
+          m_->alert_Enabled_ = new_alert_enabled;
+          m_->alert_output_pin_ = new_pin;
+        }
+      if (rules_changed) m_->apply_decode_rules (std::move (compiled), new_builtins);
+      if (audio_changed) m_->checked_alert_output ();
+      return true;
+    }
+  return false;
+}
+
+bool Configuration::edit_advanced_decode_rules (QWidget * parent)
+{
+  if (!unified_decode_rules_available () || m_->isVisible () || m_->direct_rule_editor_active_) return false;
+  QScopedValueRollback<bool> editing {m_->direct_rule_editor_active_, true};
+  auto const& profile = m_->decode_rule_profile_;
   DecodeRulesDialog dialog {profile.custom.rules, m_->decode_rule_samples_ ? m_->decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
                             parent, profile.builtins, m_->builtin_rule_preview_, m_->alert_Enabled_, m_->decoded_text_font_};
   dialog.setWindowModality (Qt::WindowModal);
@@ -1868,9 +2165,9 @@ bool Configuration::edit_decode_rules (QWidget * parent)
   while (dialog.exec () == QDialog::Accepted)
     {
       if (profile.custom.rules == dialog.rules () && profile.builtins == dialog.builtins ()) return false;
-      auto rules = DecodeRules::compile_rule_settings (dialog.rules ());
-      if (!m_->save_decode_rules (rules, dialog.builtins (), parent)) continue;
-      m_->apply_decode_rules (std::move (rules), dialog.builtins ());
+      auto compiled = DecodeRules::compile_rule_settings (dialog.rules ());
+      if (!m_->save_decode_rules (compiled, dialog.builtins (), &dialog)) continue;
+      m_->apply_decode_rules (std::move (compiled), dialog.builtins ());
       return true;
     }
   return false;
@@ -1889,7 +2186,8 @@ bool Configuration::edit_hidden_stations (QWidget * parent)
   auto const& current = m_->decode_rule_profile_;
   HiddenStationsDialog dialog {current.builtins.hidden_stations,
                                current.imported_paused_ignore_entries > 0,
-                               true, parent};
+                               true, parent,
+                               [this] (QString const& token) { return m_->is_known_dxcc_prefix (token); }};
   while (dialog.exec () == QDialog::Accepted)
     {
       auto builtins = current.builtins;
@@ -1987,12 +2285,18 @@ void Configuration::set_builtin_decode_rule_preview (
   std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)> preview)
 {
   m_->builtin_rule_preview_ = std::move (preview);
-  if (m_->decode_rules_editor_) m_->decode_rules_editor_->set_builtin_preview (m_->builtin_rule_preview_);
 }
 void Configuration::set_decode_rule_samples (std::function<QList<DecodeRules::EditorSample> ()> samples)
 {
   m_->decode_rule_samples_ = std::move (samples);
-  if (m_->decode_rules_editor_) m_->set_decode_rule_samples_active (m_->decode_rules_editor_->isVisible ());
+}
+void Configuration::set_country_abbreviated_names_provider (std::function<QStringList ()> provider)
+{
+  m_->country_abbreviated_names_provider_ = std::move (provider);
+}
+void Configuration::set_known_dxcc_prefix_resolver (std::function<bool (QString const&)> resolver)
+{
+  m_->known_dxcc_prefix_resolver_ = std::move (resolver);
 }
 HistorySettingsStore const& Configuration::history_settings () const {return m_->history_settings_;}
 void Configuration::set_log_rescan_available (bool available) {m_->log_rescan_available_ = available;}
@@ -2734,9 +3038,7 @@ namespace
 
 bool Configuration::impl::eventFilter (QObject *object, QEvent *event)
 {
-  if (object == decode_rules_editor_ && event->type () == QEvent::Show && !decode_rule_samples_loaded_)
-    set_decode_rule_samples_active (true);
-  else if (object == ui_->frequencies_tab)
+  if (object == ui_->frequencies_tab)
     {
       if (event->type () == QEvent::Show || event->type () == QEvent::Hide)
         {
@@ -3130,16 +3432,33 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
            this, &Configuration::impl::show_suggested_frequencies);
   connect (suggestions_dismiss_button_, &QPushButton::clicked,
            this, &Configuration::impl::dismiss_suggestions);
-  decode_rules_editor_ = new DecodeRulesEditorWidget {
-    next_decode_rules_, {},
-    ui_->decode_rules_editor_host, next_builtin_rules_, builtin_rule_preview_,
-    ui_->pbAlerts->isChecked (), next_decoded_text_font_};
-  ui_->decode_rules_editor_host_layout->addWidget (decode_rules_editor_, 1);
-  bind_rule_preview (*decode_rules_editor_, QStringLiteral ("Configuration/window/settingsPreview"));
-  decode_rules_editor_->installEventFilter (this);
+  simple_decode_settings_ = new SimpleDecodeSettingsWidget {
+    next_builtin_rules_, enabled_custom_rule_count (next_decode_rules_),
+    ui_->pbAlerts->isChecked (), next_decoded_text_font_,
+    [this] { return country_abbreviated_names (); },
+    decode_rule_profile_.imported_paused_ignore_entries > 0, true, ui_->decode_rules_editor_host,
+    [this] (QString const& token) { return is_known_dxcc_prefix (token); }};
+  ui_->decode_rules_editor_host_layout->addWidget (simple_decode_settings_, 1);
+  connect (simple_decode_settings_, &SimpleDecodeSettingsWidget::openAdvancedRulesRequested, this, [this] {
+    auto staged_builtins = simple_decode_settings_->builtins ();
+    if (open_staged_advanced_rules (this, next_decode_rules_, staged_builtins, ui_->pbAlerts->isChecked (),
+                                    next_decoded_text_font_, QStringLiteral ("Configuration/window/settingsPreview")))
+      {
+        next_builtin_rules_ = staged_builtins;
+        simple_decode_settings_->reset (next_builtin_rules_, enabled_custom_rule_count (next_decode_rules_),
+                                        ui_->pbAlerts->isChecked (), next_decoded_text_font_,
+                                        decode_rule_profile_.imported_paused_ignore_entries > 0);
+      }
+  });
+  connect (simple_decode_settings_, &SimpleDecodeSettingsWidget::openLogbookTabRequested, this, [this] {
+    ui_->configuration_tabs->setCurrentWidget (ui_->colors_tab);
+  });
+  connect (simple_decode_settings_, &SimpleDecodeSettingsWidget::openAdvancedTabRequested, this, [this] {
+    ui_->configuration_tabs->setCurrentWidget (ui_->advanced_tab);
+  });
   connect (ui_->decode_rules_recover_button, &QPushButton::clicked, this, &Configuration::impl::recover_decode_rules);
   connect (ui_->pbAlerts, &QPushButton::toggled, this, [this] (bool checked) {
-    if (decode_rules_editor_) decode_rules_editor_->set_audio_enabled (checked);
+    if (simple_decode_settings_) simple_decode_settings_->set_audio_enabled (checked);
     update_alert_audio_status ();
   });
   ui_->alert_audio_conflict_widget->hide ();
@@ -4135,7 +4454,7 @@ void Configuration::impl::refresh_theme_colors ()
   update_home_coordinates_style ();
   set_cat_test_state (cat_test_state_);
   set_cloudlog_test_state (cloudlog_test_state_);
-  if (decode_rules_editor_) decode_rules_editor_->refresh_theme ();
+  if (simple_decode_settings_) simple_decode_settings_->refresh_theme ();
 }
 
 void Configuration::impl::set_cat_test_state (Theme::State state)
@@ -4744,18 +5063,7 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("clear_DXgrid", clear_DXgrid_);
   settings_->setValue ("erase_BandActivity", erase_BandActivity_);
   settings_->setValue ("set_RXtoTX", set_RXtoTX_);
-  settings_->setValue ("alert_Enabled", alert_Enabled_);
-  // Preserve both keys while the saved sound set is temporarily unreadable.
-  if (!sound_set_unavailable_)
-    {
-      settings_->setValue ("Voice", sounds_.voice (sound_set_));
-      if (sounds_.installed (sound_set_)) settings_->remove ("AlertSoundSet");
-      else settings_->setValue ("AlertSoundSet", sounds_.sets.at (sound_set_).id);
-    }
-  if (alert_output_pin_.is_default ()) settings_->remove ("AlertSoundOutName");
-  else settings_->setValue ("AlertSoundOutName", alert_output_pin_.name);
-  if (alert_output_pin_.id.isEmpty ()) settings_->remove ("AlertSoundOutId");
-  else settings_->setValue ("AlertSoundOutId", alert_output_pin_.id);
+  set_settings_values (*settings_, alert_preferences (alert_Enabled_, alert_output_pin_, sounds_, sound_set_, sound_set_unavailable_));
   settings_->sync ();
 }
 
@@ -5407,18 +5715,11 @@ void Configuration::impl::accept ()
       return;			// not accepting
     }
 
-  bool const edit_rules = !direct_rule_editor_active_ && decode_rules_editor_
+  bool const edit_rules = !direct_rule_editor_active_ && simple_decode_settings_
     && decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid;
   if (edit_rules)
     {
-      if (!decode_rules_editor_->is_valid ())
-        {
-          ui_->configuration_tabs->setCurrentWidget (ui_->decode_rules_tab);
-          MessageBox::warning_message (this, tr ("Could not save decode rules"), decode_rules_editor_->validation_error ());
-          return;
-        }
-      next_decode_rules_ = decode_rules_editor_->effective_rules ();
-      next_builtin_rules_ = decode_rules_editor_->builtins ();
+      next_builtin_rules_ = simple_decode_settings_->builtins ();
     }
 
   std::optional<DecodeRules::RuleSettings> updated_decode_rules;
@@ -5896,7 +6197,8 @@ void Configuration::impl::recover_decode_rules ()
       if (profile.status == DecodeRules::RuleSettingsStatus::MigrationPending)
         {
           MessageBox::warning_message (this, tr ("Could not migrate decode rules"),
-                                       tr ("Check that the profile is writable and try again."));
+                                       tr ("Check that the profile is writable. If ignore.list exists, "
+                                           "check that it is readable and contains no more than 4,096 distinct stations."));
           return;
         }
       decode_rule_profile_.status = profile.status;
@@ -5917,7 +6219,8 @@ void Configuration::impl::recover_decode_rules ()
   if (!recovered)
     {
       MessageBox::warning_message (this, tr ("Could not rebuild decode rules"),
-                                   tr ("Check that the profile is writable and try again."));
+                                   tr ("Check that the profile is writable. If ignore.list exists, "
+                                       "check that it is readable and contains no more than 4,096 distinct stations."));
       return;
     }
   decode_rule_profile_.status = recovered->status;
@@ -5935,11 +6238,42 @@ void Configuration::impl::bind_rule_preview (DecodeRulesEditorWidget& editor, QS
 
 void Configuration::impl::set_decode_rule_samples_active (bool active)
 {
-  if (active)
-    decode_rules_editor_->set_samples (decode_rule_samples_ ? decode_rule_samples_ () : QList<DecodeRules::EditorSample> {});
-  else if (decode_rule_samples_loaded_)
-    decode_rules_editor_->release_samples ();
   decode_rule_samples_loaded_ = active;
+}
+
+QStringList Configuration::impl::country_abbreviated_names () const
+{
+  return country_abbreviated_names_provider_ ? country_abbreviated_names_provider_ () : QStringList {};
+}
+
+bool Configuration::impl::is_known_dxcc_prefix (QString const& token) const
+{
+  return known_dxcc_prefix_resolver_ && known_dxcc_prefix_resolver_ (token);
+}
+
+int Configuration::impl::enabled_custom_rule_count (QList<DecodeRules::PolicyRule> const& rules) const
+{
+  int count = 0;
+  for (auto const& rule : rules)
+    if (rule.definition_.enabled_) ++count;
+  return count;
+}
+
+bool Configuration::impl::open_staged_advanced_rules (QWidget * parent,
+                                                      QList<DecodeRules::PolicyRule>& rules,
+                                                      DecodeRules::BuiltinRuleSettings& builtins,
+                                                      bool audio_enabled,
+                                                      QFont const& decode_font,
+                                                      QString const& preview_key)
+{
+  DecodeRulesDialog dialog {rules, decode_rule_samples_ ? decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
+                            parent, builtins, builtin_rule_preview_, audio_enabled, decode_font};
+  dialog.setWindowModality (Qt::WindowModal);
+  bind_rule_preview (dialog.editor (), preview_key);
+  if (dialog.exec () != QDialog::Accepted) return false;
+  rules = dialog.rules ();
+  builtins = dialog.builtins ();
+  return true;
 }
 
 void Configuration::impl::refresh_decode_rule_summary ()
@@ -5956,9 +6290,10 @@ void Configuration::impl::refresh_decode_rule_summary ()
   if (editable)
     {
       ui_->decode_rules_summary_label->clear ();
-      if (decode_rules_editor_)
-        decode_rules_editor_->reset (next_decode_rules_, next_builtin_rules_, builtin_rule_preview_,
-                                     ui_->pbAlerts->isChecked (), next_decoded_text_font_);
+      if (simple_decode_settings_)
+        simple_decode_settings_->reset (next_builtin_rules_, enabled_custom_rule_count (next_decode_rules_),
+                                        ui_->pbAlerts->isChecked (), next_decoded_text_font_,
+                                        decode_rule_profile_.imported_paused_ignore_entries > 0);
       return;
     }
 
@@ -5972,7 +6307,7 @@ void Configuration::impl::refresh_decode_rule_summary ()
       summary = tr ("Saved decode rules could not be read. Rebuild from this profile's older settings to edit rules again.");
       break;
     case RuleSettingsStatus::MigrationPending:
-      summary = tr ("Your older decode rules are still active. Check that this profile is writable, then retry migration.");
+      summary = tr ("Your older decode rules are still active. Check that the profile is writable and any ignore.list is readable, then retry migration.");
       break;
     case RuleSettingsStatus::UnsupportedVersion:
       summary = tr ("Saved decode rules use a newer format. Open this profile in a newer version of WSJT-X to edit them.");
@@ -6424,7 +6759,7 @@ void Configuration::impl::on_decoded_text_font_push_button_clicked ()
   next_decoded_text_font_ = QFontDialog::getFont (nullptr, next_decoded_text_font_, this,
                                                  tr ("WSJT-X Decoded Text Font Chooser"),
                                                  font_dialog_options (QFontDialog::MonospacedFonts));
-  if (decode_rules_editor_) decode_rules_editor_->set_decode_font (next_decoded_text_font_);
+  if (simple_decode_settings_) simple_decode_settings_->set_decode_font (next_decoded_text_font_);
 }
 
 void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)

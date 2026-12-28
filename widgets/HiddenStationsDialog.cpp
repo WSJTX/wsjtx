@@ -188,7 +188,7 @@ void HiddenStationsDialog::add_entry ()
       show_validation (tr ("Enter a callsign to hide."));
       return;
     }
-  if (!has_valid_callsign_chars (normalized))
+  if (!has_valid_callsign_chars (normalized) || !Radio::is_callsign (normalized))
     {
       show_validation (tr ("\"%1\" is not a valid callsign.").arg (normalized));
       return;

@@ -1100,6 +1100,14 @@ MainWindow::MainWindow(QDir const& temp_directory,
 
   // hook up the log book
   m_config.set_log_rescan_available (true);
+  m_config.set_country_abbreviated_names_provider ([this] {
+    if (!m_logBook.countries ()) return QStringList {};
+    return m_logBook.countries ()->abbreviated_names (
+      m_config.include_WAE_entities () ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC);
+  });
+  m_config.set_known_dxcc_prefix_resolver ([this] (QString const& token) {
+    return isKnownDxccPrefix (token);
+  });
   connect (&m_config, &Configuration::rescan_log_requested, &m_logBook, [this] {
       m_logBook.rescan ();
       m_config.set_CTY_DAT_version (m_logBook.cty_version ());
@@ -20093,7 +20101,18 @@ void MainWindow::showFilterStatusPopup ()
         updateFilterStatusButton ();
       });
       connect (m_filterStatusPopup, &FilterStatusPopup::editFiltersRequested, this, &MainWindow::openDecodeRulesEditor);
-      connect (m_filterStatusPopup, &FilterStatusPopup::openAdvancedRulesRequested, this, &MainWindow::openDecodeRulesEditor);
+      connect (m_filterStatusPopup, &FilterStatusPopup::openAdvancedRulesRequested, this, [this] {
+        if (!m_config.unified_decode_rules_available ())
+          {
+            m_config.select_decode_rules_page ();
+            on_actionSettings_triggered ();
+          }
+        else if (m_config.edit_advanced_decode_rules (this))
+          {
+            cancelBestSPForCQSelection ();
+            check_button_color ();
+          }
+      });
     }
   m_filterStatusPopup->setSnapshot (buildFilterStatusSnapshot ());
   m_filterStatusPopup->popupAbove (m_filterStatusButton);
