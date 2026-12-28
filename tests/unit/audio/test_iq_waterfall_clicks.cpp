@@ -306,6 +306,31 @@ private Q_SLOTS:
     QCOMPARE (clicked.count (), 1);
   }
 
+  void removingACallLabelImmediatelyDisablesItsHitBox ()
+  {
+    auto const line = QStringLiteral ("000000  -10  0.1 1500 ~  CQ K1ABC FN42");
+    w_->callUpdate ("CQ", "K1ABC", true, -20000.0, dial_hz, 15.0, "W1AW", line, 50.0);
+    w_->grab ();
+    int const x = x_with_offset (-20500.0, -19500.0);
+    QVERIFY (x >= 0);
+    QSignalSpy label {w_, &IqWaterfall::callDoubleClicked};
+    int label_y = -1;
+    for (int y = 58 + 18 + 2; y < w_->height () - 10 && label.isEmpty (); y += 3)
+      {
+        double_click (QPoint {x, y});
+        label_y = y;
+      }
+    QCOMPARE (label.size (), 1);
+    QCOMPARE (label.at (0).at (0).toString (), line);
+
+    w_->setUpdatesEnabled (false);
+    w_->removeCallLabels ([] (QString const& call, WaterfallCalls::Kind) { return call == QLatin1String ("K1ABC"); });
+    QSignalSpy again {w_, &IqWaterfall::decodeAgainRequested};
+    double_click (QPoint {x, label_y});
+    QCOMPARE (again.size (), 1);
+    QCOMPARE (label.size (), 1);
+  }
+
   void aDoubleClickWhoseReleaseNeverArrivesDoesNotEatTheNextClick ()
   {
     // a box opened by the double click takes the release that would end it

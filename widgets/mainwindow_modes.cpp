@@ -92,6 +92,7 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       m_modeSetupMode.clear ();
       bool const retuned = configured && completeModeFrequencyChange (*operation);
       if (receive_changed && !retuned) m_config.send_receive_mode ();
+      if (configured) updateFilterStatusButton ();
       m_modeEntries.finish (operation->identity);
     }
   resumeModeRetune ();

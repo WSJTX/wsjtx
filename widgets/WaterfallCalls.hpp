@@ -277,6 +277,21 @@ namespace WaterfallCalls
       return any;
     }
 
+    bool removeCalls (std::function<bool (QString const&, Kind)> const& remove)
+    {
+      bool changed = false;
+      for (auto it = byCall_.begin (); it != byCall_.end ();)
+        {
+          if (remove (it.key (), it->kind))
+            {
+              it = byCall_.erase (it);
+              changed = true;
+            }
+          else ++it;
+        }
+      return changed;
+    }
+
     // Priority order: our call, our own transmission, CQs, the rest. One label
     // per call (the newest decode). Within a kind the order is that of first
     // appearance, so two labels that compete for the same place do not swap

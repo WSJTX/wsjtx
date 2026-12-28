@@ -23,6 +23,7 @@ set (wsjt_qt_CXXSRCS
   widgets/SuggestedFrequenciesDialog.cpp
   widgets/AlertSoundsDialog.cpp
   widgets/DecodeRulesDialog.cpp
+  widgets/FilterStatusPopup.cpp
   widgets/HiddenStationsDialog.cpp
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp

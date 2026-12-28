@@ -281,7 +281,11 @@ void MainWindow::updateDecodeRuleActions ()
   auto const& rules = m_config.builtin_decode_rules ();
   for (auto const& effect : decodeRuleActions ())
     effect.second->setChecked (rules.enabled (QLatin1String (effect.first)));
+  m_hiddenCallers.erase (std::remove_if (m_hiddenCallers.begin (), m_hiddenCallers.end (),
+    [&rules] (auto const& caller) { return !rules.matches_hidden_station (caller.callsign); }), m_hiddenCallers.end ());
+  refreshHiddenStationPresentation ();
   updateHiddenStationsActionLabel ();
+  updateFilterStatusButton ();
   refreshCallRosterPresentation ();
 }
 

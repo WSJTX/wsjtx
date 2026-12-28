@@ -50,6 +50,7 @@ public:
                      float frequency, double periodSeconds, QString const& myCall,
                      QString const& line);
   void   clearCalls ();
+  void   removeCallLabels (std::function<bool (QString const&, WaterfallCalls::Kind)> const&);
   // JTTY: a WAV file's labels stay until the next file or until live decodes.
   void   setJttyCallsFromFile (bool fromFile);
   // Width of a signal of the current mode, and the Rx and Tx bars drawn for it.

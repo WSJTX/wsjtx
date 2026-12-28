@@ -11,6 +11,7 @@
 #include <QThread>
 #include <QProcess>
 #include "Theme.hpp"
+#include "widgets/FilterStatusPopup.hpp"
 #include "Audio/IqHuntRun.hpp"
 #include "Audio/IqHuntSlots.hpp"
 #include <QTimer>
@@ -629,6 +630,12 @@ private slots:
   void unhideStation (QString const& callsign);
   void openDecodeRulesEditor ();
   void updateHiddenStationsActionLabel ();
+  void updateFilterStatusButton ();
+  void showFilterStatusPopup ();
+  FilterStatusSnapshot buildFilterStatusSnapshot (bool includeRecent = true);
+  void recordHiddenDecode (DecodedText const& message, QString const& band, QString const& mode,
+                           QString const& reason, bool fromHiddenStation, bool hiddenCaller);
+  QString plainFilterReason (QString const& ruleKey, QString const& band) const;
   void read_ALLCALL7();
   void remove_old_files(const QString &directoryPath, int daysOld);
   void on_actionJT9_triggered();
@@ -878,8 +885,14 @@ private:
     bool * block_right_display = nullptr);
   bool waitDecodeEligible (DecodedMessageReaction::WaitDecodeSource, QString const& mode, SpecialOperatingActivity) const;
   bool isActiveQsoPartner (QString const& sender) const;
-  bool isStationHidden (QString const& sender, DecodeRules::BuiltinRuleSettings const * draft = nullptr,
-                        DecodeRules::HiddenStationEntry * matched = nullptr) const;
+  bool isStationHidden (QString const& sender) const;
+  struct HiddenDecodePresentation;
+  HiddenDecodePresentation hiddenDecodePresentation (DecodedText const&, QString const& sender,
+    QString const& operatorCall, DecodeRules::BuiltinRuleSettings const * draft = nullptr) const;
+  QString hiddenStationReason (DecodeRules::HiddenStationEntry const&) const;
+  void refreshHiddenStationPresentation ();
+  bool suppressHoundCaller (QString const&) const;
+  void showHoundCallers ();
   bool isKnownDxccPrefix (QString const& token) const;
   DecodeOutputPlan::SelectionExclusions selectionExclusions (
     DecodeClassification const&, QDate const& todayUtc, DecodeRules::BuiltinRuleSettings const * draft = nullptr,
@@ -1431,6 +1444,7 @@ private:
   std::optional<int> iqStoredTxAntenna (QString const& band) const;   // the confirmed port of a band, if valid
   QAction * m_actionIqSpectrum {nullptr};
   QAction * m_hiddenStationsAction {nullptr};
+  QAction * m_activeFiltersAction {nullptr};
   QScopedPointer<LogQSO> m_logDlg;
   QScopedPointer<Astro> m_astroWidget;
   QScopedPointer<SunNoiseDialog> m_sunNoiseDialog;
@@ -1787,6 +1801,10 @@ private:
 
   // labels in status bar
   QLabel tx_status_label;
+  QToolButton * m_filterStatusButton {nullptr};
+  FilterStatusPopup * m_filterStatusPopup {nullptr};
+  QList<RecentHiddenDecode> m_recentHiddenDecodes;
+  QList<HiddenCallerEntry> m_hiddenCallers;
   bool m_radioModeStatusVisible {false};
   std::pair<quint64, Frequency> m_refusalShown;  // rig connection and dial plus offset, so that a retry or a new Doppler correction is not reported again
   bool m_pendingRigTune {false};

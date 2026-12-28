@@ -660,6 +660,11 @@ void WideGraph::clearCalls ()
   ui->widePlot->setCallLabels ({});
 }
 
+void WideGraph::removeCallLabels (std::function<bool (QString const&, WaterfallCalls::Kind)> const& remove)
+{
+  if (m_calls.removeCalls (remove)) refreshCalls ();
+}
+
 void WideGraph::setJttyCallsFromFile (bool fromFile)
 {
   if (fromFile == m_calls.fromFile ()) return;

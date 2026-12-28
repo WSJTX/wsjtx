@@ -128,6 +128,24 @@ private slots:
     QCOMPARE (board.labels (20001).size (), 0);
   }
 
+  void removingOneStationKeepsOtherLabels ()
+  {
+    Board board;
+    qint64 const hold = holdForPeriod (15.0);
+    QVERIFY (board.updateCall (callOf ("CQ K1ABC/P FN42"), 1000, 0, hold));
+    QVERIFY (board.updateCall (callOf ("DL3WDG W1AW -10"), 1500, 0, hold));
+    auto const drop = [] (QString const& call, Kind kind) {
+      return call == QLatin1String ("K1ABC/P") && kind == Kind::Cq;
+    };
+    QVERIFY (board.removeCalls (drop));
+    QVERIFY (!board.removeCalls (drop));
+    auto const labels = board.labels (1000);
+    QCOMPARE (labels.size (), 1);
+    QCOMPARE (labels[0].call, QStringLiteral ("W1AW"));
+    QVERIFY (board.updateCall (callOf ("CQ K1ABC/P FN42"), 1200, 15000, hold));
+    QCOMPARE (board.labels (15000).size (), 2);
+  }
+
   void theNewestDecodeLineReplacesTheOld ()
   {
     Board board;

@@ -22,6 +22,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QScopeGuard>
+#include <QToolButton>
 
 #include "BestSPApplicationTestController.hpp"
 #include "DecodeRuleSettings.hpp"
@@ -167,6 +168,9 @@ bool WaitFeaturesApplicationTestController::startReception (
   earlyDecodeKeys.clear ();
   window_->m_config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
   window_->m_config.set_decode_rule_menu_switch ("ShowHiddenCallers", false);
+  window_->m_hiddenCallers.clear ();
+  window_->m_recentHiddenDecodes.clear ();
+  window_->updateFilterStatusButton ();
   window_->ui->DX_Call_Button->setChecked (false);
   window_->ui->tuneButton->setChecked (false);
   window_->ui->cbBypass->setChecked (false);
@@ -990,6 +994,9 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
     auto const tx_log_path = QDir {config.writeable_data_dir ()}.filePath ("wsjtx.log");
     auto restore = qScopeGuard ([&] {
       config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+      window_->m_hiddenCallers.clear ();
+      window_->m_recentHiddenDecodes.clear ();
+      window_->updateFilterStatusButton ();
       config.set_decode_rule_menu_switch ("ShowHiddenCallers", false);
       config.set_decode_rule_menu_switch ("alert_CQ", had_cq);
       config.set_decode_rule_menu_switch ("alert_MyCall", had_my_call);
@@ -1040,6 +1047,16 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
     if (!check_ft8_mute ("K1ABC K8WNT -10", true, false, false, false, false, "FT8 Hidden station hides & mutes MyCall")) return false;
     if (!require (!window_->rxFrequencyDisplay ()->toPlainText ().contains ("K8WNT"),
                   "Hidden station appeared in Rx Frequency pane.")) return false;
+    if (!require (window_->m_filterStatusButton && !window_->m_filterStatusButton->isHidden ()
+                  && window_->m_filterStatusButton->text ().contains ("Filters On")
+                  && window_->m_filterStatusButton->text ().contains ("1 hidden caller")
+                  && !window_->m_hiddenCallers.isEmpty ()
+                  && !window_->m_recentHiddenDecodes.isEmpty (),
+                  QString {"Filter status button mismatch (hidden=%1 text='%2' callers=%3 recent=%4)."}
+                    .arg (window_->m_filterStatusButton ? window_->m_filterStatusButton->isHidden () : true)
+                    .arg (window_->m_filterStatusButton ? window_->m_filterStatusButton->text () : QString {})
+                    .arg (window_->m_hiddenCallers.size ())
+                    .arg (window_->m_recentHiddenDecodes.size ()))) return false;
     if (!check_ft8_mute ("CQ PJ2/K8WNT FN42", false, true, false, false, true, "Exact hidden station does not hide portable")) return false;
 
     // Portable-inclusive hidden station matches stroke on either side.
