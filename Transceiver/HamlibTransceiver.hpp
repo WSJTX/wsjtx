@@ -46,6 +46,11 @@ private:
   int do_start () override;
   void do_stop () override;
   void do_frequency (Frequency, MODE, bool no_ignore) override;
+  void frequency_established (RigFrequency::Path path) override
+  {
+    // also when the radio was on the requested frequency already and nothing was sent
+    if (RigFrequency::Path::Rx == path) frequency_refused_ = false;
+  }
   void do_tx_frequency (Frequency, MODE, bool no_ignore) override;
   void do_mode (MODE) override;
   void restore_rx_mode ();
@@ -65,6 +70,7 @@ private:
 
   bool ptt_on_ = false;
   bool interlock_refusal_ = false;
+  bool frequency_refused_ = false;   // the radio refused the last receive frequency requested
   bool do_pwr_ = false;
   bool do_swr_ = false;
 

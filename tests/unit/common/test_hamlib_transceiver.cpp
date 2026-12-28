@@ -118,6 +118,8 @@ namespace
           if (active->quantum > 1)
             frequency = std::floor ((frequency + (active->rounded ? active->quantum / 2. : 0.))
                                     / active->quantum) * active->quantum;
+          if (active->frequency_result != RIG_OK && frequency > active->refused_above)
+            return active->frequency_result;
           return active->original.set_freq (rig, vfo, frequency);
         };
       caps.get_vfo = [] (RIG * rig, vfo_t * vfo)
@@ -247,6 +249,8 @@ namespace
     vfo_t tx_vfo;
     vfo_t vfos;
     int quantum;
+    int frequency_result {RIG_OK};   // for frequencies above refused_above
+    freq_t refused_above {0.};
     bool rounded;
     int negotiated_resolution = 0;
     bool reject_tx_mode = false;
@@ -475,6 +479,186 @@ private:
       }
     QVERIFY (established);
     QCOMPARE (fixture.state.frequency (), applied);
+  }
+
+  Q_SLOT void aRefusedFrequencyIsNotARigFailure_data ()
+  {
+    QTest::addColumn<int> ("result");
+    QTest::addColumn<bool> ("radio_iq");
+    QTest::addColumn<bool> ("emulate_split");
+    QTest::addColumn<bool> ("refused");
+    QTest::newRow ("protocol error") << int {-RIG_EPROTO} << true << false << true;
+    QTest::newRow ("rejected") << int {-RIG_ERJCTED} << true << false << true;
+    QTest::newRow ("rejected, Fake It") << int {-RIG_ERJCTED} << true << true << true;
+    QTest::newRow ("no answer") << int {-RIG_ETIMEOUT} << true << false << false;
+    QTest::newRow ("connection lost") << int {-RIG_EIO} << true << false << false;
+    QTest::newRow ("another rig") << int {-RIG_ERJCTED} << false << false << false;
+  }
+
+  Q_SLOT void aRefusedFrequencyIsNotARigFailure ()
+  {
+    QFETCH (int, result);
+    QFETCH (bool, radio_iq);
+    QFETCH (bool, emulate_split);
+    QFETCH (bool, refused);
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start (false, true, emulate_split, radio_iq);
+    QSignalSpy results {fixture.transceiver.get (), &Transceiver::frequency_result};
+    fixture.state.online (true);
+    fixture.state.mode (Transceiver::USB);
+    fixture.state.frequency (7074000);
+    fixture.state.frequency_request ({1, 1, RigFrequency::Path::Rx, 7074000});
+    fixture.transceiver->set (fixture.state, 2);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    fixture.frequency_result = result;
+    fixture.refused_above = 54e6;
+    results.clear ();
+    auto command = fixture.state;
+    command.frequency (70154000);
+    command.frequency_request ({1, 2, RigFrequency::Path::Rx, 70154000});
+    fixture.transceiver->set (command, 3);
+
+    QCOMPARE (fixture.failure.isEmpty (), refused);
+    QVERIFY (!results.isEmpty ());
+    auto const answer = qvariant_cast<RigFrequency::Result> (results.last ().at (0));
+    QCOMPARE (answer.refused, refused);
+    if (!refused) return;
+    QCOMPARE (answer.outcome, RigFrequency::Outcome::Deferred);
+    QCOMPARE (answer.applied, Transceiver::Frequency {7074000});
+
+    // the request that replaces it is applied over the same connection
+    command.frequency (14074000);
+    command.frequency_request ({1, 3, RigFrequency::Path::Rx, 14074000});
+    fixture.transceiver->set (command, 4);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    freq_t frequency {0};
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &frequency), int {RIG_OK});
+    QCOMPARE (frequency, 14074000.);
+  }
+
+  // Split = Rig: the transmit frequency comes with the dial, or in a command of its own after it.
+  Q_SLOT void theTxFrequencyOfARefusedDialIsNotSent_data ()
+  {
+    QTest::addColumn<bool> ("together");
+    QTest::addColumn<bool> ("dial_set_between");
+    QTest::newRow ("one command") << true << false;
+    QTest::newRow ("two commands") << false << false;
+    // as the poll does, without a request
+    QTest::newRow ("the current dial is set in between") << false << true;
+  }
+
+  Q_SLOT void theTxFrequencyOfARefusedDialIsNotSent ()
+  {
+    QFETCH (bool, together);
+    QFETCH (bool, dial_set_between);
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start (false, true, false, true);
+    fixture.establish_split ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QSignalSpy results {fixture.transceiver.get (), &Transceiver::frequency_result};
+    fixture.frequency_result = -RIG_EPROTO;
+    fixture.refused_above = 54e6;
+
+    auto command = fixture.state;
+    command.frequency (70154000);
+    command.frequency_request ({1, 1, RigFrequency::Path::Rx, 70154000});
+    if (!together) fixture.transceiver->set (command, 4);
+    if (dial_set_between)
+      {
+        auto current = fixture.state;
+        current.mode (Transceiver::CW);      // a mode change sets the dial again
+        current.rx_mode (Transceiver::CW);
+        auto const writes = fixture.frequency_targets.size ();
+        fixture.transceiver->set (current, 5);
+        QVERIFY (fixture.frequency_targets.size () > writes);
+      }
+    command.tx_frequency (70155000);
+    command.split (true);
+    command.frequency_request ({1, 2, RigFrequency::Path::Tx, 70155000});
+    if (!together) command.frequency_request (RigFrequency::Path::Rx, {});
+    fixture.transceiver->set (command, 6);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    auto const answer = qvariant_cast<RigFrequency::Result> (results.last ().at (0));
+    QCOMPARE (answer.request.path, RigFrequency::Path::Tx);
+    QCOMPARE (answer.outcome, RigFrequency::Outcome::Deferred);
+    QVERIFY (answer.refused);
+
+    command.frequency (7074000);
+    command.frequency_request ({1, 3, RigFrequency::Path::Rx, 7074000});
+    command.tx_frequency (7075000);
+    command.frequency_request ({1, 4, RigFrequency::Path::Tx, 7075000});
+    fixture.transceiver->set (command, 7);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    freq_t frequency {0};
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &frequency), int {RIG_OK});
+    QCOMPARE (frequency, 7074000.);
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.tx_vfo, &frequency), int {RIG_OK});
+    QCOMPARE (frequency, 7075000.);
+  }
+
+  // Going back to the dial the radio is still on sends nothing, but ends the refusal all the same.
+  Q_SLOT void theTxFrequencyCanBeChangedAfterARefusedDial ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start (false, false, false, true);
+    fixture.uncache ();
+    fixture.establish_split ();
+    for (int i = 0; i < 3; ++i) QVERIFY (fixture.poll ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QSignalSpy results {fixture.transceiver.get (), &Transceiver::frequency_result};
+    fixture.frequency_result = -RIG_EPROTO;
+    fixture.refused_above = 54e6;
+
+    auto const last_result = [&] {return qvariant_cast<RigFrequency::Result> (results.last ().at (0));};
+    auto command = fixture.state;
+    command.frequency (70154000);
+    command.frequency_request ({1, 1, RigFrequency::Path::Rx, 70154000});
+    fixture.transceiver->set (command, 4);
+    QVERIFY (last_result ().refused);
+    auto const writes = fixture.frequency_targets.size ();
+    command.frequency (14074000);
+    command.frequency_request ({1, 2, RigFrequency::Path::Rx, 14074000});
+    fixture.transceiver->set (command, 5);
+    QCOMPARE (last_result ().outcome, RigFrequency::Outcome::Established);
+    QCOMPARE (fixture.frequency_targets.size (), writes);
+
+    command.frequency_request (RigFrequency::Path::Rx, {});
+    command.tx_frequency (14076000);
+    command.frequency_request ({1, 3, RigFrequency::Path::Tx, 14076000});
+    fixture.transceiver->set (command, 6);
+    QVERIFY (!last_result ().refused);
+    freq_t frequency {0};
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.tx_vfo, &frequency), int {RIG_OK});
+    QCOMPARE (frequency, 14076000.);
+  }
+
+  // Split = Fake It: the transmit dial goes to the receive VFO at key-down.
+  Q_SLOT void aRefusedTransmitDialIsNotKeyed ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start (false, true, true, true);
+    fixture.state.online (true);
+    fixture.state.mode (Transceiver::USB);
+    fixture.state.frequency (53999000);
+    fixture.transceiver->set (fixture.state, 2);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.frequency_result = -RIG_EPROTO;
+    fixture.refused_above = 54e6;
+
+    auto command = fixture.state;
+    command.ptt (true);
+    command.split (true);
+    command.tx_frequency (54000500);
+    command.frequency_request ({1, 1, RigFrequency::Path::Tx, 54000500});
+    fixture.transceiver->set (command, 3);
+    QCOMPARE (fixture.ptt_on_count, 0);
+    QVERIFY (!fixture.failure.isEmpty ());
   }
 
   Q_SLOT void splitModeIsEstablishedBeforePtt_data ()

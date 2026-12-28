@@ -1558,6 +1558,20 @@ MainWindow::MainWindow(QDir const& temp_directory,
                    setXIT (ui->TxFreqSpinBox->value ());
                  reapplyCurrentRigFrequencyCorrection ();
                }
+             // The transmit request that went with a refused dial can be replaced only now that its
+             // own result is in. The dial has gone back already.
+             if (result.refused && result.request.path == RigFrequency::Path::Tx)
+               setXIT (ui->TxFreqSpinBox->value ());
+             if (auto const dial = m_operatingFrequency.dialAfterRefusal (result))
+               {
+                 auto const refused = change.after.rx;
+                 if (requestBandChange (dial, FrequencyRequestOrigin::User))
+                   {
+                     setXIT (ui->TxFreqSpinBox->value ());
+                     showStatusWarning (tr ("The radio does not accept %1 MHz")
+                                        .arg (Radio::frequency_MHz_string (refused, 6)));
+                   }
+               }
              resumeModeRetune ();
            });
   connect (&m_config, &Configuration::frequency_observation, this,

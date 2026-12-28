@@ -868,6 +868,7 @@ void HamlibTransceiver::load_user_settings ()
 
 int HamlibTransceiver::do_start ()
 {
+  frequency_refused_ = false;
   if (!m_->stream_session_->isValid ()) throw error {tr ("Rig connection was cancelled")};
   CAT_TRACE ("starting: " << rig_get_caps_cptr (m_->model_, RIG_CAPS_MFG_NAME_CPTR)
              << ": " << rig_get_caps_cptr (m_->model_, RIG_CAPS_MODEL_NAME_CPTR));
@@ -1296,7 +1297,20 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
           tx_mode_vfo = std::get<1> (vfos);
         }
       auto const target_vfo = m_->rx_command_vfo ();
-      m_->error_check (rig_set_freq (m_->rig_.data (), target_vfo, f), tr ("setting frequency"));
+      auto const still_on = state ().frequency ();
+      auto const rc = rig_set_freq (m_->rig_.data (), target_vfo, f);
+      // The radio answered, so the connection is alive. Closing the rig would only have the same
+      // frequency restored and refused again. A radio that refuses the frequency it is on has
+      // another fault. The poll can set the current dial again, which does not end the refusal.
+      bool const refused = interlock_refusal_ && (-RIG_EPROTO == rc || -RIG_ERJCTED == rc)
+        && !state ().ptt () && still_on && still_on != f && refuse_frequency (RigFrequency::Path::Rx);
+      if (applying_frequency_request (RigFrequency::Path::Rx)) frequency_refused_ = refused;
+      if (refused)
+        {
+          if (m_->iq_receiver_) m_->iq_receiver_->setDialHz (static_cast<double> (still_on));
+          return;
+        }
+      m_->error_check (rc, tr ("setting frequency"));
       update_rx_frequency (f);
 
       if (m_->mode_query_works_ && UNK != m)
@@ -1344,6 +1358,11 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
 void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore)
 {
   if (tx && !m_->stream_session_->isValid ()) return;
+  if (tx && frequency_refused_ && !state ().ptt ())
+    {
+      // The transmit frequency that goes with a refused receive frequency would be refused too.
+      if (refuse_frequency (RigFrequency::Path::Tx)) return;
+    }
   CAT_TRACE ("txf: " << tx << " reversed: " << m_->vfo_roles_.reversed ());
 
   if (WSJT_RIG_NONE_CAN_SPLIT || !m_->is_dummy_) // split is meaningless if you can't see it
