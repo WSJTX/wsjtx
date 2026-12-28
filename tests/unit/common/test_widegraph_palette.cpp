@@ -6,6 +6,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
+#include <QFile>
+#include <QScopeGuard>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
@@ -19,6 +21,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <new>
 #include <QLocale>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -104,6 +108,104 @@ private Q_SLOTS:
 #else
     qRegisterMetaType<WFPalette::Colours> ("WFPalette::Colours");
 #endif
+  }
+
+  void firstModeOverlayUsesDefaults_data ()
+  {
+    QTest::addColumn<QString> ("mode");
+    QTest::addColumn<int> ("storagePattern");
+    for (auto const& mode : {"JT4", "JT65", "Q65", "JTTY", "FST4", "FST4W", "FreqCal"}) {
+      for (int pattern : {600, 1400}) {
+        auto const name = QString {"%1-%2"}.arg (mode).arg (pattern);
+        QTest::newRow (qPrintable (name)) << QString {mode} << pattern;
+      }
+    }
+  }
+
+  void firstModeOverlayUsesDefaults ()
+  {
+    QFETCH (QString, mode);
+    QFETCH (int, storagePattern);
+    alignas(CPlotter) std::array<unsigned char, sizeof (CPlotter)> storage {};
+    // Allocator reuse must not determine the first mode's frequency markers.
+    for (std::size_t offset = 0; offset + sizeof (storagePattern) <= storage.size (); offset += sizeof (storagePattern)) {
+      std::memcpy (storage.data () + offset, &storagePattern, sizeof (storagePattern));
+    }
+    auto * plotter = new (storage.data ()) CPlotter;
+    auto const destroyPlotter = qScopeGuard ([plotter] {plotter->~CPlotter ();});
+    plotter->setSingleDecode (false);
+    plotter->setBars (false);
+    plotter->setTimestamp (0);
+    plotter->setBinsPerPixel (4);
+    plotter->setNsps (60, 6912);
+    plotter->setMode (mode);
+    plotter->resize (800, 300);
+    plotter->setAttribute (Qt::WA_DontShowOnScreen);
+    plotter->show ();
+    auto const initial = renderPlot (*plotter).copy (0, 0, plotter->width (), 30);
+
+    plotter->setFST4_FreqRange (600, 1400);
+    plotter->setTol (100);
+    plotter->setVHF (false);
+    QCOMPARE (renderPlot (*plotter).copy (0, 0, plotter->width (), 30), initial);
+  }
+
+  void q65SyncRejectsIncompleteHeader_data ()
+  {
+    QTest::addColumn<QByteArray> ("header");
+    QTest::newRow ("empty") << QByteArray {};
+    QTest::newRow ("dt-only") << QByteArray {"0.25"};
+    QTest::newRow ("missing-maximum") << QByteArray {"0.25 -1"};
+    QTest::newRow ("invalid-dt") << QByteArray {"invalid -1 2\n"};
+    QTest::newRow ("invalid-minimum") << QByteArray {"0.25 invalid 2\n"};
+    QTest::newRow ("invalid-maximum") << QByteArray {"0.25 -1 invalid\n"};
+  }
+
+  void q65SyncRejectsIncompleteHeader ()
+  {
+    QFETCH (QByteArray, header);
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+    settings.setValue ("WideGraph/Percent2D", 50);
+    WideGraph window {&settings};
+    auto * plotter = window.findChild<CPlotter *> ("widePlot");
+    QVERIFY (plotter);
+    plotter->setSingleDecode (false);
+    plotter->setNsps (60, 6912);
+    plotter->setTol (100);
+    plotter->setMode ("Q65");
+    plotter->setQ65_Sync (true);
+    plotter->setBars (false);
+    plotter->setTimestamp (0);
+    plotter->setRedFile (directory.filePath ("red.dat"));
+    window.resize (800, 400);
+    window.setAttribute (Qt::WA_DontShowOnScreen);
+    window.show ();
+
+    std::array<float, MAX_SCREENSIZE> samples;
+    samples.fill (1.e30f);
+    auto const redraw = [&] {
+      plotter->drawRed (0, 0, samples.data ());
+      return renderPlot (*plotter);
+    };
+    auto const writeSyncFile = [&] (QByteArray const& contents) {
+      QFile file {directory.filePath ("red.dat")};
+      if (!file.open (QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+      return file.write (contents) == contents.size ();
+    };
+    auto const noSync = redraw ();
+    QVERIFY (writeSyncFile (header));
+    QCOMPARE (redraw (), noSync);
+
+    QByteArray const valid {"0.25 -1 2\n600 2 4\n1000 3 5\n1400 1 3\n"};
+    QVERIFY (writeSyncFile (valid));
+    auto const withSync = redraw ();
+    QVERIFY (withSync != noSync);
+    QVERIFY (writeSyncFile (header));
+    QCOMPARE (redraw (), noSync);
+    QVERIFY (writeSyncFile (valid));
+    QCOMPARE (redraw (), withSync);
   }
 
   // A window narrowed to its limit in one mode must not be pushed wider by another.

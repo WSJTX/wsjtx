@@ -67,6 +67,9 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   m_settings (settings),
   m_palettes_path {":/Palettes"},
   m_tr0 {0.0},
+  m_TRperiod {0.0},
+  m_nsps {6912},
+  m_nSubMode {0},
   m_n {0},
   m_bHaveTransmitted {false}
 {

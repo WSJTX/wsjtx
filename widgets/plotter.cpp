@@ -93,16 +93,29 @@ CPlotter::CPlotter(QWidget *parent) :                  //CPlotter Constructor
   QFrame {parent},
 //  m_set_freq_action {new QAction {tr ("&Set Rx && Tx Offset"), this}},
   m_bScaleOK {false},
+  m_bCurrent {false},
+  m_bCumulative {true},
+  m_bLinearAvg {false},
   m_bReference {false},
   m_bReference0 {false},
+  m_bQ65_Sync {false},
+  m_bResized {false},
+  m_bars {true},
   m_plotZero {0},
   m_plotGain {0},
   m_plot2dGain {0},
   m_plot2dZero {0},
+  m_waterfallAvg {2},
+  m_Flatten {1},
   m_nSubMode {0},
+  m_nfa {600},
+  m_nfb {1400},
+  m_nUTC {-1},
+  m_timestamp {1},
   m_Running {false},
   m_paintEventBusy {false},
   m_dialFreq {0.},
+  m_TRperiod {0.},
   m_sum {},
   m_dBStepSize {10},
   m_line {0},
@@ -112,9 +125,9 @@ CPlotter::CPlotter(QWidget *parent) :                  //CPlotter Constructor
   m_Percent2DScreen0 {0},
   m_rxFreq {1020},
   m_txFreq {0},
+  m_tol {100},
   m_lastMouseX {-1},
   m_lastPaintedX {-1}
-//  m_tol {100}
 {
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   setFocusPolicy(Qt::ClickFocus);
@@ -457,8 +470,7 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
     if(f) {
       int x,y;
       float freq,xdt,smin,smax,sync_avg,sync_current;
-      f >> xdt >> smin >> smax;
-      if(f) {
+      if(f >> xdt >> smin >> smax) {
         for(int i=0; i<99999; i++) {
           f >> freq >> sync_avg >> sync_current;
           if(!f or f.eof() or k>=MAX_SCREENSIZE or k2>=MAX_SCREENSIZE) break;
@@ -475,23 +487,22 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
           LineBuf3[k].setY(y);
           k++;
         }
+        QPen pen0 (plotForeground (colors.transmit), 2);
+        painter2D.setPen(pen0);
+        if(smin!=0.0 or smax != 0.0) {
+          painter2D.drawPolyline(LineBuf2,k2);
+        }
+        pen0.setColor (plotForeground (QColor {"orange"}));
+        if (monochromePlot () || colorblindPlot ()) pen0.setStyle (Qt::DashLine);
+        painter2D.setPen(pen0);
+        painter2D.drawPolyline(LineBuf3,k);
+        QString t;
+        t = t.asprintf("DT = %6.2f",xdt);
+        painter2D.setPen (plotForeground (Qt::white));
+        Font.setWeight(QFont::Bold);
+        painter2D.setFont(Font);
+        painter2D.drawText(m_scale.width()-100,m_h2/2,t);
       }
-      f.close();
-      QPen pen0 (plotForeground (colors.transmit), 2);
-      painter2D.setPen(pen0);
-      if(smin!=0.0 or smax != 0.0) {
-        painter2D.drawPolyline(LineBuf2,k2);
-      }
-      pen0.setColor (plotForeground (QColor {"orange"}));
-      if (monochromePlot () || colorblindPlot ()) pen0.setStyle (Qt::DashLine);
-      painter2D.setPen(pen0);
-      painter2D.drawPolyline(LineBuf3,k);
-      QString t;
-      t = t.asprintf("DT = %6.2f",xdt);
-      painter2D.setPen (plotForeground (Qt::white));
-      Font.setWeight(QFont::Bold);
-      painter2D.setFont(Font);
-      painter2D.drawText(m_scale.width()-100,m_h2/2,t);
     }
   }
 
