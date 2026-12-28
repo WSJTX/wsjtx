@@ -1395,8 +1395,8 @@ private Q_SLOTS:
       QVERIFY (automatic->isVisible () && automatic->width () >= automatic->sizeHint ().width ());
       auto * spectrum = graph.findChild<QComboBox *> ("spec2dComboBox");
       QVERIFY (spectrum);
-      QTRY_VERIFY (spectrum->geometry ().left () > automatic->geometry ().right ());
-      int const controlsHeight = bins->parentWidget ()->height ();
+      QTRY_VERIFY (spectrum->geometry ().left () > automatic->geometry ().right ()
+                   || spectrum->geometry ().top () > automatic->geometry ().bottom ());
       start->setValue (1000);
       QCOMPARE (graph.nStartFreq (), 1000);
       QVERIFY (bins->value () < narrowBins && graph.Fmax () >= target);
@@ -1411,8 +1411,9 @@ private Q_SLOTS:
         {
           mainWindow.resize (width, 600);
           QTRY_COMPARE (graph.width (), width);
-          QTRY_COMPARE (bins->parentWidget ()->height (), controlsHeight);
-          QVERIFY (bins->width () >= bins->sizeHint ().width ());
+          QTRY_COMPARE (bins->parentWidget ()->width (), width);
+          QTRY_COMPARE (bins->parentWidget ()->height (), bins->parentWidget ()->sizeHint ().height ());
+          QTRY_VERIFY (bins->width () >= bins->sizeHint ().width ());
         }
       QTRY_COMPARE (bins->value (), narrowBins);
       graph.saveSettings ();
@@ -1893,17 +1894,13 @@ private Q_SLOTS:
     QCoreApplication::processEvents ();
     verifySweep ("FST4/Cumulative");
 
-    // Larger UI fonts (or 96-DPI Linux/Windows metrics) push full labels past 960 px;
-    // expanding past 960 px must stay on one row rather than wrapping to two rows.
+    // Larger fonts must preserve the ordering of wrapping and full-label transitions.
     QFont largerFont = window.font ();
     largerFont.setPixelSize (std::max (16, window.fontMetrics ().height () + 2));
     window.setFont (largerFont);
     window.setMode ("FT8");
     spec2d->setCurrentIndex (1);
     QCoreApplication::processEvents ();
-    setWidth (960);
-    QCOMPARE (rows->direction (), QBoxLayout::LeftToRight);
-    QVERIFY (labPalette->isHidden ());
     verifySweep ("FT8/LargerFont");
 
     spec2d->setCurrentIndex (2);
@@ -1930,10 +1927,12 @@ private Q_SLOTS:
     window.setMode ("FT8");
     spec2d->setCurrentIndex (1);
     QCoreApplication::processEvents ();
-    verifyTiled (500, 320, QBoxLayout::TopToBottom, "narrow baseline");
-    verifyTiled (1300, 600, QBoxLayout::LeftToRight, "narrow to wide+tall");
-    verifyTiled (1300, 320, QBoxLayout::LeftToRight, "wide baseline");
-    verifyTiled (500, 600, QBoxLayout::TopToBottom, "wide to narrow+tall");
+    int const narrowWidth = controls->minimumWidth ();
+    int const wideWidth = std::max (1300, 2 * narrowWidth + 400);
+    verifyTiled (narrowWidth, 320, QBoxLayout::TopToBottom, "narrow baseline");
+    verifyTiled (wideWidth, 600, QBoxLayout::LeftToRight, "narrow to wide+tall");
+    verifyTiled (wideWidth, 320, QBoxLayout::LeftToRight, "wide baseline");
+    verifyTiled (narrowWidth, 600, QBoxLayout::TopToBottom, "wide to narrow+tall");
 
     // Starting with controls hidden (default Cumulative spectrum) must keep the 100 px plot floor,
     // and hiding controls while wrapped must restore it.

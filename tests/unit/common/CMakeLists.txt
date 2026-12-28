@@ -721,6 +721,11 @@ set_tests_properties (test_widegraph_palette PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   TIMEOUT 30)
 
+if (WIN32 AND WSJTX_QT_MAJOR STREQUAL "5")
+  # Floating-window minimum sizes need the native Windows Qt 5 plugin.
+  set_property (TEST test_widegraph_palette PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=windows")
+endif ()
+
 if (CMAKE_HOST_WIN32 AND WIN32)
   # The offscreen font chooser and waterfall timestamps need real font metrics.
   set_property (TEST test_configuration_preferences test_widegraph_palette APPEND PROPERTY ENVIRONMENT
