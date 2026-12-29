@@ -24,7 +24,7 @@ class StaticBoostSelectionTests(unittest.TestCase):
             location = "" if missing else (
                 f'set_property(TARGET Boost::log PROPERTY IMPORTED_LOCATION "{source / library}")')
             (source / "CMakeLists.txt").write_text(f'''
-cmake_minimum_required(VERSION 3.12)
+cmake_minimum_required(VERSION 3.25)
 project(BoostSelection NONE)
 include("{VERIFIER}")
 add_library(Boost::log {kind} IMPORTED)

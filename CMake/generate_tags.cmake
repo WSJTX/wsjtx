@@ -1,4 +1,4 @@
-cmake_minimum_required (VERSION 3.12)
+cmake_minimum_required (VERSION 3.25)
 
 function (collect_tag_sources directory)
   file (GLOB entries RELATIVE "${SOURCE_DIR}" "${directory}/*")

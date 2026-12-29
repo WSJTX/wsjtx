@@ -1,12 +1,9 @@
-cmake_minimum_required (VERSION 3.12 FATAL_ERROR)
+cmake_minimum_required (VERSION 3.25)
 
 set (WSJTX_QT_MAJOR "6" CACHE STRING "Qt major version used by every target (5 or 6)")
 set_property (CACHE WSJTX_QT_MAJOR PROPERTY STRINGS 5 6)
 if (NOT WSJTX_QT_MAJOR MATCHES "^[56]$")
   message (FATAL_ERROR "WSJTX_QT_MAJOR must be 5 or 6")
-endif ()
-if (WSJTX_QT_MAJOR STREQUAL "6" AND CMAKE_VERSION VERSION_LESS 3.25)
-  message (FATAL_ERROR "Qt 6.12 builds require CMake 3.25 or newer")
 endif ()
 set (WSJT_QT_PACKAGE "Qt${WSJTX_QT_MAJOR}")
 if (DEFINED WSJT_CONFIGURED_QT_MAJOR AND NOT WSJT_CONFIGURED_QT_MAJOR STREQUAL WSJTX_QT_MAJOR)
@@ -68,33 +65,6 @@ if(APPLE)
     add_compile_definitions(FORTRAN_APPLE)
 endif()
 
-#
-# CMake policies
-#
-if (POLICY CMP0020)
-  cmake_policy (SET CMP0020 NEW) # link to Qt winmain on Windows
-endif ()
-
-if (POLICY CMP0043)
-  cmake_policy (SET CMP0043 NEW) # ignore COMPILE_DEFINITIONS_<CONFIG>
-endif ()
-
-if (POLICY CMP0048)
-  cmake_policy (SET CMP0048 NEW) # clear PROJECT_Version_* variables if not set in project() command
-endif ()
-
-if (POLICY CMP0063)
-  cmake_policy (SET CMP0063 NEW) # honour visibility properties for all library types
-endif ()
-
-if (POLICY CMP0071)
-  cmake_policy (SET CMP0071 NEW) # run automoc and autouic on generated sources
-endif ()
-
-if (POLICY CMP0075)
-  cmake_policy (SET CMP0075 NEW) # honour CMAKE_REQUIRED_LIBRARIES in config checks
-endif ()
-
 include ("${CMAKE_CURRENT_LIST_DIR}/CMake/Modules/read_release_state.cmake")
 set (wsjt_release_state_file "${CMAKE_CURRENT_LIST_DIR}/release-state.txt")
 wsjt_read_release_state (
@@ -111,9 +81,6 @@ project (wsjtx
   )
 
 if (APPLE)
-  if (CMAKE_VERSION VERSION_LESS 3.16)
-    message (FATAL_ERROR "macOS builds require CMake 3.16 or later for Objective-C++ support")
-  endif ()
   enable_language (OBJCXX)
 endif ()
 

@@ -1,4 +1,4 @@
-cmake_minimum_required (VERSION 3.12)
+cmake_minimum_required (VERSION 3.25)
 
 if (NOT IS_DIRECTORY "${STAGING_DIR}" OR NOT OUTPUT_FILE)
   message (FATAL_ERROR "STAGING_DIR and OUTPUT_FILE must identify the staged package and include")

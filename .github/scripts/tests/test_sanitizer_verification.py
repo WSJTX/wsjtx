@@ -97,7 +97,7 @@ class TSanDependencyVerificationTests(unittest.TestCase):
             root = Path(temporary)
             shutil.copytree(source / "tests/sanitizers", root / "tests/sanitizers")
             (root / "CMakeLists.txt").write_text(
-                "cmake_minimum_required(VERSION 3.16)\n"
+                "cmake_minimum_required(VERSION 3.25)\n"
                 "project(SuppressionFixture NONE)\n" + generation
             )
             build = root / "build"
