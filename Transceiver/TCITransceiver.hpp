@@ -143,6 +143,7 @@ protected:
   void do_tx_frequency (Frequency, MODE, bool no_ignore) override;
   void do_mode (MODE) override;
   void do_ptt (bool on) override;
+  void do_cancel_key_down () override;
   bool ptt_on_must_wait (TransceiverState const& keying) const override;
   bool frequency_wait_active () const override {return tx_wait_active_;}
   bool ptt_acknowledgement_pending () const override;

@@ -125,6 +125,10 @@ protected:
 
   virtual void do_ptt (bool = true) = 0;
   virtual void do_post_ptt (bool = true) {}
+
+  // Called first at shutdown: end a key-down that is not confirmed yet, for which do_ptt (false) may do
+  // nothing.
+  virtual void do_cancel_key_down () {}
   
   // this is the rig tuning -- use false if need to turn off tune -- do we need that for anyone?
   virtual void do_audio (bool = false) {}

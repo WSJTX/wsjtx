@@ -595,6 +595,7 @@ void TransceiverBase::shutdown ()
       try
         {
           // try and ensure PTT isn't left set
+          do_cancel_key_down ();
           do_ptt (false);
           do_post_ptt (false);
           if (requested_.split () || partial_split_)

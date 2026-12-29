@@ -1610,6 +1610,15 @@ void TCITransceiver::frequency_established (RigFrequency::Path path)
   else rx_unconfirmed_ = 0;
 }
 
+void TCITransceiver::do_cancel_key_down ()
+{
+  // The server may be about to key the radio. Split is turned off next, which would put that
+  // transmission on VFO A. While busy_PTT_ is set, do_ptt (false) sends nothing even if the
+  // confirmation has just come in.
+  if (commander_ && requested_PTT_ && (!PTT_ || busy_PTT_))
+    sendTextMessage (CmdTrx + SmDP + rx_ + SmCM + "false" + SmTZ);
+}
+
 void TCITransceiver::do_ptt (bool on)
 {
   TRACE_CAT ("TCITransceiver", on << state ());

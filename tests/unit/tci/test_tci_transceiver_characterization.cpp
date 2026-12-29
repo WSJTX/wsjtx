@@ -3893,6 +3893,54 @@ private slots:
     QVERIFY2 (!*keyed, qPrintable (harness.diagnostics ()));
   }
 
+  void closing_during_a_split_key_down_unkeys_before_split_goes_off_data ()
+  {
+    QTest::addColumn<bool> ("confirmed");
+    QTest::newRow ("before the confirmation") << false;
+    QTest::newRow ("as the confirmation comes in") << true;
+  }
+
+  void closing_during_a_split_key_down_unkeys_before_split_goes_off ()
+  {
+    QFETCH (bool, confirmed);
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto state = state_from (harness);
+    state.split (true);
+    state.tx_frequency (state.frequency () + 1000);
+    harness.set (state, 2);
+    QVERIFY2 (harness.server ().wait_for ([&harness] {return harness.state ().split ();}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    auto * rig = &harness.rig ();
+    auto keyed = std::make_shared<bool> (false);
+    auto keyed_at_split_off = std::make_shared<QList<bool>> ();
+    harness.set_command_handler (
+      [=] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb == QStringLiteral ("split_enable") && args.last () == QStringLiteral ("false"))
+          keyed_at_split_off->append (*keyed);
+        if (verb != QStringLiteral ("trx")) return false;
+        *keyed = args.value (1) == QStringLiteral ("true");
+        if (*keyed && !confirmed) QTimer::singleShot (0, rig, [rig] {rig->stop ();});
+        return !confirmed;
+      });
+    // Connected after the transceiver's own slot, so it has read the confirmation but not acted on it.
+    if (confirmed)
+      connect (static_cast<TCITransceiver *> (rig)->commander_, &QWebSocket::textMessageReceived, rig,
+               [rig] (QString const& text) {
+                 if (text.startsWith (QStringLiteral ("trx:0,true"))) rig->stop ();
+               });
+    state.ptt (true);
+    harness.set (state, 3);
+    QVERIFY2 (harness.server ().wait_for ([&] {return harness.server ().client_disconnected ();}, 5000),
+              qPrintable (harness.diagnostics ()));
+    QVERIFY2 (!keyed_at_split_off->isEmpty (), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (!keyed_at_split_off->contains (true), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (!*keyed, qPrintable (harness.diagnostics ()));
+  }
+
   void ptt_off_during_the_key_down_acknowledgement_unkeys ()
   {
     RigHarness harness;
