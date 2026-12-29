@@ -485,7 +485,8 @@ cw(indices)=cw
 decoded=cw(1:K) 
 call chkcrc14a(decoded,nbadcrc)
 message77=decoded(1:77)
-if(nbadcrc.eq.1) nhardmin=-nhardmin
+! The caller rejects a negative count. -0 is not negative, so use at least 1.
+if(nbadcrc.eq.1) nhardmin=-max(1,nhardmin)
 
 return
 contains
