@@ -230,9 +230,10 @@ namespace DecodeMargin
       {"qso_progress_state", s.qso_progress},
       {"mycall", call (s.my_call)}, {"mygrid", call (s.my_grid)},
       {"his_call", call (s.dx_call)}, {"his_grid", call (s.dx_grid)},
-      // 2.5 s in 60 s periods, as for a recording opened in WSJT-X
-      {"eme_delay_seconds", 60 == s.period ? 2.5 : 0.},
+      // EME echoes arrive 2.5 s late, in every period; signals on time still decode
+      {"eme_delay_seconds", 2.5},
       {"submode", QString {QChar {'A' + s.submode}}}};
+    if (s.max_drift) message["max_drift_hz"] = s.max_drift;
     if (s.average)
       {
         // averaging, clearing it automatically
@@ -280,22 +281,37 @@ namespace DecodeMargin
         above = above || 2 * l.hits > l.trials;
       }
     if (!hits || !below || !above) return false;
+    // the midpoint is found to 0.02 dB: every fifth value, then around the best
+    constexpr int coarse = 5;
+    int const last = static_cast<int> (std::floor ((high - low + 1e-9) / 0.02));
     double best {-1e300};
     for (auto const width : {0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.7, 1.0, 1.4, 2.0, 3.0})
       {
-        for (int step = 0; low + 0.02 * step <= high + 1e-9; ++step)
+        auto const likelihood = [&] (int step) {
+          auto const mid = low + 0.02 * step;
+          double sum {0.};
+          for (auto const& l : levels)
+            {
+              auto const p = qBound (1e-9, 1. / (1. + std::exp ((l.db - mid) / width)), 1. - 1e-9);
+              sum += l.hits * std::log (p) + (l.trials - l.hits) * std::log (1. - p);
+            }
+          return sum;
+        };
+        int near {0};
+        double highest {-1e300};
+        for (int step = 0; ; step = qMin (step + coarse, last))
           {
-            auto const mid = low + 0.02 * step;
-            double likelihood {0.};
-            for (auto const& l : levels)
+            auto const value = likelihood (step);
+            if (value > highest) highest = value, near = step;
+            if (step == last) break;
+          }
+        for (int step = qMax (0, near - coarse); step <= qMin (last, near + coarse); ++step)
+          {
+            auto const value = likelihood (step);
+            if (value > best)
               {
-                auto const p = qBound (1e-9, 1. / (1. + std::exp ((l.db - mid) / width)), 1. - 1e-9);
-                likelihood += l.hits * std::log (p) + (l.trials - l.hits) * std::log (1. - p);
-              }
-            if (likelihood > best)
-              {
-                best = likelihood;
-                if (db) *db = mid;
+                best = value;
+                if (db) *db = low + 0.02 * step;
               }
           }
       }
@@ -324,6 +340,22 @@ namespace DecodeMargin
     *low = values[values.size () * 25 / 1000];
     *high = values[values.size () * 975 / 1000];
     return true;
+  }
+
+  std::vector<double> half_steps (std::vector<Level> const& levels, double step)
+  {
+    std::vector<double> out;
+    int partial {0};
+    for (auto const& l : levels) if (l.hits && l.hits < l.trials) ++partial;
+    if (partial > 1) return out;
+    for (size_t i = 0; i + 1 < levels.size (); ++i)
+      {
+        auto const& a = levels[i];
+        auto const& b = levels[i + 1];
+        bool const flat = (a.hits == a.trials && b.hits == b.trials) || (!a.hits && !b.hits);
+        if (!flat && b.db - a.db > 0.75 * step) out.push_back ((a.db + b.db) / 2.);
+      }
+    return out;
   }
 
   void conclude (Result& result)
@@ -369,6 +401,8 @@ namespace DecodeMargin
     next_ = done_ = 0;
     phase_ = Phase::clean;
     probed_ = 0.;
+    halved_ = false;
+    half_.clear ();
     decodes_.clear ();
     running_ = true;
     for (auto const& path : sorted)
@@ -377,6 +411,7 @@ namespace DecodeMargin
         QString error;
         if (!read_wav (path, samples, &error)) return fail (error);
         names_ << QFileInfo {path}.fileName ();
+        result_.paths << path;
         signals_.push_back (samples);
       }
     if (signals_.empty ()) return fail (tr ("No recordings"));
@@ -446,7 +481,12 @@ namespace DecodeMargin
       worker->errors = (worker->errors + worker->process->readAllStandardError ()).right (300);
     });
     connect (process, QOverload<int, QProcess::ExitStatus>::of (&QProcess::finished), this
-             , [this, worker] (int code, QProcess::ExitStatus) {
+             , [this, worker, process] (int code, QProcess::ExitStatus) {
+      // queued: another decoder's end may already have removed this one
+      auto const current = [worker, process] (std::unique_ptr<Worker> const& w) {
+        return w.get () == worker && w->process.get () == process;
+      };
+      if (std::none_of (workers_.cbegin (), workers_.cend (), current)) return;
       fail (tr ("The decoder stopped with code %1 %2").arg (code).arg (QString::fromLocal8Bit (worker->errors)));
     }, Qt::QueuedConnection);
     connect (process, &QProcess::errorOccurred, this, [this, process] (QProcess::ProcessError error) {
@@ -616,17 +656,28 @@ namespace DecodeMargin
 
     decodes_.clear ();
     next_ = done_ = 0;
-    // a start that was too high: come down until nearly everything decodes
-    auto const& lowest = result_.levels.front ();
-    if (lowest.db > 1e-9 && 10 * lowest.hits < 9 * lowest.trials)
+    if (!halved_)
       {
-        db_ = qMax (0., lowest.db - settings_.step);
+        // a start that was too high: come down until nearly everything decodes
+        auto const& lowest = result_.levels.front ();
+        if (lowest.db > 1e-9 && 10 * lowest.hits < 9 * lowest.trials)
+          {
+            db_ = qMax (0., lowest.db - settings_.step);
+            return launch ();
+          }
+        // then up; more noise is pointless once a step gives no decodes at all
+        auto const& highest = result_.levels.back ();
+        db_ = highest.db + settings_.step;
+        if (highest.hits && db_ <= settings_.max_db + 1e-9) return launch ();
+        halved_ = true;
+        half_ = half_steps (result_.levels, settings_.step);
+      }
+    if (!half_.empty ())
+      {
+        db_ = half_.back ();
+        half_.pop_back ();
         return launch ();
       }
-    // then up; more noise is pointless once a step gives no decodes at all
-    auto const& highest = result_.levels.back ();
-    db_ = highest.db + settings_.step;
-    if (highest.hits && db_ <= settings_.max_db + 1e-9) return launch ();
 
     conclude (result_);
     stop ();

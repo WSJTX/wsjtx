@@ -60,6 +60,9 @@ protected:
 
 private:
   std::vector<std::pair<char const *, QLineEdit *>> station_fields () const;
+  QString label (QString const& path) const;   //!< the name, with its folder if two are alike
+  void label_results (DecodeMargin::Result&) const;
+  void limit_submodes ();
   void read_settings ();
   void write_settings ();
   void show_settings (DecodeMargin::Settings const&);
@@ -82,6 +85,8 @@ private:
   QStringList files_;
   QString directory_;
   std::vector<QStringList> batches_;            // each a list of files
+  DecodeMargin::Settings run_;                  // as they were at Start
+  QWidget * controls_;                          // the settings, locked during a run
   std::vector<DecodeMargin::Result> results_;
   int batch_ {-1};
   QString codec_;
@@ -92,7 +97,7 @@ private:
   MarginPlot * plot_;
   QLineEdit * my_call_, * my_grid_, * dx_call_, * dx_grid_, * expect_;
   QComboBox * period_, * submode_, * depth_, * progress_;
-  QSpinBox * rx_, * tol_, * bandwidth_, * trials_;
+  QSpinBox * rx_, * tol_, * drift_, * bandwidth_, * trials_;
   QDoubleSpinBox * step_, * start_db_;
   QCheckBox * average_;
   QPushButton * add_, * remove_, * start_, * save_, * clear_;

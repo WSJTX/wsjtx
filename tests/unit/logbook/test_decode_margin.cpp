@@ -2,6 +2,7 @@
 #include <memory>
 #include <random>
 
+#include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QJsonDocument>
@@ -98,6 +99,13 @@ private Q_SLOTS:
     QCOMPARE (message["submode"].toString (), QString {"E"});
     QCOMPARE (message["depth"].toInt (), 3);
     QCOMPARE (message["eme_delay_seconds"].toDouble (), 2.5);
+    QVERIFY (!message.contains ("max_drift_hz"));
+    Settings other = s;
+    other.period = 30;
+    other.max_drift = 10;
+    auto const thirty = configure_message (other, "18:07:00");
+    QCOMPARE (thirty["eme_delay_seconds"].toDouble (), 2.5);
+    QCOMPARE (thirty["max_drift_hz"].toInt (), 10);
     QCOMPARE (message["his_call"].toString (), QString {"G3XYZ"});
     s.average = true;
     message = configure_message (s, "18:07:00");
@@ -125,6 +133,92 @@ private Q_SLOTS:
     QVERIFY (half_range (levels, &low, &high));
     QVERIFY (low <= db && db <= high && high - low < 1.);
     QVERIFY (!fit_half ({{0, 20, 20, 0}, {1, 20, 20, 0}}, &db));
+  }
+
+  void steep_curves_get_half_steps ()
+  {
+    std::vector<Level> const steep {{3, 20, 20, 0}, {4, 20, 20, 0}, {5, 7, 20, 0}, {6, 0, 20, 0}};
+    QCOMPARE (half_steps (steep, 1.), (std::vector<double> {4.5, 5.5}));
+    QCOMPARE (half_steps ({{3, 20, 20, 0}, {4, 0, 20, 0}}, 1.), (std::vector<double> {3.5}));
+    QVERIFY (half_steps ({{3, 20, 20, 0}, {4, 15, 20, 0}, {5, 4, 20, 0}, {6, 0, 20, 0}}, 1.).empty ());
+  }
+
+  void sweep_with_a_stand_in_decoder ()
+  {
+    QTemporaryDir dir;
+    auto const path = dir.filePath ("261223_1807.wav");
+    Samples tone (15 * sample_rate);
+    for (int i = 0; i < tone.size (); ++i)
+      tone[i] = static_cast<qint16> (3000. * std::sin (2. * std::acos (-1.) * 1500. * i / sample_rate));
+    QVERIFY (write_wav (path, tone));
+
+    Settings s = defaults ();
+    s.codec = FAKE_DECODER;
+    s.period = 15;
+    s.trials = 4;
+    s.workers = 2;
+    s.bandwidth = 2500;
+    Sweep sweep;
+    Result result;
+    QString failure;
+    double first {-1.};
+    bool done {false};
+    connect (&sweep, &Sweep::first_step, [&] (double db) {first = db;});
+    connect (&sweep, &Sweep::finished, [&] (Result const& r) {result = r; done = true;});
+    connect (&sweep, &Sweep::failed, [&] (QString const& what) {failure = what; done = true;});
+    sweep.start (s, {path});
+    QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
+    QVERIFY2 (failure.isEmpty (), qPrintable (failure));
+    QCOMPARE (result.expect, QString {"K1ABC G3XYZ -23"});
+    QCOMPARE (first, 2.);       // found by the short runs
+    QCOMPARE (result.paths, QStringList {path});
+    QVERIFY (result.has_margin);
+    QVERIFY2 (std::abs (result.margin - 4.5) <= 0.5, qPrintable (QString::number (result.margin)));
+    bool halved {false};
+    for (auto const& l : result.levels) halved = halved || std::abs (l.db - 4.5) < 1e-9;
+    QVERIFY (halved);
+
+    // a decoder that stops, and one that is not there
+    done = false;
+    s.my_call = "FAIL";
+    sweep.start (s, {path});
+    QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
+    QVERIFY2 (failure.contains ("code 3"), qPrintable (failure));
+    done = false;
+    failure.clear ();
+    s.codec = dir.filePath ("no_such_decoder");
+    sweep.start (s, {path});
+    QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
+    QVERIFY2 (failure.contains ("Cannot start"), qPrintable (failure));
+  }
+
+  void window_limits_submodes_and_keeps_same_names ()
+  {
+    QTemporaryDir dir;
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    DecodeMarginDialog dialog {&settings, [] () {return defaults ();}, [] () {return false;}, [] () {}};
+    auto * period = dialog.findChild<QComboBox *> ("period");
+    auto * submode = dialog.findChild<QComboBox *> ("submode");
+    period->setCurrentText ("15");
+    QCOMPARE (submode->count (), 3);
+    period->setCurrentText ("120");
+    QCOMPARE (submode->count (), 6);
+
+    QVERIFY (QDir {dir.path ()}.mkdir ("here") && QDir {dir.path ()}.mkdir ("there"));
+    QStringList const paths {dir.filePath ("here/a.wav"), dir.filePath ("there/a.wav")};
+    for (auto const& path : paths) QVERIFY (write_wav (path, white_noise (100, 100.)));
+    dialog.add_files (paths);
+    dialog.add_files (paths);
+    auto * files = dialog.findChild<QTreeWidget *> ("file_list");
+    QCOMPARE (files->topLevelItemCount (), 2);
+    QCOMPARE (files->topLevelItem (0)->text (0), QString {"a.wav (here)"});
+
+    auto * controls = dialog.findChild<QWidget *> ("controls");
+    QVERIFY (controls->isEnabled ());
+    dialog.start ();
+    QVERIFY (!controls->isEnabled ());
+    dialog.stop ();
+    QVERIFY (controls->isEnabled ());
   }
 
   void window_starts_from_the_main_window_but_keeps_its_own ()

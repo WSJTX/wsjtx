@@ -466,8 +466,6 @@ The prediction assumes a single-polarisation receiver. It does not allow
 for atmospheric loss, nor for the small change in the Sun's flux and
 apparent size as the Earth-Sun distance varies through the year.
 
-[[HELP_MENU]]
-
 [[DECODE_MARGIN]]
 *Decoding margin ...* measures how much noise Q65 recordings can take and
 still decode. It does with many trials what *Degrade S/N of .wav file* does with
@@ -500,7 +498,19 @@ start with, so that strong signals do not take many needless steps; the value
 used is shown in the list. Type a value to choose it yourself.
 
 Noise is added until a step gives no decodes. *Stop* ends the run sooner; if the
-steps already completed span 50%, the margin from them is shown.
+steps already completed span 50%, the margin from them is shown. When no more
+than one step falls between all the trials decoding and none, steps half as far
+apart are added there. The settings cannot be changed during a run.
+
+Set *Max Drift* for recordings that need it, as in the main window.
+
+Running again with the same settings uses the same noise and so gives the same
+answer. This lets a result be reproduced; it does not confirm it.
+
+The noise added is scaled from the total level of the recording, signal
+included, as by *Degrade S/N of .wav file*. For weak signals this makes no
+difference. For strong ones, above about -10 dB, the margin rises more slowly
+than the signal does, so do not use it to compare them.
 
 *Clear* removes the plot and results, keeping the recordings and settings.
 
@@ -527,5 +537,6 @@ The tool uses most of the processor, so *Start* switches *Monitor* and Tx off,
 and the measurement stops if either is switched on again. They are not switched
 back on afterwards.
 
+[[HELP_MENU]]
 === Help Menu
 image::help-menu.png[align="left",alt="Help Menu"]

@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDir>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -31,6 +32,7 @@
 #include <QVBoxLayout>
 #include <QtMath>
 
+#include "Audio/Q65Submode.hpp"
 #include "SettingsGroup.hpp"
 
 #include "moc_DecodeMarginDialog.cpp"
@@ -199,7 +201,10 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
   period_ = new QComboBox;
   period_->addItems ({"15", "30", "60", "120", "300"});
   submode_ = new QComboBox;
-  submode_->addItems ({"A", "B", "C", "D", "E", "F"});
+  period_->setObjectName ("period");
+  submode_->setObjectName ("submode");
+  connect (period_, &QComboBox::currentTextChanged, this, [this] () {limit_submodes ();});
+  limit_submodes ();
   depth_ = new QComboBox;
   depth_->addItems ({tr ("Fast"), tr ("Normal"), tr ("Deep")});
   progress_ = new QComboBox;
@@ -209,6 +214,8 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
   decoder_form->addRow (tr ("Depth"), depth_);
   decoder_form->addRow (tr ("Rx frequency (Hz)"), rx_ = spin ("rx", 0, 5000));
   decoder_form->addRow (tr ("F Tol (Hz)"), tol_ = spin ("tol", 1, 2500));
+  decoder_form->addRow (tr ("Max Drift"), drift_ = spin ("drift", 0, 50));
+  drift_->setToolTip (tr ("Maximum drift rate in units of symbol rate per transmission."));
   decoder_form->addRow (tr ("Last message sent"), progress_);
   average_ = new QCheckBox {tr ("Average the recordings")};
   average_->setToolTip (tr ("Decode all the recordings as one sequence: for repeats of the same message"));
@@ -247,6 +254,8 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
   settings_buttons->addWidget (from_main);
   settings_buttons->addWidget (swap);
   auto * column = new QWidget;
+  controls_ = column;
+  controls_->setObjectName ("controls");
   auto * left = new QVBoxLayout {column};
   left->setContentsMargins (0, 0, 0, 0);
   left->addLayout (settings_buttons);
@@ -315,34 +324,29 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
 
   connect (sweep_, &DecodeMargin::Sweep::started, this, [this] (DecodeMargin::Result const& r) {
     results_.push_back (r);
-    for (auto const& name : r.files)
+    label_results (results_.back ());
+    for (auto const& path : r.paths)
       {
-        for (int row = 0; row < file_list_->topLevelItemCount (); ++row)
-          {
-            auto * item = file_list_->topLevelItem (row);
-            if (item->text (FileName) != name) continue;
-            item->setForeground (FileName, curve_colour (int (results_.size ()) - 1));
-            item->setText (Message, r.expect);
-            item->setText (Snr, r.clean_snr_valid ? QString::number (r.clean_snr) : QString {"-"});
-            item->setText (Bandwidth, QString::number (r.bandwidth));
-          }
+        auto * item = file_list_->topLevelItem (files_.indexOf (path));
+        if (!item) continue;
+        item->setForeground (FileName, curve_colour (int (results_.size ()) - 1));
+        item->setText (Message, r.expect);
+        item->setText (Snr, r.clean_snr_valid ? QString::number (r.clean_snr) : QString {"-"});
+        item->setText (Bandwidth, QString::number (r.bandwidth));
       }
   });
   connect (sweep_, &DecodeMargin::Sweep::first_step, this, [this] (double db) {
-    for (auto const& name : results_.back ().files)
+    for (auto const& path : results_.back ().paths)
       {
-        for (int row = 0; row < file_list_->topLevelItemCount (); ++row)
-          {
-            auto * item = file_list_->topLevelItem (row);
-            if (item->text (FileName) == name) item->setText (FirstStep, tr ("+%1 dB").arg (db));
-          }
+        auto * item = file_list_->topLevelItem (files_.indexOf (path));
+        if (item) item->setText (FirstStep, tr ("+%1 dB").arg (db));
       }
   });
   connect (sweep_, &DecodeMargin::Sweep::progress, this, [this] (double db, int done, int trials) {
     // how many steps a recording needs is only known at the end: guess from
     // how well the last one decoded
     int const more = step_hits_ < 0 || step_hits_ >= 100 ? 6 : 3;
-    int const most = int (DecodeMargin::Settings {}.max_db / step_->value ()) + 1;
+    int const most = int (run_.max_db / run_.step) + 1;
     int const total = qMax (steps_ + 1, qMin (most, steps_ + more));
     advance ((steps_ + double (done) / trials) / total);
     status_->setText (tr ("%1 (%2 of %3): +%4 dB, trial %5 of %6")
@@ -363,16 +367,15 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
   });
   connect (sweep_, &DecodeMargin::Sweep::finished, this, [this] (DecodeMargin::Result const& r) {
     results_.back () = r;
-    show_margin (r);
+    label_results (results_.back ());
+    show_margin (results_.back ());
     next_batch ();
   });
   connect (sweep_, &DecodeMargin::Sweep::failed, this, [this] (QString const& what) {
-    auto const name = batch_ >= 0 && batch_ < int (batches_.size ()) ? QFileInfo {batches_[batch_].front ()}.fileName ()
-                                                                     : QString {};
-    for (int row = 0; row < file_list_->topLevelItemCount (); ++row)
+    if (batch_ >= 0 && batch_ < int (batches_.size ()))
       {
-        auto * item = file_list_->topLevelItem (row);
-        if (item->text (FileName) == name) item->setText (Message, what);
+        auto * item = file_list_->topLevelItem (files_.indexOf (batches_[batch_].front ()));
+        if (item) item->setText (Message, what);
       }
     next_batch ();
   });
@@ -413,6 +416,7 @@ void DecodeMarginDialog::read_settings ()
   depth_->setCurrentIndex (qBound (0, settings_->value ("Depth", depth_->currentIndex ()).toInt (), depth_->count () - 1));
   rx_->setValue (settings_->value ("Rx", rx_->value ()).toInt ());
   tol_->setValue (settings_->value ("Tol", tol_->value ()).toInt ());
+  drift_->setValue (settings_->value ("MaxDrift", drift_->value ()).toInt ());
   progress_->setCurrentIndex (qBound (0, settings_->value ("Progress", progress_->currentIndex ()).toInt (), progress_->count () - 1));
   average_->setChecked (settings_->value ("Average", average_->isChecked ()).toBool ());
 }
@@ -434,6 +438,7 @@ void DecodeMarginDialog::write_settings ()
   settings_->setValue ("Depth", depth_->currentIndex ());
   settings_->setValue ("Rx", rx_->value ());
   settings_->setValue ("Tol", tol_->value ());
+  settings_->setValue ("MaxDrift", drift_->value ());
   settings_->setValue ("Progress", progress_->currentIndex ());
   settings_->setValue ("Average", average_->isChecked ());
   for (auto const& field : station_fields ()) settings_->setValue (field.first, field.second->text ());
@@ -448,6 +453,7 @@ void DecodeMarginDialog::show_settings (DecodeMargin::Settings const& s)
   average_->setChecked (s.average);
   rx_->setValue (s.rx);
   tol_->setValue (s.tol);
+  drift_->setValue (s.max_drift);
   my_call_->setText (s.my_call);
   my_grid_->setText (s.my_grid);
   dx_call_->setText (s.dx_call);
@@ -485,6 +491,7 @@ DecodeMargin::Settings DecodeMarginDialog::settings () const
   s.average = average_->isChecked ();
   s.rx = rx_->value ();
   s.tol = tol_->value ();
+  s.max_drift = drift_->value ();
   s.qso_progress = progress_->currentIndex ();
   s.my_call = my_call_->text ();
   s.my_grid = my_grid_->text ();
@@ -500,16 +507,45 @@ DecodeMargin::Settings DecodeMarginDialog::settings () const
   return s;
 }
 
+void DecodeMarginDialog::limit_submodes ()
+{
+  auto const wanted = submode_->currentIndex ();
+  auto const highest = q65HighestSubmode (period_->currentText ().toInt ());
+  submode_->clear ();
+  for (int n = 0; n <= highest; ++n) submode_->addItem (QString {QChar {'A' + n}});
+  submode_->setCurrentIndex (qBound (0, wanted, highest));
+}
+
+QString DecodeMarginDialog::label (QString const& path) const
+{
+  QFileInfo const file {path};
+  for (auto const& other : files_)
+    {
+      if (QFileInfo {other} != file
+          && !QFileInfo {other}.fileName ().compare (file.fileName (), Qt::CaseInsensitive))
+        return QString {"%1 (%2)"}.arg (file.fileName (), file.dir ().dirName ());
+    }
+  return file.fileName ();
+}
+
+void DecodeMarginDialog::label_results (DecodeMargin::Result& r) const
+{
+  r.files.clear ();
+  for (auto const& path : r.paths) r.files << label (path);
+}
+
 void DecodeMarginDialog::add_files (QStringList const& paths)
 {
   for (auto const& path : paths)
     {
-      auto const name = QFileInfo {path}.fileName ();
-      auto const same = [&name] (QString const& f) {return !QFileInfo {f}.fileName ().compare (name, Qt::CaseInsensitive);};
+      // two stations' recordings of one period may well have the same name
+      auto const same = [&path] (QString const& f) {return QFileInfo {f} == QFileInfo {path};};
       if (std::any_of (files_.cbegin (), files_.cend (), same)) continue;
       files_ << path;
-      new QTreeWidgetItem {file_list_, {name}};
+      auto * item = new QTreeWidgetItem {file_list_};
+      item->setToolTip (FileName, QDir::toNativeSeparators (path));
     }
+  for (int row = 0; row < files_.size (); ++row) file_list_->topLevelItem (row)->setText (FileName, label (files_[row]));
   update_controls ();
 }
 
@@ -542,6 +578,7 @@ void DecodeMarginDialog::start ()
   if (running () || files_.isEmpty ()) return;
   if (busy_ ()) quiet_ ();
   since_start_.start ();
+  run_ = settings ();
   batches_.clear ();
   if (average_->isChecked ()) batches_.push_back (files_);
   else for (auto const& file : files_) batches_.push_back ({file});
@@ -591,7 +628,7 @@ void DecodeMarginDialog::next_batch ()
   // start from the event loop: a failure must not call back into this function
   auto const batch = batch_;
   QTimer::singleShot (0, this, [this, batch] () {
-    if (batch == batch_) sweep_->start (settings (), batches_[batch]);
+    if (batch == batch_) sweep_->start (run_, batches_[batch]);
   });
 }
 
@@ -620,15 +657,12 @@ void DecodeMarginDialog::stop ()
 
 void DecodeMarginDialog::show_margin (DecodeMargin::Result const& r)
 {
-  for (auto const& name : r.files)
+  for (auto const& path : r.paths)
     {
-      for (int row = 0; row < file_list_->topLevelItemCount (); ++row)
-        {
-          auto * item = file_list_->topLevelItem (row);
-          if (item->text (FileName) != name) continue;
-          item->setText (Margin, margin_text (r));
-          item->setText (Range, range_text (r));
-        }
+      auto * item = file_list_->topLevelItem (files_.indexOf (path));
+      if (!item) continue;
+      item->setText (Margin, margin_text (r));
+      item->setText (Range, range_text (r));
     }
   plot_->update ();
 }
@@ -649,6 +683,7 @@ void DecodeMarginDialog::update_controls ()
   start_->setText (active ? tr ("Stop") : tr ("Start"));
   start_->setEnabled (active || !files_.isEmpty ());
   start_->setToolTip (tr ("Switches Monitor and Tx off"));
+  controls_->setEnabled (!active);
   add_->setEnabled (!active);
   remove_->setEnabled (!active && !files_.isEmpty ());
   save_->setEnabled (!active && !results_.empty ());
@@ -660,16 +695,17 @@ void DecodeMarginDialog::save_csv ()
 {
   auto const path = QFileDialog::getSaveFileName (this, tr ("Save results"), directory_, tr ("CSV files (*.csv)"));
   if (path.isEmpty ()) return;
-  QString text {"files,message,added_dB,decodes,trials,mean_SNR,margin_dB,bandwidth_Hz\n"};
+  QString text {"files,message,added_dB,decodes,trials,mean_SNR,margin_dB,low95_dB,high95_dB,bandwidth_Hz\n"};
   for (auto const& r : results_)
     {
       for (auto const& l : r.levels)
         {
-          text += QString {"%1,%2,%3,%4,%5,%6,%7,%8\n"}
+          text += QString {"\"%1\",%2,%3,%4,%5,%6,%7,%8,%9,%10\n"}
             .arg (r.files.join (' '), r.expect, QString::number (l.db), QString::number (l.hits)
                   , QString::number (l.trials), l.hits ? QString::number (l.snr, 'f', 1) : QString {}
                   , r.has_margin ? QString::number (r.margin, 'f', 2) : QString {}
-                  , QString::number (r.bandwidth));
+                  , r.has_range ? QString::number (r.low, 'f', 2) : QString {})
+            .arg (r.has_range ? QString::number (r.high, 'f', 2) : QString {}, QString::number (r.bandwidth));
         }
     }
   QSaveFile file {path};

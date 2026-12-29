@@ -35,6 +35,7 @@ namespace DecodeMargin
     int rx {1500};              //!< Hz
     int tol {100};              //!< Hz
     int qso_progress {0};       //!< 0..5
+    int max_drift {0};          //!< as Max Drift in the main window
     QString my_call, my_grid, dx_call, dx_grid;
     QString expect;             //!< message that counts; blank = find it
     int bandwidth {0};          //!< Hz; 0 = measure each recording
@@ -63,7 +64,8 @@ namespace DecodeMargin
 
   struct Result
   {
-    QStringList files;
+    QStringList files;          //!< names of the recordings
+    QStringList paths;          //!< and where they are, in the same order
     QString expect;
     bool clean_snr_valid {false};
     int clean_snr {0};
@@ -98,6 +100,10 @@ namespace DecodeMargin
   bool fit_half (std::vector<Level> const&, double * db);
   //! 95 % range of that point from the counting statistics alone.
   bool half_range (std::vector<Level> const&, double * low, double * high);
+  //! Where to add levels half a step apart: a curve with no more than one
+  //! level between all and none is too steep for the range to be trusted.
+  //! The levels are in order of added noise.
+  std::vector<double> half_steps (std::vector<Level> const&, double step);
   //! Margin and range from the levels of a result, complete or not.
   void conclude (Result&);
 
@@ -149,6 +155,8 @@ namespace DecodeMargin
     Phase phase_ {Phase::clean};
     double probed_ {0.};        //!< most noise at which all the short runs decoded
     bool running_ {false};
+    bool halved_ {false};       //!< the half steps have been chosen
+    std::vector<double> half_;  //!< half steps still to measure
     QVector<QVector<Decode>> decodes_;
   };
 }

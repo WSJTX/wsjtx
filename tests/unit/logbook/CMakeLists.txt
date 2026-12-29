@@ -61,7 +61,13 @@ set_tests_properties (test_eme_cabrillo PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   TIMEOUT 60)
 
+# a stand-in for wsjt-codec, so that a whole run can be tested quickly
+add_executable (fake_margin_decoder fake_margin_decoder.cpp)
+target_link_libraries (fake_margin_decoder ${WSJT_QT_PACKAGE}::Core)
 add_executable (test_decode_margin test_decode_margin.cpp)
+add_dependencies (test_decode_margin fake_margin_decoder)
+target_compile_definitions (test_decode_margin PRIVATE
+  FAKE_DECODER="$<TARGET_FILE:fake_margin_decoder>")
 add_dependencies (test_decode_margin wsjt_qt_autogen)
 target_include_directories (test_decode_margin PRIVATE
   ${CMAKE_BINARY_DIR}
