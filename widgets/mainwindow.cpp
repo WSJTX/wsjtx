@@ -1569,8 +1569,12 @@ MainWindow::MainWindow(QDir const& temp_directory,
                  if (requestBandChange (dial, FrequencyRequestOrigin::User))
                    {
                      setXIT (ui->TxFreqSpinBox->value ());
-                     showStatusWarning (tr ("The radio does not accept %1 MHz")
-                                        .arg (Radio::frequency_MHz_string (refused, 6)));
+                     auto message = tr ("The radio does not accept %1 MHz")
+                       .arg (Radio::frequency_MHz_string (refused, 6));
+                     if (auto const offset = m_config.stations ()->offset (refused))
+                       message += tr (" (%1 MHz with the station offset)")
+                         .arg (Radio::frequency_MHz_string (refused + offset, 6));
+                     showStatusWarning (message);
                    }
                }
              resumeModeRetune ();
