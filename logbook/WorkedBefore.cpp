@@ -41,9 +41,10 @@
 #include <QPointer>
 #include <QSet>
 #include <QVector>
-#include "Configuration.hpp"
+#include "HistorySettings.hpp"
 #include "PerformanceTrace.hpp"
 #include "Logger.hpp"
+#include "qt_helpers.hpp"
 #include "WorkedBeforeLoadState.hpp"
 #include "pimpl_impl.hpp"
 
@@ -1434,14 +1435,6 @@ namespace
     }
   };
 
-  QString history_path_key (QString path)
-  {
-#ifdef Q_OS_WIN
-    path = path.toCaseFolded ();
-#endif
-    return path;
-  }
-
   QStringList discover_folder (HistoryFolder const& folder, load_result& result, std::atomic_bool const& stop)
   {
     QStringList matches;
@@ -1675,11 +1668,11 @@ namespace
 class WorkedBefore::impl final
 {
 public:
-  impl (Configuration const * configuration)
+  impl (HistorySettingsStore const * history_settings)
     : construction_trace_ {"logbook.construct"}
-    , configuration_ {configuration}
-    , path_ {configuration->adif_log_file_path ()}
-    , prefixes_ {configuration}
+    , history_settings_ {history_settings}
+    , path_ {history_settings->adif_log_file_path ()}
+    , prefixes_ {history_settings->data_directories ()}
   {
     construction_trace_.finish ();
   }
@@ -1704,7 +1697,7 @@ public:
     };
     QStringList paths {path_};
     QStringList keys {key (path_)};
-    for (auto const& file : configuration_->supplemental_history_files ())
+    for (auto const& file : history_settings_->supplemental_history_files ())
       {
         auto const k = key (file);
         if (keys.contains (k, Qt::CaseSensitive)) continue;
@@ -1732,7 +1725,7 @@ public:
     poll_watcher_.setFuture (poll_future_);
   }
 
-  AdifLog adif_log () const {return {path_, configuration_->writeable_data_dir ()};}
+  AdifLog adif_log () const {return {path_, history_settings_->writeable_data_dir ()};}
 
   void start_loader ()
   {
@@ -1740,13 +1733,13 @@ public:
     loader_run_ = PerformanceTrace::current_run ();
     {
       PerformanceTrace::Phase prefixes_reload {loader_run_, "logbook.prefixes_reload"};
-      prefixes_.reload (configuration_);
+      prefixes_.reload (history_settings_->data_directories ());
     }
     PerformanceTrace::milestone (loader_run_, "logbook.load_started");
     auto const pending = adif_log ().pending ();
     pending_ = !pending.isEmpty ();
-    async_loader_ = QtConcurrent::run ([primary = path_, files = configuration_->supplemental_history_files (), pending,
-                                       folders = configuration_->supplemental_history_folders (), prefixes = &prefixes_,
+    async_loader_ = QtConcurrent::run ([primary = path_, files = history_settings_->supplemental_history_files (), pending,
+                                       folders = history_settings_->supplemental_history_folders (), prefixes = &prefixes_,
                                        run = loader_run_, stop = &stop_requested_] {
         // Baseline for the change check, taken before anything is read so that a
         // write made during the load is noticed afterwards.
@@ -1761,7 +1754,7 @@ public:
   }
 
   PerformanceTrace::Phase construction_trace_;
-  Configuration const * configuration_;
+  HistorySettingsStore const * history_settings_;
   QString path_;
   QHash<QString, file_signature> watched_;
   QTimer * poll_timer_ {nullptr};
@@ -1783,13 +1776,13 @@ public:
   PerformanceTrace::RunId loader_run_ {0};
 };
 
-WorkedBefore::WorkedBefore (Configuration const * configuration)
-  : m_ {configuration}
+WorkedBefore::WorkedBefore (HistorySettingsStore const * history_settings)
+  : m_ {history_settings}
 {
-  Q_ASSERT (configuration);
+  Q_ASSERT (history_settings);
   connect (&m_->loader_watcher_, &QFutureWatcher<load_result>::finished,
            this, &WorkedBefore::handle_loader_finished);
-  connect (configuration, &Configuration::supplemental_history_sources_changed, this, &WorkedBefore::reload);
+  connect (history_settings, &HistorySettingsStore::sources_changed, this, &WorkedBefore::reload);
   connect (QCoreApplication::instance (), &QCoreApplication::aboutToQuit, this, [this] {m_->request_stop ();});
   m_->poll_timer_ = new QTimer {this};
   connect (m_->poll_timer_, &QTimer::timeout, this, [this] {
@@ -1948,7 +1941,7 @@ QString WorkedBefore::cty_version () const
 void WorkedBefore::reload ()
 {
   if (m_->stopping ()) return;
-  auto const path = m_->configuration_->adif_log_file_path ();
+  auto const path = m_->history_settings_->adif_log_file_path ();
   if (path != m_->path_)
     {
       m_->path_ = path;
@@ -1995,38 +1988,12 @@ QString const& WorkedBefore::load_errors () const
 
 QStringList WorkedBefore::normalize_history_files (QStringList const& files, QString const& primary_path)
 {
-  QStringList result;
-  QStringList seen {history_path_key (QDir::cleanPath (QFileInfo {primary_path}.absoluteFilePath ()))};
-  for (auto const& path : files)
-    {
-      if (path.isEmpty ()) continue;
-      auto absolute = QDir::cleanPath (QFileInfo {path}.absoluteFilePath ());
-      auto key = history_path_key (absolute);
-      if (!seen.contains (key))
-        {
-          seen.append (key);
-          result.append (absolute);
-        }
-    }
-  return result;
+  return ::normalize_history_files (files, primary_path);
 }
 
 HistoryFolders WorkedBefore::normalize_history_folders (HistoryFolders const& folders)
 {
-  HistoryFolders result;
-  QSet<QString> seen;
-  for (auto const& folder : folders)
-    {
-      if (folder.path.isEmpty ()) continue;
-      auto absolute = QDir::cleanPath (QFileInfo {folder.path}.absoluteFilePath ());
-      auto key = history_path_key (absolute);
-      if (!seen.contains (key))
-        {
-          seen.insert (key);
-          result.append ({absolute, folder.include_subfolders});
-        }
-    }
-  return result;
+  return ::normalize_history_folders (folders);
 }
 
 AD1CCty const * WorkedBefore::countries () const
@@ -2137,7 +2104,7 @@ bool WorkedBefore::country_worked (QString const& country, QString const& mode, 
 bool WorkedBefore::grid_worked (QString const& grid, QString const& mode, QString const& band) const
 {
   auto gridsquare = grid.left (4).toUpper ();
-  if (m_->configuration_->highlight_only_fields ())
+  if (m_->history_settings_->highlight_only_fields ())
     {
       // can't use a direct set find operation or a set operation with
       // a (CompatibleKey, CompatibleCompare) concept so we must

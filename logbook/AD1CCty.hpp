@@ -3,10 +3,10 @@
 
 #include <QObject>
 #include <QDebug>
+#include "DataDirectories.hpp"
 #include "pimpl_h.hpp"
 
 class QString;
-class Configuration;
 
 //
 // AD1CCty  - Fast  access database  of Jim  Reisert, AD1C's,  cty.dat
@@ -56,8 +56,8 @@ public:
     int UTC_offset;
   };
 
-  explicit AD1CCty (Configuration const *);
-  void reload(Configuration const * configuration);
+  explicit AD1CCty (DataDirectories const&);
+  void reload (DataDirectories const&);
   ~AD1CCty ();
   Record lookup (QString const& call) const;
   QString version () const;

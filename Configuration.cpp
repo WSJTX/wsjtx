@@ -264,7 +264,7 @@
 #include "Network/Cloudlog.hpp"
 #include "models/DecodeHighlightingModel.hpp"
 #include "DecodeRules.hpp"
-#include "logbook/logbook.h"
+#include "logbook/HistorySettings.hpp"
 #include "widgets/LazyFillComboBox.hpp"
 #include "Network/FileDownload.hpp"
 
@@ -932,7 +932,6 @@ public:
                  , QNetworkAccessManager * network_manager
                  , QDir const& temp_directory
                  , QSettings * settings
-                 , LogBook * logbook
                  , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate);
   ~impl ();
 
@@ -1195,7 +1194,7 @@ private:
   void update_PWR_and_SWR_control_availability ();
   QString adif_log_path (QString const& custom) const
   {
-    return custom.isEmpty () ? writable_file_path (writeable_data_dir_, "wsjtx_log.adi") : custom;
+    return resolve_adif_log_path (custom, writeable_data_dir_);
   }
   void update_highlighting_rules ();
   Q_SLOT void on_rescan_log_push_button_clicked (bool);
@@ -1304,7 +1303,7 @@ private:
   Theme::State cat_test_state_ {Theme::State::Normal};
   Theme::State cloudlog_test_state_ {Theme::State::Normal};
   bool use_default_geometry_ {false};
-  LogBook * logbook_;
+  bool log_rescan_available_ {false};
 
   QDir doc_dir_;
   QDir data_dir_;
@@ -1396,19 +1395,14 @@ private:
   bool decode_rule_samples_loaded_ {false};
   bool direct_rule_editor_active_ {false};
   DecodeRulesEditorWidget * decode_rules_editor_ {nullptr};
-  bool highlight_by_mode_;
   bool best_sp_new_dxcc_ {true};
   bool best_sp_new_call_on_band_ {true};
-  QString adif_log_file_;
+  HistorySettingsStore history_settings_;
   QString next_adif_log_file_;
-  QStringList supplemental_history_files_;
   QStringList next_supplemental_history_files_;
-  HistoryFolders supplemental_history_folders_;
   HistoryFolders next_supplemental_history_folders_;
   QString worked_before_status_;
   QString worked_before_errors_;
-  bool highlight_only_fields_;
-  bool include_WAE_entities_;
   bool highlight_73_;
   bool bSpecialOp_;
   bool alternate_erase_button_;
@@ -1617,9 +1611,9 @@ private:
 
 // delegate to implementation class
 Configuration::Configuration (QNetworkAccessManager * network_manager, QDir const& temp_directory,
-                              QSettings * settings, LogBook * logbook, QWidget * parent,
+                              QSettings * settings, QWidget * parent,
                               SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate)
-  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports, hamlib, input_sample_rate}
+  : m_ {this, network_manager, temp_directory, settings, parent, enumerate_ports, hamlib, input_sample_rate}
 {
 }
 
@@ -2004,12 +1998,14 @@ void Configuration::set_decode_rule_samples (std::function<QList<DecodeRules::Ed
   m_->decode_rule_samples_ = std::move (samples);
   if (m_->decode_rules_editor_) m_->set_decode_rule_samples_active (m_->decode_rules_editor_->isVisible ());
 }
-bool Configuration::highlight_by_mode () const {return m_->highlight_by_mode_;}
+HistorySettingsStore const& Configuration::history_settings () const {return m_->history_settings_;}
+void Configuration::set_log_rescan_available (bool available) {m_->log_rescan_available_ = available;}
+bool Configuration::highlight_by_mode () const {return m_->history_settings_.highlight_by_mode ();}
 bool Configuration::best_sp_new_dxcc () const {return m_->best_sp_new_dxcc_;}
 bool Configuration::best_sp_new_call_on_band () const {return m_->best_sp_new_call_on_band_;}
-QString Configuration::adif_log_file_path () const {return m_->adif_log_path (m_->adif_log_file_);}
-QStringList const& Configuration::supplemental_history_files () const {return m_->supplemental_history_files_;}
-HistoryFolders const& Configuration::supplemental_history_folders () const {return m_->supplemental_history_folders_;}
+QString Configuration::adif_log_file_path () const {return m_->history_settings_.adif_log_file_path ();}
+QStringList const& Configuration::supplemental_history_files () const {return m_->history_settings_.supplemental_history_files ();}
+HistoryFolders const& Configuration::supplemental_history_folders () const {return m_->history_settings_.supplemental_history_folders ();}
 void Configuration::set_worked_before_status (QString const& status, QString const& errors)
 {
   m_->worked_before_status_ = status;
@@ -2019,8 +2015,8 @@ void Configuration::set_worked_before_status (QString const& status, QString con
   m_->ui_->worked_before_status_line_edit->setToolTip (tr ("Open History sources for the full scan report and diagnostic details."));
   Q_EMIT worked_before_status_changed ();
 }
-bool Configuration::highlight_only_fields () const {return m_->highlight_only_fields_;}
-bool Configuration::include_WAE_entities () const {return m_->include_WAE_entities_;}
+bool Configuration::highlight_only_fields () const {return m_->history_settings_.highlight_only_fields ();}
+bool Configuration::include_WAE_entities () const {return m_->history_settings_.include_WAE_entities ();}
 bool Configuration::highlight_73 () const {return m_->highlight_73_;}
 bool Configuration::highlight_orange () const {return builtin_decode_rules ().enabled (QStringLiteral ("HighlightOrange"));}
 bool Configuration::highlight_blue () const {return builtin_decode_rules ().enabled (QStringLiteral ("HighlightBlue"));}
@@ -2895,7 +2891,7 @@ bool Configuration::impl::move_settings_focus (QList<QWidget *> const& path, int
 }
 
 Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network_manager
-                           , QDir const& temp_directory, QSettings * settings, LogBook * logbook
+                           , QDir const& temp_directory, QSettings * settings
                            , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate)
   : QDialog {parent}
   , construction_trace_ {"configuration.construct"}
@@ -2905,7 +2901,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , ui_ {new Ui::configuration_dialog}
   , network_manager_ {network_manager}
   , settings_ {settings}
-  , logbook_ {logbook}
   , doc_dir_ {doc_path ()}
   , data_dir_ {installed_data_directory ()}
   , temp_dir_ {temp_directory}
@@ -2923,9 +2918,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , station_delete_action_ {tr ("&Delete"), nullptr}
   , station_insert_action_ {tr ("&Insert ..."), nullptr}
   , station_dialog_ {new StationDialog {&next_stations_, &bands_, this}}
-  , highlight_by_mode_ {false}
-  , highlight_only_fields_ {false}
-  , include_WAE_entities_ {false}
+  , history_settings_ {{writeable_data_dir_, data_dir_}}
   , highlight_73_ {false}
   , bSpecialOp_ {false}
   , alternate_erase_button_ {false}
@@ -3800,6 +3793,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   recovery_timer_.setInterval (100);
   connect (&recovery_timer_, &QTimer::timeout, this, &Configuration::impl::recovery_tick);
 
+  connect (&history_settings_, &HistorySettingsStore::sources_changed,
+           self_, &Configuration::supplemental_history_sources_changed);
   ui_->eqsluser_edit->setText (eqsl_username_);
   ui_->eqslpasswd_edit->setText (eqsl_passwd_);
   ui_->eqslnick_edit->setText (eqsl_nickname_);
@@ -3808,6 +3803,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
 
 Configuration::impl::~impl ()
 {
+  disconnect (&cty_download_, nullptr, this, nullptr);
+  cty_download_.abort ();
   call3_download_.abort ();
 #ifdef WIN32
   disconnect (&hamlib_download_, nullptr, this, nullptr);
@@ -4052,14 +4049,14 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   next_builtin_rules_ = decode_rule_profile_.builtins;
   next_stations_.station_list (stations_.station_list ());
 
-  ui_->highlight_by_mode_check_box->setChecked (highlight_by_mode_);
+  ui_->highlight_by_mode_check_box->setChecked (history_settings_.highlight_by_mode ());
   ui_->best_sp_new_dxcc_check_box->setChecked (best_sp_new_dxcc_);
   ui_->best_sp_new_call_on_band_check_box->setChecked (best_sp_new_call_on_band_);
-  next_adif_log_file_ = adif_log_file_;
-  next_supplemental_history_files_ = supplemental_history_files_;
-  next_supplemental_history_folders_ = supplemental_history_folders_;
-  ui_->only_fields_check_box->setChecked (highlight_only_fields_);
-  ui_->include_WAE_check_box->setChecked (include_WAE_entities_);
+  next_adif_log_file_ = history_settings_.custom_adif_log_file ();
+  next_supplemental_history_files_ = history_settings_.supplemental_history_files ();
+  next_supplemental_history_folders_ = history_settings_.supplemental_history_folders ();
+  ui_->only_fields_check_box->setChecked (history_settings_.highlight_only_fields ());
+  ui_->include_WAE_check_box->setChecked (history_settings_.include_WAE_entities ());
   ui_->highlight_73_check_box->setChecked (highlight_73_);
   ui_->alternate_erase_button_check_box->setChecked (alternate_erase_button_);
   ui_->LotW_days_since_upload_spin_box->setValue (LotW_days_since_upload_);
@@ -4139,6 +4136,7 @@ void Configuration::impl::read_settings ()
 {
   interface_theme_ = Configuration::read_interface_theme (*settings_);
   decode_rule_profile_ = DecodeRules::load_decode_rule_profile (*settings_);
+  history_settings_.load (*settings_, {writeable_data_dir_, data_dir_});
   SettingsGroup g {settings_, "Configuration"};
   LOG_INFO(QString{"Configuration Settings (%1)"}.arg(settings_->fileName()));
 
@@ -4328,25 +4326,6 @@ void Configuration::impl::read_settings ()
   };
   best_sp_new_dxcc_ = selection_setting ("BestSPNewDXCC", DecodeHighlightingModel::Highlight::DXCC);
   best_sp_new_call_on_band_ = selection_setting ("BestSPNewCallOnBand", DecodeHighlightingModel::Highlight::CallBand);
-  highlight_by_mode_ = settings_->value("HighlightByMode", false).toBool ();
-  adif_log_file_ = settings_->value ("AdifLogFile").toString ().trimmed ();
-  if (!adif_log_file_.isEmpty ())
-    adif_log_file_ = QDir::cleanPath (writeable_data_dir_.absoluteFilePath (adif_log_file_));
-  supplemental_history_files_ = WorkedBefore::normalize_history_files (
-    settings_->value ("SupplementalHistoryFiles").toStringList (),
-    adif_log_path (adif_log_file_));
-  supplemental_history_folders_.clear ();
-  auto const history_folder_count = settings_->beginReadArray ("SupplementalHistoryFolders");
-  for (int index = 0; index < history_folder_count; ++index)
-    {
-      settings_->setArrayIndex (index);
-      supplemental_history_folders_.append ({settings_->value ("Path").toString (),
-                                             settings_->value ("IncludeSubfolders", false).toBool ()});
-    }
-  settings_->endArray ();
-  supplemental_history_folders_ = WorkedBefore::normalize_history_folders (supplemental_history_folders_);
-  highlight_only_fields_ = settings_->value("OnlyFieldsSought", false).toBool ();
-  include_WAE_entities_ = settings_->value("IncludeWAEEntities", false).toBool ();
   highlight_73_ = settings_->value("Highlight73", true).toBool ();
   alternate_erase_button_ = settings_->value("AlternateEraseButtonBehavior", true).toBool ();
   show_country_names_ = settings_->value("AlwaysShowCountryNames", false).toBool ();
@@ -4590,6 +4569,7 @@ void Configuration::impl::find_audio_devices ()
 void Configuration::impl::write_settings ()
 {
   settings_->setValue (interface_theme_key, static_cast<int> (interface_theme_));
+  history_settings_.save (*settings_);
   SettingsGroup g {settings_, "Configuration"};
 
   settings_->setValue ("MyCall", my_callsign_);
@@ -4658,22 +4638,8 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("Macros", macros_.stringList ());
   settings_->setValue ("stations", QVariant::fromValue (stations_.station_list ()));
   settings_->setValue ("FrequenciesForRegionModes_v2", QVariant::fromValue (frequencies_.frequency_list ()));
-  settings_->setValue ("HighlightByMode", highlight_by_mode_);
   settings_->setValue ("BestSPNewDXCC", best_sp_new_dxcc_);
   settings_->setValue ("BestSPNewCallOnBand", best_sp_new_call_on_band_);
-  settings_->setValue ("AdifLogFile", adif_log_file_);
-  settings_->setValue ("SupplementalHistoryFiles", supplemental_history_files_);
-  settings_->beginWriteArray ("SupplementalHistoryFolders", supplemental_history_folders_.size ());
-  for (int index = 0; index < supplemental_history_folders_.size (); ++index)
-    {
-      settings_->setArrayIndex (index);
-      auto const& folder = supplemental_history_folders_.at (index);
-      settings_->setValue ("Path", folder.path);
-      settings_->setValue ("IncludeSubfolders", folder.include_subfolders);
-    }
-  settings_->endArray ();
-  settings_->setValue ("OnlyFieldsSought", highlight_only_fields_);
-  settings_->setValue ("IncludeWAEEntities", include_WAE_entities_);
   settings_->setValue ("Highlight73", highlight_73_);
   settings_->setValue ("AlternateEraseButtonBehavior", alternate_erase_button_);
   settings_->setValue ("AlwaysShowCountryNames", show_country_names_);
@@ -5807,11 +5773,8 @@ void Configuration::impl::accept ()
       stations_.sort (StationList::band_column);
     }
 
-  highlight_by_mode_ = ui_->highlight_by_mode_check_box->isChecked ();
   best_sp_new_dxcc_ = ui_->best_sp_new_dxcc_check_box->isChecked ();
   best_sp_new_call_on_band_ = ui_->best_sp_new_call_on_band_check_box->isChecked ();
-  highlight_only_fields_ = ui_->only_fields_check_box->isChecked ();
-  include_WAE_entities_ = ui_->include_WAE_check_box->isChecked ();
   highlight_73_ = ui_->highlight_73_check_box->isChecked ();
   alternate_erase_button_ = ui_->alternate_erase_button_check_box->isChecked ();
   show_country_names_ = ui_->show_country_names_check_box->isChecked ();
@@ -5849,24 +5812,21 @@ void Configuration::impl::accept ()
       Q_EMIT self_->update_check_preferences_changed (update_enabled, update_channel);
     }
 
-  auto const adif_log_file = next_adif_log_file_.trimmed ().isEmpty ()
-    ? QString {} : QDir::cleanPath (writeable_data_dir_.absoluteFilePath (next_adif_log_file_.trimmed ()));
-  auto history_files = WorkedBefore::normalize_history_files (
-    next_supplemental_history_files_, adif_log_path (adif_log_file));
-  auto history_folders = WorkedBefore::normalize_history_folders (next_supplemental_history_folders_);
-  bool history_changed = adif_log_file != adif_log_file_
-    || history_files != supplemental_history_files_
-    || history_folders != supplemental_history_folders_;
-  adif_log_file_ = adif_log_file;
-  next_adif_log_file_ = adif_log_file;
-  supplemental_history_files_ = history_files;
-  next_supplemental_history_files_ = history_files;
-  supplemental_history_folders_ = history_folders;
-  next_supplemental_history_folders_ = history_folders;
-  if (updated_decode_rules)
-    apply_decode_rules (std::move (*updated_decode_rules), next_builtin_rules_);
-  write_settings ();		// make visible to all
-  if (history_changed) Q_EMIT self_->supplemental_history_sources_changed ();
+  HistorySettings next_history;
+  next_history.adif_log_file = next_adif_log_file_;
+  next_history.supplemental_history_files = next_supplemental_history_files_;
+  next_history.supplemental_history_folders = next_supplemental_history_folders_;
+  next_history.highlight_by_mode = ui_->highlight_by_mode_check_box->isChecked ();
+  next_history.highlight_only_fields = ui_->only_fields_check_box->isChecked ();
+  next_history.include_WAE_entities = ui_->include_WAE_check_box->isChecked ();
+  history_settings_.commit (std::move (next_history), [&] {
+      next_adif_log_file_ = history_settings_.custom_adif_log_file ();
+      next_supplemental_history_files_ = history_settings_.supplemental_history_files ();
+      next_supplemental_history_folders_ = history_settings_.supplemental_history_folders ();
+      if (updated_decode_rules)
+        apply_decode_rules (std::move (*updated_decode_rules), next_builtin_rules_);
+      write_settings ();		// make visible to all
+    });
   if (previous_decodes_from_top != decodes_from_top_)
     {
       Q_EMIT self_->decodes_from_top_changed (decodes_from_top_);
@@ -6039,9 +5999,7 @@ void Configuration::impl::refresh_decode_rule_summary ()
 
 void Configuration::impl::on_rescan_log_push_button_clicked (bool /*clicked*/)
 {
-  if (logbook_) {
-    logbook_->rescan ();
-  }
+  Q_EMIT self_->rescan_log_requested ();
 }
 
 void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked*/)
@@ -6240,7 +6198,7 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
       if (paths.isEmpty ()) return;
       auto const existing = selected_paths ();
       auto const proposed = existing + paths;
-      auto const normalized = WorkedBefore::normalize_history_files (proposed, primary_path);
+      auto const normalized = normalize_history_files (proposed, primary_path);
       for (auto const& path : normalized)
         if (!existing.contains (path)) append_item (path, false, false);
       hint->setText (normalized.size () < proposed.size ()
@@ -6257,13 +6215,13 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
       auto const existing = selected_folders ();
       auto proposed = existing;
       proposed.append ({path, false});
-      auto const normalized = WorkedBefore::normalize_history_folders (proposed);
+      auto const normalized = normalize_history_folders (proposed);
       QListWidgetItem * item = nullptr;
       if (normalized.size () > existing.size ())
         item = append_item (normalized.last ().path, true, false);
       else
         {
-          auto const normalized_path = WorkedBefore::normalize_history_folders ({{path, false}}).first ().path;
+          auto const normalized_path = normalize_history_folders ({{path, false}}).first ().path;
           for (int row = 0; row != sources->count (); ++row)
             {
               auto candidate = sources->item (row);
@@ -6315,7 +6273,7 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
   auto rescan = new QPushButton {tr ("Rescan saved sources"), &dialog};
   rescan->setAutoDefault (false);
   rescan->setFocusPolicy (Qt::StrongFocus);
-  rescan->setEnabled (logbook_);
+  rescan->setEnabled (log_rescan_available_);
   rescan->setToolTip (tr ("Scan the currently saved sources. This dialog's source changes take effect after Settings OK."));
   connect (rescan, &QPushButton::clicked, &dialog, [this] { on_rescan_log_push_button_clicked (false); });
   layout->addWidget (rescan);
@@ -6396,10 +6354,7 @@ void Configuration::impl::error_during_CTY_download (QString const& reason)
 void Configuration::impl::after_CTY_downloaded ()
 {
   ui_->CTY_download_button->setEnabled (true);
-  if (logbook_) {
-    logbook_->rescan ();
-    set_CTY_DAT_version (logbook_->cty_version ());
-  }
+  Q_EMIT self_->rescan_log_requested ();
 }
 
 void Configuration::impl::on_CALL3_download_button_clicked (bool /*clicked*/)

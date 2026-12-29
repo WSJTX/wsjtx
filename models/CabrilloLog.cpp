@@ -10,7 +10,6 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QDataStream>
-#include "Configuration.hpp"
 #include "Bands.hpp"
 #include "logbook/AD1CCty.hpp"
 #include "qt_db_helpers.hpp"
@@ -20,7 +19,7 @@ class CabrilloLog::impl final
   : public QSqlTableModel
 {
 public:
-  impl (CabrilloLog *, Configuration const *);
+  impl (CabrilloLog *, Bands const *, std::function<QString ()> my_callsign);
 
   int columnCount (QModelIndex const& /*index */) const override
   {
@@ -44,7 +43,7 @@ public:
       {                         // derive band column
         if (Qt::DisplayRole == role)
           {
-            value = configuration_->bands ()->find (QSqlTableModel::data (index (model_index.row (), fieldIndex ("frequency"))).toULongLong ());
+            value = bands_->find (QSqlTableModel::data (index (model_index.row (), fieldIndex ("frequency"))).toULongLong ());
           }
       }
     else
@@ -70,7 +69,8 @@ public:
   void create_table ();
 
   CabrilloLog * self_;
-  Configuration const * configuration_;
+  Bands const * bands_;
+  std::function<QString ()> my_callsign_;
   QSqlQuery mutable dupe_query_;
   QSqlQuery mutable export_query_;
   QSqlQuery mutable qso_count_query_;
@@ -78,9 +78,10 @@ public:
   int n_qso();
 };
 
-CabrilloLog::impl::impl (CabrilloLog * self, Configuration const * configuration)
+CabrilloLog::impl::impl (CabrilloLog * self, Bands const * bands, std::function<QString ()> my_callsign)
   : self_ {self}
-  , configuration_ {configuration}
+  , bands_ {bands}
+  , my_callsign_ {std::move (my_callsign)}
   , adding_row_ {false}
 {
   if (!database ().tables ().contains ("cabrillo_log_v2"))
@@ -160,7 +161,7 @@ void CabrilloLog::impl::create_table ()
 QString CabrilloLog::impl::cabrillo_frequency_string (Radio::Frequency frequency) const
 {
   QString result;
-  auto band = configuration_->bands ()->find (frequency);
+  auto band = bands_->find (frequency);
   if ("1mm" == band) result = "LIGHT";
   else if ("2mm" == band) result = "241G";
   else if ("2.5mm" == band) result = "134G";
@@ -184,11 +185,12 @@ QString CabrilloLog::impl::cabrillo_frequency_string (Radio::Frequency frequency
 
 #include "moc_CabrilloLog.cpp"
 
-CabrilloLog::CabrilloLog (Configuration const * configuration, QObject * parent)
+CabrilloLog::CabrilloLog (Bands const * bands, std::function<QString ()> my_callsign, QObject * parent)
   : QObject {parent}
-  , m_ {this, configuration}
+  , m_ {this, bands, std::move (my_callsign)}
 {
-  Q_ASSERT (configuration);
+  Q_ASSERT (bands);
+  Q_ASSERT (m_->my_callsign_);
 }
 
 CabrilloLog::~CabrilloLog ()
@@ -256,8 +258,8 @@ bool CabrilloLog::dupe (Frequency frequency, QString const& call) const
   auto frequency_index = record.indexOf ("frequency");
   while (m_->dupe_query_.next ())
     {
-      if (m_->configuration_->bands ()->find (m_->dupe_query_.value (frequency_index).toULongLong ())
-          == m_->configuration_->bands ()->find (frequency))
+      if (m_->bands_->find (m_->dupe_query_.value (frequency_index).toULongLong ())
+          == m_->bands_->find (frequency))
         {
           return true;
         }
@@ -298,9 +300,9 @@ void CabrilloLog::export_qsos (QTextStream& stream) const
   auto call_index = record.indexOf ("call");
   auto sent_index = record.indexOf ("exchange_sent");
   auto rcvd_index = record.indexOf ("exchange_rcvd");
+  auto const my_call = m_->my_callsign_ ? m_->my_callsign_ () : QString {};
   while (m_->export_query_.next ())
     {
-      auto my_call = m_->configuration_->my_callsign ();
       stream << QString {"QSO: %1 DG %2 %3 %4 %5 %6\n"}
                       .arg (m_->cabrillo_frequency_string (m_->export_query_.value (frequency_index).value<Radio::Frequency> ()), 5)
                       .arg (QDateTime::fromMSecsSinceEpoch (m_->export_query_.value (when_index).toULongLong () * 1000ull, Qt::UTC).toString ("yyyy-MM-dd hhmm"))
@@ -321,7 +323,7 @@ auto CabrilloLog::unique_DXCC_entities (AD1CCty const * countries) const -> work
     {
       auto const identity = countries->lookup (q.value (call_index).toString ()).dxcc;
       if (identity.primary_prefix.isEmpty ()) continue;
-      entities << worked_item {m_->configuration_->bands ()->find (q.value (frequency_index).toULongLong ())
+      entities << worked_item {m_->bands_->find (q.value (frequency_index).toULongLong ())
           , identity.primary_prefix};
     }
   return entities;

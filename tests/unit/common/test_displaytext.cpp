@@ -180,7 +180,7 @@ private:
         settings_->setValue ("Configuration/DecodeHighlighting", QVariant::fromValue (highlights));
       }
     settings_->sync ();
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
   }
 
   bool enableDecodesFromTopInSettings ()
@@ -350,7 +350,7 @@ private slots:
         QVERIFY (!line.contains ('?') && !line.contains ("a3"));
       }
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     QVERIFY (display.displayDecodedText (decoded.withDisplayString (line), "W9XYZ", mode,
@@ -384,7 +384,7 @@ private slots:
   void decodeSpanHighlightRejectsMismatchedPayload ()
   {
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     auto const formatAt = [&] (QTextBlock const& block, int offset) {
@@ -427,7 +427,7 @@ private slots:
     });
     theme.apply (Theme::Id::Light, font);
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
 
@@ -478,7 +478,7 @@ private slots:
   void formatDecodedRowClampsNonHeaderPayloadBounds ()
   {
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DecodedText const placeholder {"."};
     auto const classification = classifyDecode (placeholder, "FT8", "20m", logbook);
     DisplayText::FormatDecodeRowOptions options;
@@ -493,7 +493,7 @@ private slots:
   void decodeSpanHighlightCoexistsWithJttyReceiveLine ()
   {
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
 
@@ -528,7 +528,7 @@ private slots:
     });
 
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     DecodedText const earlier {"073000 -12  0.3 1500 ~  CQ K1ABC FN42"};
@@ -610,7 +610,7 @@ private slots:
     });
     theme.apply (Theme::Id::Light, font);
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     QColor const bg {"#ffe190"}, fg {"#284967"};
@@ -655,7 +655,7 @@ private slots:
     QScopedValueRollback<bool> const restore_pending {play_CQ, false};
 
     createConfiguration (false, false, false, true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     display.insertText ("Earlier decode");
@@ -674,7 +674,7 @@ private slots:
     QScopedValueRollback<bool> const restore_pending {play_CQ, false};
 
     createConfiguration (false, false, false, true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     DisplayText::FormatDecodeRowOptions options;
@@ -752,7 +752,7 @@ private slots:
   {
     QFETCH (bool, fromTop);
     createConfiguration (fromTop);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get (), true);
     display.new_period ();
@@ -792,7 +792,7 @@ private slots:
   void highVolumePeriodTrimsDecodeSpanWithItsBlock ()
   {
     createConfiguration (true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get (), true);
     DecodedText const older {"060522 -10  0.3  815 ~  CQ K1ABC FN42"};
@@ -830,7 +830,7 @@ private slots:
     });
 
     createConfiguration (true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get (), true);
     QString const message {"CQ K1ABC FN42"};
@@ -877,7 +877,7 @@ private slots:
   {
     QFETCH (QString, reset);
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     display.document ()->setMaximumBlockCount (2);
@@ -918,8 +918,8 @@ private slots:
     createConfiguration (false, includeWae);
     configuration_.reset ();
     settings_->setValue ("Configuration/HighlightByMode", byMode);
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
-    LogBook logbook {configuration_.get ()};
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
+    LogBook logbook {&configuration_->history_settings ()};
     QSignalSpy loaded {&logbook, &LogBook::finished_loading};
     QTRY_VERIFY (!loaded.isEmpty ());
     QVERIFY (logbook.add ("TA2ABC", "KN40", "20m", "FT8", QByteArray {}));
@@ -937,7 +937,7 @@ private slots:
   void japaneseCatalogPreservesDecodeFacts ()
   {
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     QSignalSpy loaded {&logbook, &LogBook::finished_loading};
     QTRY_VERIFY (!loaded.isEmpty ());
     DecodedText cq {"060522 -10  0.3  815 ~ CQ TA2ABC KN40"};
@@ -973,7 +973,7 @@ private slots:
       }
     } translator;
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     DecodedText cq {"060522 -10  0.3  815 ~ CQ TA2ABC KN40"};
@@ -1019,8 +1019,8 @@ private slots:
       highlight.enabled_ = highlight.type_ == DecodeHighlightingModel::Highlight::DXCC
         || highlight.type_ == DecodeHighlightingModel::Highlight::CQ;
     settings_->setValue ("Configuration/DecodeHighlighting", QVariant::fromValue (highlights));
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
-    LogBook logbook {configuration_.get ()};
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
+    LogBook logbook {&configuration_->history_settings ()};
     QSignalSpy loaded {&logbook, &LogBook::finished_loading};
     QTRY_VERIFY (!loaded.isEmpty ());
     DisplayText display;
@@ -1072,7 +1072,7 @@ private slots:
   void cqOnlyAcceptsDirectionalQrz ()
   {
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     DecodedText const qrz {"060522 -10  0.3  815 ~  QRZ DX K1ABC"};
@@ -1112,7 +1112,7 @@ private slots:
     QFETCH (QString, call);
     QFETCH (QString, expected);
     createConfiguration (false, include_wae, true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DecodedText decoded {QString {"060522 -10  0.3  815 ~ %1 %2 %3"}
       .arg (cq ? "CQ" : "W1AAA").arg (call).arg (cq ? "KN40" : "-10")};
     QString sender;
@@ -1865,7 +1865,7 @@ private slots:
   void highlightDecodePhraseAcrossPeriods ()
   {
     createConfiguration (false, false, true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     QString const phrase {"CQ TA2ABC KN40"};
@@ -1997,8 +1997,8 @@ private slots:
       if (item.type_ == DecodeHighlightingModel::Highlight::LotW) item.enabled_ = true;
     settings_->setValue ("Configuration/DecodeHighlighting", QVariant::fromValue (items));
     settings_->sync ();
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
-    LogBook logbook {configuration_.get ()};
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
 
@@ -2130,7 +2130,7 @@ private slots:
     settings_->setValue ("Configuration/GridMap", true);
     settings_->setValue ("Configuration/Align", true);
     settings_->sync ();
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
     auto const grid_path = configuration_->writeable_data_dir ().filePath ("grid.dat");
     bool const had_grid_file = QFile::exists (grid_path);
     QByteArray original_grid;
@@ -2156,7 +2156,7 @@ private slots:
       QVERIFY (grid_file.open (QIODevice::WriteOnly | QIODevice::Truncate));
       grid_file.write ("DM<\n\t78:CO>\n");
     }
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
 

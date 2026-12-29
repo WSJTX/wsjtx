@@ -13,7 +13,7 @@
 
 namespace DecodeRules {struct CallCandidate;}
 
-class Configuration;
+class HistorySettingsStore;
 class CountryDat;
 class QString;
 class QByteArray;
@@ -26,7 +26,7 @@ class WorkedBefore final
 public:
   using Continent = AD1CCty::Continent;
 
-  explicit WorkedBefore (Configuration const *);
+  explicit WorkedBefore (HistorySettingsStore const *);
   ~WorkedBefore ();
 
   Q_SLOT void reload ();

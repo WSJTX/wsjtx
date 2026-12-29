@@ -33,6 +33,7 @@
 #include <memory>
 #endif
 #include "logbook/WorkedBefore.hpp"
+#include "logbook/logbook.h"
 
 // Exercise the private dialog and its auto-connected slots without exposing a test API.
 #include "Configuration.cpp"
@@ -537,9 +538,19 @@ class TestConfigurationRadio final : public QObject
   {
     dialog ().writeable_data_dir_ = QDir {directory.path ()};
     dialog ().data_dir_ = QDir {directory.path ()};
+    dialog ().history_settings_.load (*settings_, {QDir {directory.path ()}, QDir {directory.path ()}});
     return directory.isValid () && writeHistoryFile (directory.filePath ("cty.dat"),
       "United States: 05: 08: NA: 37.0: 95.0: 5.0: K:\n K,W,N;\n"
       "Germany: 14: 28: EU: 51.0: -10.0: -1.0: DL:\n DL;\n");
+  }
+
+  void setCommittedHistory (QStringList files, HistoryFolders folders = {})
+  {
+    auto next = dialog ().history_settings_.settings ();
+    next.supplemental_history_files = std::move (files);
+    next.supplemental_history_folders = std::move (folders);
+    QSignalBlocker const block {&dialog ().history_settings_};
+    dialog ().history_settings_.commit (std::move (next));
   }
 
 private slots:
@@ -590,7 +601,7 @@ private slots:
       return snapshot;
     };
     configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (),
-                                             nullptr, nullptr, ports});
+                                             nullptr, ports});
     auto& d = dialog ();
     auto& rigs = const_cast<TransceiverFactory::Transceivers&> (d.transceiver_factory_.supported_transceivers ());
     using Caps = TransceiverFactory::Capabilities;
@@ -5901,7 +5912,7 @@ private slots:
     settings_->setValue ("Configuration/HamlibAudioRx", true);
     settings_->setValue ("Configuration/HamlibAudioTx", true);
 
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
     QVERIFY (configuration_->rig_unavailable ());
     QVERIFY (!configuration_->is_tci ());
     QVERIFY (!configuration_->hamlib_audio_rx ());
@@ -5933,7 +5944,7 @@ private slots:
     settings_->setValue ("Configuration/PTTMethod", QVariant::fromValue (TransceiverFactory::PTT_method_DTR));
     settings_->setValue ("Configuration/PWRandSWR", true);
     settings_->setValue ("Configuration/CheckSWR", true);
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
 
     auto& d = dialog ();
     auto& u = ui ();
@@ -6001,7 +6012,7 @@ private slots:
     configuration_.reset ();
     settings_->setValue ("Configuration/Rig", "None");
     settings_->setValue ("Configuration/CATSerialPort", "/dev/saved-cat");
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
     QCOMPARE (ui ().rig_combo_box->currentText (), QString {"None"});
     QCOMPARE (dialog ().gather_rig_data ().serial_port, QString {"/dev/saved-cat"});
     ui ().rig_combo_box->setCurrentText (serial_rig_);
@@ -6030,7 +6041,7 @@ private slots:
     scans = 0;
     auto ports = [] { ++scans; return QList<QSerialPortInfo> {}; };
     configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (),
-                                             nullptr, nullptr, ports});
+                                             nullptr, ports});
     QCOMPARE (scans, 1);
     scans = 0;
     auto const result = execSettings (*configuration_, [&] { dialog ().done (QDialog::Rejected); });
@@ -6148,7 +6159,7 @@ private slots:
     HamlibUpdateState update_state {QDir {installation.path ()}};
     ControlledDownloadNetwork network;
     {
-      Configuration first {&network, QDir {directory_.path ()}, settings_.get (), nullptr, nullptr, nullptr, &update_state};
+      Configuration first {&network, QDir {directory_.path ()}, settings_.get (), nullptr, nullptr, &update_state};
       first.m_->display_file_information ();
       first.m_->ui_->hamlib_download_button->click ();
       QVERIFY (network.reply);
@@ -6165,7 +6176,7 @@ private slots:
     }
 
     QSettings other_settings {directory_.filePath ("hamlib-alternate.ini"), QSettings::IniFormat};
-    Configuration other {&network, QDir {directory_.path ()}, &other_settings, nullptr, nullptr, nullptr, &update_state};
+    Configuration other {&network, QDir {directory_.path ()}, &other_settings, nullptr, nullptr, &update_state};
     auto& dialog = *other.m_;
     auto& controls = *dialog.ui_;
     QString status;
@@ -6199,9 +6210,9 @@ private slots:
         "<call:5>K2XYZ<gridsquare:4>FN31<band:3>20m<mode:3>FT8<eor>"};
     QVERIFY (writeHistoryFile (primary, primary_record));
     QVERIFY (writeHistoryFile (supplemental, supplemental_records));
-    dialog ().supplemental_history_files_ = QStringList {supplemental};
+    setCommittedHistory (QStringList {supplemental});
 
-    WorkedBefore worked {configuration_.get ()};
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
     QTRY_COMPARE (finished.count (), 1);
     QCOMPARE (finished.at (0).at (0).toInt (), 3);
@@ -6240,8 +6251,8 @@ private slots:
     expected.append (primary_alias);
 #endif
     QCOMPARE (WorkedBefore::normalize_history_files (files, primary), expected);
-    dialog ().supplemental_history_files_ = expected;
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory (expected);
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
     QTRY_COMPARE (finished.count (), 1);
     QCOMPARE (finished.at (0).at (0).toInt (), 2);
@@ -6259,8 +6270,8 @@ private slots:
     auto const supplemental = history.filePath ("station.adi");
     QByteArray const contents {"<call:5>DL1AA<band:3>40m<mode:3>FT8<eor>"};
     QVERIFY (writeHistoryFile (supplemental, contents));
-    dialog ().supplemental_history_files_ = QStringList {supplemental};
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory (QStringList {supplemental});
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
     QTRY_COMPARE (finished.count (), 1);
     QVERIFY (worked.call_worked ("DL1AA", {}, {}));
@@ -6269,7 +6280,7 @@ private slots:
     QCOMPARE (historyFileContents (supplemental), contents);
     QVERIFY (historyFileContents (worked.path ()).contains (new_record));
 
-    dialog ().supplemental_history_files_.clear ();
+    setCommittedHistory ({});
     worked.reload ();
     QTRY_COMPARE (finished.count (), 2);
     QVERIFY (!worked.call_worked ("DL1AA", {}, {}));
@@ -6288,8 +6299,8 @@ private slots:
     QVERIFY (writeHistoryFile (readable, "<call:5>K1ABC<band:3>20m<mode:3>FT8<eor>"));
     QVERIFY (writeHistoryFile (malformed, "not an ADIF export"));
     QVERIFY (QDir {}.mkpath (unreadable));
-    dialog ().supplemental_history_files_ = QStringList {readable, missing, malformed, unreadable};
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory (QStringList {readable, missing, malformed, unreadable});
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
     QTRY_COMPARE (finished.count (), 1);
     QCOMPARE (finished.at (0).at (0).toInt (), 1);
@@ -6301,14 +6312,14 @@ private slots:
     QVERIFY (worked.call_worked ("K1ABC", "FT8", "20m"));
     QCOMPARE (configuration_->supplemental_history_files ().size (), 4);
 
-    dialog ().supplemental_history_files_ = QStringList {missing};
+    setCommittedHistory (QStringList {missing});
     worked.reload ();
     QTRY_COMPARE (finished.count (), 2);
     QCOMPARE (finished.at (1).at (0).toInt (), 0);
     QVERIFY (worked.load_errors ().contains (QDir::toNativeSeparators (missing)));
     QVERIFY (!worked.call_worked ("K1ABC", {}, {}));
 
-    dialog ().supplemental_history_files_.clear ();
+    setCommittedHistory ({});
     worked.reload ();
     QTRY_COMPARE (finished.count (), 3);
     QCOMPARE (finished.at (2).at (0).toInt (), 0);
@@ -6338,8 +6349,8 @@ private slots:
 #endif
     HistoryFolder const folder {exports};
     QVERIFY (!folder.include_subfolders);
-    dialog ().supplemental_history_folders_ = HistoryFolders {folder};
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory ({}, HistoryFolders {folder});
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
     QTRY_COMPARE (finished.count (), 1);
     QCOMPARE (finished.at (0).at (0).toInt (), 2);
@@ -6350,7 +6361,7 @@ private slots:
     QVERIFY (worked.load_status ().contains ("This folder only"));
     QVERIFY (worked.load_status ().contains ("2 matching files"));
 
-    dialog ().supplemental_history_folders_.first ().include_subfolders = true;
+    setCommittedHistory ({}, HistoryFolders {{exports, true}});
     worked.reload ();
     QTRY_COMPARE (finished.count (), 2);
     QCOMPARE (finished.at (1).at (0).toInt (), 3);
@@ -6382,9 +6393,8 @@ private slots:
     QByteArray const contents {"<call:5>DL1AA<band:3>40m<mode:3>FT8<eor>"};
     QVERIFY (writeHistoryFile (source, contents));
     QVERIFY (writeHistoryFile (history.filePath ("wsjtx_log.adi"), "<call:5>K1ABC<eor>"));
-    dialog ().supplemental_history_files_ = QStringList {source};
-    dialog ().supplemental_history_folders_ = HistoryFolders {{history.path (), true}, {nested, false}};
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory (QStringList {source}, HistoryFolders {{history.path (), true}, {nested, false}});
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
     QTRY_COMPARE (finished.count (), 1);
     QCOMPARE (finished.at (0).at (0).toInt (), 2);
@@ -6394,13 +6404,13 @@ private slots:
                         "<call:5>K3NEW<gridsquare:4>FN20<band:3>20m<mode:3>FT8"));
     QCOMPARE (historyFileContents (source), contents);
 
-    dialog ().supplemental_history_folders_.clear ();
+    setCommittedHistory (QStringList {source}, {});
     worked.reload ();
     QTRY_COMPARE (finished.count (), 2);
     QVERIFY (worked.call_worked ("DL1AA", {}, {}));
     QVERIFY (worked.call_worked ("K3NEW", {}, {}));
     QCOMPARE (configuration_->supplemental_history_files (), QStringList {source});
-    dialog ().supplemental_history_files_.clear ();
+    setCommittedHistory ({}, {});
     worked.reload ();
     QTRY_COMPARE (finished.count (), 3);
     QVERIFY (!worked.call_worked ("DL1AA", {}, {}));
@@ -6422,15 +6432,15 @@ private slots:
     QVERIFY (writeHistoryFile (good, "<call:5>K1ABC<eor>"));
     QByteArray const damaged {"<call:5>K2BAD<eor><call:99>truncated"};
     QVERIFY (writeHistoryFile (bad, damaged));
-    dialog ().supplemental_history_folders_ = HistoryFolders {{empty, false}};
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory ({}, HistoryFolders {{empty, false}});
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
     QTRY_COMPARE (finished.count (), 1);
     QVERIFY (worked.load_errors ().isEmpty ());
     QVERIFY (worked.load_status ().contains (QDir::toNativeSeparators (empty)));
     QVERIFY (worked.load_status ().contains ("0 matching files"));
 
-    dialog ().supplemental_history_folders_ = HistoryFolders {{empty, false}, {exports, false}, {missing, true}};
+    setCommittedHistory ({}, HistoryFolders {{empty, false}, {exports, false}, {missing, true}});
     worked.reload ();
     QTRY_COMPARE (finished.count (), 2);
     QCOMPARE (finished.at (1).at (0).toInt (), 2);
@@ -6478,8 +6488,8 @@ private slots:
         QFile::setPermissions (locked, permissions);
         QSKIP ("This account can still read directories without read permission.");
       }
-    dialog ().supplemental_history_folders_ = HistoryFolders {{exports, true}, {locked, false}};
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory ({}, HistoryFolders {{exports, true}, {locked, false}});
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
     bool const completed = finished.wait (5000);
     QVERIFY (QFile::setPermissions (locked, permissions));
@@ -6512,9 +6522,8 @@ private slots:
     if (!createHistorySymlink (source, exports + "/alias.adif", false))
       QSKIP ("Creating filesystem file symlinks is unavailable.");
     QVERIFY (createHistorySymlink (primary, exports + "/primary.adi", false));
-    dialog ().supplemental_history_files_ = QStringList {source};
-    dialog ().supplemental_history_folders_ = HistoryFolders {{root_alias, true}, {exports, true}};
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory (QStringList {source}, HistoryFolders {{root_alias, true}, {exports, true}});
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
     QTRY_COMPARE (finished.count (), 1);
     QCOMPARE (finished.at (0).at (0).toInt (), 2);
@@ -6538,10 +6547,10 @@ private slots:
     auto const new_source = new_folder + "/new.adi";
     QVERIFY (writeHistoryFile (old_source, "<call:5>DL1AA<band:3>40m<mode:3>FT8<eor>"));
     QVERIFY (writeHistoryFile (new_source, "<call:5>K1ABC<band:3>20m<mode:3>FT8<eor>"));
-    dialog ().supplemental_history_folders_ = HistoryFolders {{old_folder, false}};
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory ({}, HistoryFolders {{old_folder, false}});
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
-    dialog ().supplemental_history_folders_ = HistoryFolders {{new_folder, false}};
+    setCommittedHistory ({}, HistoryFolders {{new_folder, false}});
     worked.reload ();
     worked.reload ();
     QTRY_COMPARE (finished.count (), 1);
@@ -6558,8 +6567,8 @@ private slots:
                               "<call:5>K1ABC<band:3>20m<mode:3>FT8<eor>"));
     QVERIFY (writeHistoryFile (history.filePath ("station.adi"),
                               "<call:5>DL1AA<band:3>40m<mode:3>FT8<eor>"));
-    dialog ().supplemental_history_folders_ = HistoryFolders {{history.path (), false}};
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory ({}, HistoryFolders {{history.path (), false}});
+    WorkedBefore worked {&configuration_->history_settings ()};
     QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
     QVERIFY (QThreadPool::globalInstance ()->waitForDone (5000));
     QCOMPARE (finished.count (), 0);
@@ -6579,15 +6588,15 @@ private slots:
     auto const missing = history.filePath ("missing.adi");
     auto const readable = history.filePath ("readable.adi");
     QVERIFY (writeHistoryFile (readable, "<call:5>K1ABC<band:3>20m<mode:3>FT8<eor>"));
-    dialog ().supplemental_history_files_ = QStringList {missing};
-    WorkedBefore worked {configuration_.get ()};
+    setCommittedHistory (QStringList {missing});
+    WorkedBefore worked {&configuration_->history_settings ()};
     int completions {0};
     QString error_after_reload;
     connect (&worked, &WorkedBefore::finished_loading, &worked,
              [&] (int, QString, QString const& error) {
                if (++completions == 1)
                  {
-                   dialog ().supplemental_history_files_ = QStringList {readable};
+                   setCommittedHistory (QStringList {readable});
                    worked.reload ();
                    error_after_reload = error;
                  }
@@ -6622,7 +6631,7 @@ private slots:
     QCOMPARE (changed.count (), 1);
     configuration_.reset ();
     settings_->sync ();
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
     QCOMPARE (configuration_->supplemental_history_files (), QStringList {source});
     QCOMPARE (dialog ().next_supplemental_history_files_, QStringList {source});
   }
@@ -6643,7 +6652,7 @@ private slots:
     QCOMPARE (changed.count (), 0);
 
     {
-      WorkedBefore worked {configuration_.get ()};
+      WorkedBefore worked {&configuration_->history_settings ()};
       QSignalSpy finished {&worked, &WorkedBefore::finished_loading};
       QTRY_COMPARE (finished.count (), 1);
       QCOMPARE (worked.path (), default_log);
@@ -6664,7 +6673,7 @@ private slots:
 
     configuration_.reset ();
     settings_->sync ();
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
     QCOMPARE (configuration_->adif_log_file_path (), shared_log);
     QCOMPARE (dialog ().next_adif_log_file_, shared_log);
   }
@@ -6706,7 +6715,7 @@ private slots:
     QCOMPARE (settings_->value ("Configuration/SupplementalHistoryFolders/1/Path").toString (), exports);
     QCOMPARE (settings_->value ("Configuration/SupplementalHistoryFolders/1/IncludeSubfolders").toBool (), false);
     QCOMPARE (settings_->value ("Configuration/SupplementalHistoryFolders/2/IncludeSubfolders").toBool (), true);
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
     QVERIFY (configuration_->supplemental_history_folders () == expected);
     QVERIFY (dialog ().next_supplemental_history_folders_ == expected);
     QCOMPARE (configuration_->supplemental_history_files (), QStringList {source});
@@ -6720,7 +6729,7 @@ private slots:
     settings_->setArrayIndex (0);
     settings_->setValue ("Path", path);
     settings_->endArray ();
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
     QCOMPARE (configuration_->supplemental_history_folders ().size (), 1);
     QCOMPARE (configuration_->supplemental_history_folders ().first ().path, path);
     QVERIFY (!configuration_->supplemental_history_folders ().first ().include_subfolders);
@@ -6734,9 +6743,8 @@ private slots:
     auto const exports = directory_.filePath ("exports");
     auto const archive = directory_.filePath ("archive");
     HistoryFolders const saved {{exports, false}, {archive, true}};
-    d.supplemental_history_files_ = QStringList {source};
+    setCommittedHistory (QStringList {source}, saved);
     d.next_supplemental_history_files_ = QStringList {source};
-    d.supplemental_history_folders_ = saved;
     d.next_supplemental_history_folders_ = saved;
     QSignalSpy changed {configuration_.get (), &Configuration::supplemental_history_sources_changed};
     auto edit_scope = [&] (QDialog& nested) {
@@ -6829,7 +6837,7 @@ private slots:
     QVERIFY (QFile::link (primary, alias));
     auto& d = dialog ();
     QStringList const paths {alias, missing};
-    d.supplemental_history_files_ = paths;
+    setCommittedHistory (paths);
     d.next_supplemental_history_files_ = paths;
 
     auto inspect_alias = [&] (bool expected_annotation) {
@@ -7287,7 +7295,7 @@ private slots:
     QByteArray const contents {"<call:5>K1ABC<eor>"};
     QVERIFY (writeHistoryFile (source, contents));
     auto& d = dialog ();
-    d.supplemental_history_files_ = QStringList {source};
+    setCommittedHistory (QStringList {source});
     d.next_supplemental_history_files_ = QStringList {source};
     QSignalSpy changed {configuration_.get (), &Configuration::supplemental_history_sources_changed};
     QString const summary {"Incomplete history: one source could not be read."};
@@ -7323,6 +7331,79 @@ private slots:
     QCOMPARE (observed_removals, QList<bool> ({true, true}));
     QCOMPARE (observed_statuses, QStringList ({summary + "\n\n" + errors, summary + "\n\n" + errors}));
     QCOMPARE (historyFileContents (source), contents);
+  }
+
+  void waeToggleUpdatesLogbookViewWithoutRescanning ()
+  {
+    QTemporaryDir history;
+    QVERIFY (prepareHistoryDirectory (history));
+    QVERIFY (writeHistoryFile (history.filePath ("cty.dat"),
+      "Scotland:14:27:EU:56:4:0:GM\nGM,2M,=G0FBJ;\n"
+      "Shetland Islands:14:27:EU:60:1:0:*GM/s\n=G0FBJ,=2M0BDR;\n"));
+    QVERIFY (writeHistoryFile (history.filePath ("wsjtx_log.adi"),
+      "<CALL:6>2M0BDR<BAND:3>20M<MODE:3>FT8<EOR>\n"));
+    auto& d = dialog ();
+    auto& u = ui ();
+    u.rig_combo_box->setCurrentText ("None");
+    d.rig_params_ = d.gather_rig_data ();
+
+    LogBook logbook {&configuration_->history_settings ()};
+    QSignalSpy finished {&logbook, &LogBook::finished_loading};
+    QSignalSpy started {&logbook, &LogBook::loading_started};
+    QSignalSpy sources_changed {configuration_.get (), &Configuration::supplemental_history_sources_changed};
+    QTRY_COMPARE (finished.count (), 1);
+
+    auto country_worked = [&] (QString const& call) {
+      bool call_b4, country_b4, grid_b4, continent_b4, cq_b4, itu_b4;
+      logbook.match (call, "FT8", {}, logbook.countries ()->lookup (call),
+                     call_b4, country_b4, grid_b4, continent_b4, cq_b4, itu_b4, "20M");
+      return country_b4;
+    };
+
+    QVERIFY (!configuration_->include_WAE_entities ());
+    QVERIFY (country_worked ("GM4ABC"));
+    u.include_WAE_check_box->setChecked (true);
+    d.accept ();
+    QVERIFY (configuration_->include_WAE_entities ());
+    QVERIFY (!country_worked ("GM4ABC"));
+    u.include_WAE_check_box->setChecked (false);
+    d.reject ();
+    QVERIFY (configuration_->include_WAE_entities ());
+    QVERIFY (u.include_WAE_check_box->isChecked ());
+    u.include_WAE_check_box->setChecked (false);
+    d.accept ();
+    QVERIFY (!configuration_->include_WAE_entities ());
+    QVERIFY (country_worked ("GM4ABC"));
+    QCOMPARE (sources_changed.count (), 0);
+    QCOMPARE (started.count (), 0);
+    QCOMPARE (finished.count (), 1);
+  }
+
+  void rescanRequestsEmitSignalAndRespectAvailability ()
+  {
+    QSignalSpy requested {configuration_.get (), &Configuration::rescan_log_requested};
+    bool nested_enabled_before = true;
+    QVERIFY (inspectHistoryDialog ([&] (QDialog& nested) {
+      for (auto * button : nested.findChildren<QPushButton *> ())
+        if (button->text ().contains ("Rescan")) nested_enabled_before = button->isEnabled ();
+    }));
+    QVERIFY (!nested_enabled_before);
+
+    configuration_->set_log_rescan_available (true);
+    bool nested_enabled_after = false;
+    QVERIFY (inspectHistoryDialog ([&] (QDialog& nested) {
+      for (auto * button : nested.findChildren<QPushButton *> ())
+        if (button->text ().contains ("Rescan"))
+          {
+            nested_enabled_after = button->isEnabled ();
+            button->click ();
+          }
+    }));
+    QVERIFY (nested_enabled_after);
+    QCOMPARE (requested.count (), 1);
+
+    ui ().rescan_log_push_button->click ();
+    QCOMPARE (requested.count (), 2);
   }
 };
 

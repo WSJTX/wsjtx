@@ -111,7 +111,7 @@ private slots:
     QCoreApplication::setApplicationName ("test_log_window_deletion");
     QVERIFY (directory_.isValid ());
     settings_.reset (new QSettings {directory_.filePath ("settings.ini"), QSettings::IniFormat});
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
   }
 
   void init ()

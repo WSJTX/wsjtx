@@ -76,17 +76,19 @@ private Q_SLOTS:
         QVERIFY2 (db.open (), qPrintable (db.lastError ().text ()));
         {
           QNetworkAccessManager network;
-          Configuration config {&network, QDir {dir.path ()}, &settings, nullptr};
+          Configuration config {&network, QDir {dir.path ()}, &settings};
           if (name == "fox-log")
             {
-              FoxLog log {&config};
+              FoxLog log {[&config] {
+                return FoxLog::StationIdentity {config.my_callsign (), config.my_grid (), config.opCall ()};
+              }};
               ToolWindowTestHost::checkGeometry (settings, key, [&] (QWidget * parent) {
                 return std::make_unique<FoxLogWindow> (&settings, &config, &log, parent);
               });
             }
           else
             {
-              CabrilloLog log {&config};
+              CabrilloLog log {config.bands (), [&config] { return config.my_callsign (); }};
               ToolWindowTestHost::checkGeometry (settings, key, [&] (QWidget * parent) {
                 return std::make_unique<CabrilloLogWindow> (&settings, &config, log.model (), parent);
               });

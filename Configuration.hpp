@@ -47,7 +47,7 @@ class HamlibStreamSession;
 class LotWUsers;
 class Cloudlog;
 class DecodeHighlightingModel;
-class LogBook;
+class HistorySettingsStore;
 class HamlibUpdateState;
 
 //
@@ -106,7 +106,7 @@ public:
   enum class InterfaceTheme {Light = 0, Dark = 1, FollowSystem = 2, ColorblindSafe = 3, NightRed = 4};
 
   explicit Configuration (QNetworkAccessManager *, QDir const& temp_directory, QSettings * settings,
-                          LogBook * logbook, QWidget * parent = nullptr,
+                          QWidget * parent = nullptr,
                           SerialPortEnumerator enumerate_ports = nullptr, HamlibUpdateState * hamlib = nullptr,
                           unsigned input_sample_rate = 48000);
   ~Configuration ();
@@ -313,6 +313,8 @@ public:
   LotWUsers const& lotw_users () const;
   Cloudlog const& cloudlog () const;
   DecodeHighlightingModel const& decode_highlighting () const;
+  HistorySettingsStore const& history_settings () const;
+  void set_log_rescan_available (bool);
   bool highlight_by_mode () const;
   bool best_sp_new_dxcc () const;
   bool best_sp_new_call_on_band () const;
@@ -595,6 +597,7 @@ public:
   Q_SIGNAL void decodes_from_top_changed (bool enabled) const;
   Q_SIGNAL void supplemental_history_sources_changed () const;
   Q_SIGNAL void worked_before_status_changed () const;
+  Q_SIGNAL void rescan_log_requested () const;
 
   //
   // These signals are emitted and reflect transceiver state changes

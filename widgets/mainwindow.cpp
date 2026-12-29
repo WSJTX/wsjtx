@@ -627,12 +627,15 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_settings {multi_settings->settings ()},
   m_theme {theme},
   ui(new Ui::MainWindow),
-  m_config {&m_network_manager, temp_directory, m_settings, &m_logBook, this, nullptr, &hamlib_update,
+  m_config {&m_network_manager, temp_directory, m_settings, this, nullptr, &hamlib_update,
             RX_SAMPLE_RATE * downSampleFactor},
   m_astroController {m_settings, &m_config},
   m_decoderDataDir {decoder_data_path.isEmpty ()
                     ? m_config.data_dir () : QDir {decoder_data_path}},
-  m_logBook {&m_config},
+  m_logBook {&m_config.history_settings (), m_config.bands (),
+             [this] {
+               return FoxLog::StationIdentity {m_config.my_callsign (), m_config.my_grid (), m_config.opCall ()};
+             }},
   m_cloudlog {&m_config, &m_network_manager},
   m_WSPR_band_hopping {m_settings, &m_config, this},
   m_rigErrorMessageBox {MessageBox::Critical, tr ("Rig Control Error")
@@ -1095,6 +1098,11 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (this, &MainWindow::finished, m_logDlg.data (), &LogQSO::close);
 
   // hook up the log book
+  m_config.set_log_rescan_available (true);
+  connect (&m_config, &Configuration::rescan_log_requested, &m_logBook, [this] {
+      m_logBook.rescan ();
+      m_config.set_CTY_DAT_version (m_logBook.cty_version ());
+    });
   auto update_history_status = [this] {
     m_config.set_worked_before_status (m_logBook.load_status (), m_logBook.load_errors ());
   };

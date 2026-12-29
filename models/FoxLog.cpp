@@ -12,7 +12,7 @@
 #include <QTextStream>
 #include <QDebug>
 #include "Logger.hpp"
-#include "Configuration.hpp"
+#include "qt_helpers.hpp"
 #include "qt_db_helpers.hpp"
 #include "pimpl_impl.hpp"
 
@@ -22,7 +22,7 @@ class FoxLog::impl final
   Q_OBJECT
 
 public:
-  impl (Configuration const * configuration);
+  explicit impl (FoxLog::StationIdentityProvider identity_provider);
 
   QVariant data (QModelIndex const& index, int role) const
   {
@@ -35,7 +35,7 @@ public:
     return value;
   }
 
-  Configuration const * configuration_;
+  FoxLog::StationIdentityProvider identity_provider_;
   QSqlQuery mutable dupe_query_;
   QSqlQuery mutable export_query_;
   // queries for rates
@@ -61,8 +61,8 @@ namespace
   };
 }
 
-FoxLog::impl::impl (Configuration const * configuration)
-  : configuration_ {configuration}
+FoxLog::impl::impl (FoxLog::StationIdentityProvider identity_provider)
+  : identity_provider_ {std::move (identity_provider)}
 {
   if (!database ().tables ().contains ("fox_log"))
     {
@@ -166,9 +166,10 @@ QString FoxLog::rate()
                                                QString::number(this->rate_60m()));
 }
 
-FoxLog::FoxLog (Configuration const * configuration)
-  : m_ {configuration}
+FoxLog::FoxLog (StationIdentityProvider identity_provider)
+  : m_ {std::move (identity_provider)}
 {
+  Q_ASSERT (m_->identity_provider_);
 }
 
 FoxLog::~FoxLog ()
@@ -329,6 +330,7 @@ void FoxLog::export_qsos (QTextStream& out) const
   auto grid_index = record.indexOf ("grid");
   auto sent_index = record.indexOf ("report_sent");
   auto rcvd_index = record.indexOf ("report_rcvd");
+  auto const identity = m_->identity_provider_ ? m_->identity_provider_ () : StationIdentity {};
   while (m_->export_query_.next ())
     {
       auto when = QDateTime::fromMSecsSinceEpoch (m_->export_query_.value (when_index).toULongLong () * 1000ull, Qt::UTC);
@@ -341,9 +343,9 @@ void FoxLog::export_qsos (QTextStream& out) const
           << ADIF_field {"gridsquare", m_->export_query_.value (grid_index).toString ()}
           << ADIF_field {"rst_sent", m_->export_query_.value (sent_index).toString ()}
           << ADIF_field {"rst_rcvd", m_->export_query_.value (rcvd_index).toString ()}
-          << ADIF_field {"station_callsign", m_->configuration_->my_callsign ()}
-          << ADIF_field {"my_gridsquare", m_->configuration_->my_grid ()}
-          << ADIF_field {"operator", m_->configuration_->opCall ()}
+          << ADIF_field {"station_callsign", identity.callsign}
+          << ADIF_field {"my_gridsquare", identity.grid}
+          << ADIF_field {"operator", identity.operator_call}
           << "<eor>";
     }
 #if QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
