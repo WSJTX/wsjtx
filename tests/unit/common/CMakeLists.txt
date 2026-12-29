@@ -51,6 +51,16 @@ target_include_directories (test_settings_backup PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_settings_backup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_settings_backup test_settings_backup)
 
+add_executable (test_station_identity_and_logging
+  test_station_identity_and_logging.cpp
+  ${CMAKE_SOURCE_DIR}/StationIdentity.cpp
+  ${CMAKE_SOURCE_DIR}/LoggingPreferences.cpp
+  ${CMAKE_SOURCE_DIR}/models/IARURegions.cpp)
+target_include_directories (test_station_identity_and_logging PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_station_identity_and_logging PRIVATE
+  ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_station_identity_and_logging test_station_identity_and_logging)
+
 add_executable (test_frequency_list
   test_frequency_list.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp

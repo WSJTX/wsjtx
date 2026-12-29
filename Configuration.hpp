@@ -10,6 +10,9 @@
 #include <QFont>
 #include <QString>
 
+#include "DataDirectories.hpp"
+#include "LoggingPreferences.hpp"
+#include "StationIdentity.hpp"
 #include "SpecialOperatingActivity.hpp"
 #include "Radio.hpp"
 #include "RigFrequencyChangePolicy.hpp"
@@ -132,6 +135,9 @@ public:
   QDir doc_dir () const;
   QDir data_dir () const;
   QDir writeable_data_dir () const;
+  DataDirectories data_directories () const;
+  StationIdentityStore const& station_identity () const;
+  LoggingPreferences const& logging_preferences () const;
 
   AudioDeviceInfo const& audio_input_device () const;
   AudioDevice::Channel audio_input_channel () const;
@@ -189,7 +195,6 @@ public:
   bool PWR_and_SWR() const;
   bool check_SWR() const;
 
-  void setEU_VHF_Contest();
   QFont text_font () const;
   QFont decoded_text_font () const;
   qint32 id_interval () const;
@@ -311,7 +316,6 @@ public:
   bool pwrBandTxMemory () const;
   bool pwrBandTuneMemory () const;
   LotWUsers const& lotw_users () const;
-  Cloudlog const& cloudlog () const;
   DecodeHighlightingModel const& decode_highlighting () const;
   HistorySettingsStore const& history_settings () const;
   void set_log_rescan_available (bool);

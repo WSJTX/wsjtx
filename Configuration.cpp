@@ -527,77 +527,6 @@ namespace
     }
   };
 
-  // Centre of a four- or six-character Maidenhead locator, with
-  // conventional east-positive longitude.  Four-character locators are
-  // treated as their "mm" subsquare, as grid2deg() does.
-  bool grid_centre (QString grid, double& lat, double& lon)
-  {
-    grid = grid.trimmed ();
-    if (grid.size () < 4) return false;
-    grid = grid.left (6);
-    if (grid.size () < 6) grid += "mm";
-    if (grid.size () != 6) return false;
-    grid[0] = grid[0].toUpper ();
-    grid[1] = grid[1].toUpper ();
-    grid[4] = grid[4].toLower ();
-    grid[5] = grid[5].toLower ();
-    if (grid[0] < 'A' || grid[0] > 'R' || grid[1] < 'A' || grid[1] > 'R'
-        || !grid[2].isDigit () || !grid[3].isDigit ()
-        || grid[4] < 'a' || grid[4] > 'x' || grid[5] < 'a' || grid[5] > 'x') return false;
-    auto west = 180. - 20. * (grid[0].unicode () - 'A')
-      - 2. * (grid[2].unicode () - '0')
-      - 5. * ((grid[4].unicode () - 'a') + .5) / 60.;
-    lat = -90. + 10. * (grid[1].unicode () - 'A')
-      + (grid[3].unicode () - '0')
-      + 2.5 * ((grid[5].unicode () - 'a') + .5) / 60.;
-    lon = -west;
-    return true;
-  }
-
-  // True when lat/lon are just the centre of the locator, i.e. they were
-  // derived from My Grid rather than entered as precise coordinates.
-  // Coordinates are displayed and stored to six decimal places, so allow
-  // for that rounding.
-  bool coordinates_are_grid_centre (QString const& grid, double lat, double lon)
-  {
-    double centre_lat, centre_lon;
-    return grid_centre (grid, centre_lat, centre_lon)
-      && std::abs (lat - centre_lat) < 1.e-6 && std::abs (lon - centre_lon) < 1.e-6;
-  }
-
-  // Convert conventional signed decimal degrees to a six-character
-  // Maidenhead locator.  Longitude is east-positive here, matching the UI.
-  bool coordinates_to_grid (double lat, double lon, QString& grid)
-  {
-    if (lat < -90. || lat > 90. || lon < -180. || lon > 180.) return false;
-
-    auto east = lon;
-    auto lat_for_grid = lat;
-    if (east == 180.) east = std::nextafter (180., 0.);
-    if (lat_for_grid == 90.) lat_for_grid = std::nextafter (90., 0.);
-    auto x = east + 180.;
-    auto y = lat_for_grid + 90.;
-    int field_lon = static_cast<int> (std::floor (x / 20.));
-    int field_lat = static_cast<int> (std::floor (y / 10.));
-    x -= field_lon * 20.;
-    y -= field_lat * 10.;
-    int square_lon = static_cast<int> (std::floor (x / 2.));
-    int square_lat = static_cast<int> (std::floor (y));
-    x -= square_lon * 2.;
-    y -= square_lat;
-    int sub_lon = static_cast<int> (std::floor (x * 12.));
-    int sub_lat = static_cast<int> (std::floor (y * 24.));
-
-    grid.clear ();
-    grid += QChar::fromLatin1 (static_cast<char> ('A' + field_lon));
-    grid += QChar::fromLatin1 (static_cast<char> ('A' + field_lat));
-    grid += QChar::fromLatin1 (static_cast<char> ('0' + square_lon));
-    grid += QChar::fromLatin1 (static_cast<char> ('0' + square_lat));
-    grid += QChar::fromLatin1 (static_cast<char> ('a' + sub_lon));
-    grid += QChar::fromLatin1 (static_cast<char> ('a' + sub_lat));
-    return true;
-  }
-
   // these undocumented flag values when stored in (Qt::UserRole - 1)
   // of a ComboBox item model index allow the item to be enabled or
   // disabled
@@ -1337,7 +1266,6 @@ private:
 
   Bands bands_;
   IARURegions regions_;
-  IARURegions::Region region_;
   Modes modes_;
   FrequencyList_v2_101 frequencies_;
   FrequencyList_v2_101 next_frequencies_;
@@ -1455,14 +1383,10 @@ private:
   bool frequency_calibration_disabled_; // not persistent
   unsigned transceiver_command_number_;
   bool initializing_models_;
-  QString dynamic_grid_;
 
   // configuration fields that we publish
-  QString my_callsign_;
-  QString my_grid_;
-  double home_latitude_ {0.};
-  double home_longitude_ {0.};
-  bool have_home_coordinates_ {false};
+  StationIdentityStore station_identity_;
+  LoggingPreferences logging_preferences_;
   QString FD_exchange_;
   QString RTTY_exchange_;
   QString Contest_Name_;
@@ -1503,14 +1427,6 @@ private:
   bool psk_reporter_tcpip_;
   bool monitor_off_at_startup_;
   bool monitor_last_used_;
-  bool log_as_RTTY_;
-  bool report_in_comments_;
-  bool specOp_in_comments_;
-  bool prompt_to_log_;
-  bool autoLog_;
-  bool contestingOnly_;
-  bool ZZ00_;
-  bool log4digitGrids_;
   bool decodes_from_top_;
   bool insert_blank_;
   bool detailed_blank_;
@@ -1551,8 +1467,6 @@ private:
   int  SelectedActivity_;
   bool x2ToneSpacing_;
   bool x4ToneSpacing_;
-  bool use_dynamic_grid_;
-  QString opCall_;
   QString udp_server_name_;
   bool udp_server_name_edited_;
   int dns_lookup_id_;
@@ -1628,6 +1542,9 @@ QDir Configuration::doc_dir () const {return m_->doc_dir_;}
 QDir Configuration::data_dir () const {return m_->data_dir_;}
 QDir Configuration::writeable_data_dir () const {return m_->writeable_data_dir_;}
 QDir Configuration::temp_dir () const {return m_->temp_dir_;}
+DataDirectories Configuration::data_directories () const {return {m_->writeable_data_dir_, m_->data_dir_};}
+StationIdentityStore const& Configuration::station_identity () const {return m_->station_identity_;}
+LoggingPreferences const& Configuration::logging_preferences () const {return m_->logging_preferences_;}
 
 void Configuration::set_ui_language_preference (QString const& language)
 {
@@ -1753,7 +1670,7 @@ bool Configuration::restart_audio_input () const {return m_->restart_sound_input
 bool Configuration::restart_audio_output () const {return m_->restart_sound_output_device_;}
 bool Configuration::restart_tci () const {return m_->restart_tci_device_;}
 auto Configuration::type_2_msg_gen () const -> Type2MsgGen {return m_->type_2_msg_gen_;}
-QString Configuration::my_callsign () const {return m_->my_callsign_;}
+QString Configuration::my_callsign () const {return m_->station_identity_.my_callsign ();}
 QFont Configuration::text_font () const {return m_->font_;}
 QFont Configuration::decoded_text_font () const {return m_->decoded_text_font_;}
 qint32 Configuration::id_interval () const {return m_->id_interval_;}
@@ -1785,20 +1702,20 @@ QString Configuration::eqsl_passwd () const {return m_->eqsl_passwd_;}
 QString Configuration::eqsl_nickname () const {return m_->eqsl_nickname_;}
 bool Configuration::monitor_off_at_startup () const {return m_->monitor_off_at_startup_;}
 bool Configuration::monitor_last_used () const {return m_->rig_is_dummy_ || m_->monitor_last_used_;}
-bool Configuration::log_as_RTTY () const {return m_->log_as_RTTY_;}
-bool Configuration::report_in_comments () const {return m_->report_in_comments_;}
-bool Configuration::specOp_in_comments () const {return m_->specOp_in_comments_;}
+bool Configuration::log_as_RTTY () const {return m_->logging_preferences_.log_as_rtty;}
+bool Configuration::report_in_comments () const {return m_->logging_preferences_.report_in_comments;}
+bool Configuration::specOp_in_comments () const {return m_->logging_preferences_.spec_op_in_comments;}
 bool Configuration::cloudlog_enabled () const {return m_->bCloudLog_;}
 QString Configuration::cloudlog_api_url () const {return m_->cloudLogApiUrl_;}
 QString Configuration::cloudlog_api_key () const {return m_->cloudLogApiKey_;}
 qint32 Configuration::cloudlog_api_station_id () const {return m_->cloudLogStationID_;}
 bool Configuration::cloudlog_radio_enabled () const {return m_->cloudLogRadioEnabled_;}
 QString Configuration::cloudlog_radio_name () const {return m_->cloudLogRadioName_;}
-bool Configuration::prompt_to_log () const {return m_->prompt_to_log_;}
-bool Configuration::autoLog() const {return m_->autoLog_;}
-bool Configuration::contestingOnly() const {return m_->contestingOnly_;}
-bool Configuration::ZZ00() const {return m_->ZZ00_;}
-bool Configuration::log4digitGrids() const {return m_->log4digitGrids_;}
+bool Configuration::prompt_to_log () const {return m_->logging_preferences_.prompt_to_log;}
+bool Configuration::autoLog() const {return m_->logging_preferences_.auto_log;}
+bool Configuration::contestingOnly() const {return m_->logging_preferences_.contesting_only;}
+bool Configuration::ZZ00() const {return m_->logging_preferences_.zz00;}
+bool Configuration::log4digitGrids() const {return m_->logging_preferences_.log_4_digit_grids;}
 bool Configuration::decodes_from_top () const {return m_->decodes_from_top_;}
 bool Configuration::insert_blank () const {return m_->insert_blank_;}
 bool Configuration::detailed_blank () const {return m_->detailed_blank_;}
@@ -1891,8 +1808,8 @@ void Configuration::send_receive_mode ()
   LOG_DEBUG (QString {"receive mode %1 sent"}.arg (enum_to_qstring (m)));
   m_->send_transceiver (m_->configured_mode ());
 }
-QString Configuration::opCall() const {return m_->opCall_;}
-void Configuration::opCall (QString const& call) {m_->opCall_ = call;}
+QString Configuration::opCall() const {return m_->station_identity_.op_call ();}
+void Configuration::opCall (QString const& call) {m_->station_identity_.set_op_call (call);}
 QString Configuration::udp_server_name () const {return m_->udp_server_name_;}
 auto Configuration::udp_server_port () const -> port_type {return m_->udp_server_port_;}
 QStringList Configuration::udp_interface_names () const {return m_->udp_interface_names_;}
@@ -1909,7 +1826,7 @@ Bands * Configuration::bands () {return &m_->bands_;}
 Bands const * Configuration::bands () const {return &m_->bands_;}
 StationList * Configuration::stations () {return &m_->stations_;}
 StationList const * Configuration::stations () const {return &m_->stations_;}
-IARURegions::Region Configuration::region () const {return m_->region_;}
+IARURegions::Region Configuration::region () const {return m_->station_identity_.region ();}
 FrequencyList_v2_101 * Configuration::frequencies () {return &m_->frequencies_;}
 FrequencyList_v2_101 const * Configuration::frequencies () const {return &m_->frequencies_;}
 QStringListModel * Configuration::macros () {return &m_->macros_;}
@@ -2521,29 +2438,22 @@ bool Configuration::valid_n1mm_info () const
 
 QString Configuration::my_grid() const
 {
-  auto the_grid = m_->my_grid_;
-  if (m_->use_dynamic_grid_ && m_->dynamic_grid_.size () >= 4) {
-    the_grid = m_->dynamic_grid_;
-  }
-  return the_grid;
+  return m_->station_identity_.effective_grid ();
 }
 
 bool Configuration::has_precise_home_coordinates () const
 {
-  // Coordinates that are just the centre of My Grid add no precision, so
-  // leave the astronomical calculation on its original grid-based path.
-  return m_->have_home_coordinates_ && !(m_->use_dynamic_grid_ && m_->dynamic_grid_.size () >= 4)
-    && !coordinates_are_grid_centre (m_->my_grid_, m_->home_latitude_, m_->home_longitude_);
+  return m_->station_identity_.has_precise_home_coordinates ();
 }
 
 double Configuration::home_latitude () const
 {
-  return m_->home_latitude_;
+  return m_->station_identity_.home_latitude ();
 }
 
 double Configuration::home_longitude () const
 {
-  return m_->home_longitude_;
+  return m_->station_identity_.home_longitude ();
 }
 
 QString Configuration::Field_Day_Exchange() const
@@ -2610,7 +2520,7 @@ void Configuration::set_location (QString const& grid_descriptor)
 {
   // change the dynamic grid
   // qDebug () << "Configuration::set_location - location:" << grid_descriptor;
-  m_->dynamic_grid_ = grid_descriptor.trimmed ();
+  m_->station_identity_.set_dynamic_grid (grid_descriptor);
 }
 
 void Configuration::setSpecial_Q65_Pileup()
@@ -3863,13 +3773,13 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
     ui_->alert_sound_output_combo_box->addItem (QString {}, QVariant::fromValue (alert_output_pin_));
   }
   refresh_theme_colors ();
-  ui_->callsign_line_edit->setText (my_callsign_);
-  ui_->grid_line_edit->setText (my_grid_);
-  ui_->latitude_line_edit->setText (have_home_coordinates_ ? QString::number (home_latitude_, 'f', 6) : QString {});
-  ui_->longitude_line_edit->setText (have_home_coordinates_ ? QString::number (home_longitude_, 'f', 6) : QString {});
-  if (!have_home_coordinates_) on_grid_line_edit_editingFinished ();
+  ui_->callsign_line_edit->setText (station_identity_.my_callsign ());
+  ui_->grid_line_edit->setText (station_identity_.home_grid ());
+  ui_->latitude_line_edit->setText (station_identity_.have_home_coordinates () ? QString::number (station_identity_.home_latitude (), 'f', 6) : QString {});
+  ui_->longitude_line_edit->setText (station_identity_.have_home_coordinates () ? QString::number (station_identity_.home_longitude (), 'f', 6) : QString {});
+  if (!station_identity_.have_home_coordinates ()) on_grid_line_edit_editingFinished ();
   update_home_coordinates_style ();
-  ui_->use_dynamic_grid->setChecked(use_dynamic_grid_);
+  ui_->use_dynamic_grid->setChecked(station_identity_.use_dynamic_grid ());
   ui_->CW_id_interval_spin_box->setValue (id_interval_);
   ui_->align_spin_box->setValue (align_steps_);
   ui_->align_spin_box2->setValue (align_steps2_);
@@ -3901,15 +3811,15 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->psk_reporter_tcpip_check_box->setChecked (psk_reporter_tcpip_);
   ui_->monitor_off_check_box->setChecked (monitor_off_at_startup_);
   ui_->monitor_last_used_check_box->setChecked (monitor_last_used_);
-  ui_->log_as_RTTY_check_box->setChecked (log_as_RTTY_);
-  ui_->report_in_comments_check_box->setChecked (report_in_comments_);
-  ui_->specOp_in_comments_check_box->setChecked (specOp_in_comments_);
-  ui_->prompt_to_log_check_box->setChecked (prompt_to_log_);
-  ui_->cbAutoLog->setChecked(autoLog_);
-  ui_->cbContestingOnly->setChecked(contestingOnly_);
+  ui_->log_as_RTTY_check_box->setChecked (logging_preferences_.log_as_rtty);
+  ui_->report_in_comments_check_box->setChecked (logging_preferences_.report_in_comments);
+  ui_->specOp_in_comments_check_box->setChecked (logging_preferences_.spec_op_in_comments);
+  ui_->prompt_to_log_check_box->setChecked (logging_preferences_.prompt_to_log);
+  ui_->cbAutoLog->setChecked(logging_preferences_.auto_log);
+  ui_->cbContestingOnly->setChecked(logging_preferences_.contesting_only);
   update_logging_control_availability ();
-  ui_->cbZZ00->setChecked(ZZ00_);
-  ui_->cbLog4digitGrids->setChecked(log4digitGrids_);
+  ui_->cbZZ00->setChecked(logging_preferences_.zz00);
+  ui_->cbLog4digitGrids->setChecked(logging_preferences_.log_4_digit_grids);
   ui_->decodes_from_top_check_box->setChecked (decodes_from_top_);
   ui_->insert_blank_check_box->setChecked (insert_blank_);
   ui_->cb_detailed_blank_line->setChecked (detailed_blank_);
@@ -3997,7 +3907,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
     }
   ui_->TX_audio_source_button_group->button (rig_params_.audio_source)->setChecked (true);
   ui_->CAT_poll_interval_spin_box->setValue (rig_params_.poll_interval & 0x7fff);
-  ui_->opCallEntry->setText (opCall_);
+  ui_->opCallEntry->setText (station_identity_.op_call ());
   ui_->udp_server_line_edit->setEnabled(false);
   ui_->udp_server_line_edit->setText (udp_server_name_);
   ui_->udp_server_line_edit->setEnabled(true);
@@ -4041,7 +3951,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
     }
 
   ui_->region_combo_box->setCurrentIndex (
-    ui_->region_combo_box->findData (QVariant::fromValue (region_), Qt::EditRole));
+    ui_->region_combo_box->findData (QVariant::fromValue (station_identity_.region ()), Qt::EditRole));
 
   next_macros_.setStringList (macros_.stringList ());
   next_frequencies_.frequency_list (frequencies_.frequency_list ());
@@ -4106,7 +4016,7 @@ void Configuration::impl::refresh_theme_colors ()
   QPalette palette;
   if (Theme::activeId () == Theme::Id::Light && !Theme::systemContrast ())
     {
-      palette.setColor (QPalette::Base, my_callsign_.isEmpty () ? QColor {"#ffccff"} : QColor {Qt::white});
+      palette.setColor (QPalette::Base, station_identity_.my_callsign ().isEmpty () ? QColor {"#ffccff"} : QColor {Qt::white});
       for (auto group : {QPalette::Active, QPalette::Inactive})
         palette.setColor (group, QPalette::Text, Qt::black);
     }
@@ -4141,6 +4051,8 @@ void Configuration::impl::read_settings ()
   interface_theme_ = Configuration::read_interface_theme (*settings_);
   decode_rule_profile_ = DecodeRules::load_decode_rule_profile (*settings_);
   history_settings_.load (*settings_, {writeable_data_dir_, data_dir_});
+  station_identity_.load (*settings_);
+  logging_preferences_.load (*settings_);
   SettingsGroup g {settings_, "Configuration"};
   LOG_INFO(QString{"Configuration Settings (%1)"}.arg(settings_->fileName()));
 
@@ -4150,16 +4062,6 @@ void Configuration::impl::read_settings ()
       restoreGeometry (settings_->value ("window/geometry").toByteArray ());
     }
 
-  my_callsign_ = settings_->value ("MyCall", QString {}).toString ();
-  my_grid_ = settings_->value ("MyGrid", QString {}).toString ();
-  have_home_coordinates_ = settings_->contains ("HomeLatitude") && settings_->contains ("HomeLongitude");
-  if (have_home_coordinates_)
-    {
-      home_latitude_ = settings_->value ("HomeLatitude").toDouble ();
-      home_longitude_ = settings_->value ("HomeLongitude").toDouble ();
-      have_home_coordinates_ = home_latitude_ >= -90. && home_latitude_ <= 90.
-        && home_longitude_ >= -180. && home_longitude_ <= 180.;
-    }
   FD_exchange_ = settings_->value ("Field_Day_Exchange",QString {}).toString ();
   RTTY_exchange_ = settings_->value ("RTTY_Exchange",QString {}).toString ();
   Contest_Name_ = settings_->value ("Contest_Name",QString {}).toString ();
@@ -4249,11 +4151,8 @@ void Configuration::impl::read_settings ()
   id_after_73_ = settings_->value ("After73", false).toBool ();
   tx_frequency_corrections_allowed_ = settings_->value ("TxQSYAllowed", false).toBool ();
   progressBar_red_ = settings_->value ("ProgressBarRed", true).toBool ();
-  use_dynamic_grid_ = settings_->value ("AutoGrid", false).toBool ();
 
   macros_.setStringList (settings_->value ("Macros", QStringList {"TNX 73 GL"}).toStringList ());
-
-  region_ = settings_->value ("Region", QVariant::fromValue (IARURegions::ALL)).value<IARURegions::Region> ();
 
   LOG_INFO(QString{"Reading frequencies"});
 
@@ -4336,9 +4235,6 @@ void Configuration::impl::read_settings ()
   LotW_days_since_upload_ = settings_->value ("LotWDaysSinceLastUpload", 365).toInt ();
   lotw_users_.set_age_constraint (LotW_days_since_upload_);
 
-  log_as_RTTY_ = settings_->value ("toRTTY", false).toBool ();
-  report_in_comments_ = settings_->value("dBtoComments", false).toBool ();
-  specOp_in_comments_ = settings_->value("specOptoComments", false).toBool ();
   rig_params_.rig_name = settings_->value ("Rig", TransceiverFactory::basic_transceiver_name_).toString ();
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
   is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
@@ -4381,12 +4277,6 @@ void Configuration::impl::read_settings ()
   rig_params_.ptt_port = settings_->value ("PTTport").toString ();
   data_mode_ = settings_->value ("DataMode", QVariant::fromValue (data_mode_none)).value<Configuration::DataMode> ();
   bLowSidelobes_ = settings_->value("LowSidelobes",true).toBool();
-  prompt_to_log_ = settings_->value ("PromptToLog", false).toBool ();
-  autoLog_ = settings_->value ("AutoLog", true).toBool ();
-  if (prompt_to_log_ && autoLog_) prompt_to_log_ = false;
-  contestingOnly_ = settings_->value ("ContestingOnly", true).toBool ();
-  ZZ00_ = settings_->value("ZZ00",false).toBool ();
-  log4digitGrids_ = settings_->value ("Log4digitGrids", false).toBool ();
   decodes_from_top_ = settings_->value ("DecodesFromTop", false).toBool ();
   insert_blank_ = settings_->value ("InsertBlank", true).toBool ();
   detailed_blank_ = settings_->value ("DetailedBlank", true).toBool ();
@@ -4435,7 +4325,6 @@ void Configuration::impl::read_settings ()
   if (x4ToneSpacing_) x2ToneSpacing_ = false;
   rig_params_.poll_interval = settings_->value ("Polling", 0).toInt ();
   rig_params_.split_mode = settings_->value ("SplitMode", QVariant::fromValue (TransceiverFactory::split_mode_none)).value<TransceiverFactory::SplitMode> ();
-  opCall_ = settings_->value ("OpCall", "").toString ();
   udp_server_name_ = settings_->value ("UDPServer", "127.0.0.1").toString ();
   udp_interface_names_ = settings_->value ("UDPInterface").toStringList ();
   udp_TTL_ = settings_->value ("UDPTTL", 1).toInt ();
@@ -4574,20 +4463,10 @@ void Configuration::impl::write_settings ()
 {
   settings_->setValue (interface_theme_key, static_cast<int> (interface_theme_));
   history_settings_.save (*settings_);
+  station_identity_.save (*settings_);
+  logging_preferences_.save (*settings_);
   SettingsGroup g {settings_, "Configuration"};
 
-  settings_->setValue ("MyCall", my_callsign_);
-  settings_->setValue ("MyGrid", my_grid_);
-  if (have_home_coordinates_)
-    {
-      settings_->setValue ("HomeLatitude", home_latitude_);
-      settings_->setValue ("HomeLongitude", home_longitude_);
-    }
-  else
-    {
-      settings_->remove ("HomeLatitude");
-      settings_->remove ("HomeLongitude");
-    }
   settings_->setValue ("Field_Day_Exchange", FD_exchange_);
   settings_->setValue ("RTTY_Exchange", RTTY_exchange_);
   settings_->setValue ("Contest_Name", Contest_Name_);
@@ -4648,9 +4527,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("AlternateEraseButtonBehavior", alternate_erase_button_);
   settings_->setValue ("AlwaysShowCountryNames", show_country_names_);
   settings_->setValue ("LotWDaysSinceLastUpload", LotW_days_since_upload_);
-  settings_->setValue ("toRTTY", log_as_RTTY_);
-  settings_->setValue ("dBtoComments", report_in_comments_);
-  settings_->setValue ("specOptoComments", specOp_in_comments_);
   settings_->setValue ("Rig", rig_params_.rig_name);
   settings_->setValue ("CATNetworkPort", rig_params_.network_port);
   // An unavailable backend cannot load these options. Leave the saved
@@ -4678,11 +4554,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("CATHandshake", QVariant::fromValue (rig_params_.handshake));
   settings_->setValue ("DataMode", QVariant::fromValue (data_mode_));
   settings_->setValue ("LowSidelobes",bLowSidelobes_);
-  settings_->setValue ("PromptToLog", prompt_to_log_);
-  settings_->setValue ("AutoLog", autoLog_);
-  settings_->setValue ("ContestingOnly", contestingOnly_);
-  settings_->setValue ("ZZ00", ZZ00_);
-  settings_->setValue ("Log4digitGrids", log4digitGrids_);
   settings_->setValue ("DecodesFromTop", decodes_from_top_);
   settings_->setValue ("InsertBlank", insert_blank_);
   settings_->setValue ("DetailedBlank", detailed_blank_);
@@ -4736,7 +4607,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("CloudLogRadioName", cloudLogRadioName_);
   settings_->setValue ("x2ToneSpacing", x2ToneSpacing_);
   settings_->setValue ("x4ToneSpacing", x4ToneSpacing_);
-  settings_->setValue ("OpCall", opCall_);
   settings_->setValue ("UDPServer", udp_server_name_);
   settings_->setValue ("UDPServerPort", udp_server_port_);
   settings_->setValue ("UDPInterface", QVariant::fromValue (udp_interface_names_));
@@ -4754,8 +4624,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("AzElExtraLines", AzElExtraLines_);
   settings_->setValue ("pwrBandTxMemory", pwrBandTxMemory_);
   settings_->setValue ("pwrBandTuneMemory", pwrBandTuneMemory_);
-  settings_->setValue ("Region", QVariant::fromValue (region_));
-  settings_->setValue ("AutoGrid", use_dynamic_grid_);
   settings_->setValue ("clear_DXcall", clear_DXcall_);
   settings_->setValue ("OTPinterval", OTPinterval_);
   settings_->setValue ("OTPUrl", OTPUrl_);
@@ -5575,18 +5443,30 @@ void Configuration::impl::accept ()
   //           << "reset i/p:" << restart_sound_input_device_
   //           << "reset o/p:" << restart_sound_output_device_;
 
-  my_callsign_ = ui_->callsign_line_edit->text ();
-  my_grid_ = ui_->grid_line_edit->text ();
+  auto next_identity = station_identity_.settings ();
+  next_identity.my_callsign = ui_->callsign_line_edit->text ();
+  next_identity.my_grid = ui_->grid_line_edit->text ();
   bool lat_ok {false};
   bool lon_ok {false};
   auto lat = ui_->latitude_line_edit->text ().toDouble (&lat_ok);
   auto lon = ui_->longitude_line_edit->text ().toDouble (&lon_ok);
-  have_home_coordinates_ = lat_ok && lon_ok && lat >= -90. && lat <= 90. && lon >= -180. && lon <= 180.;
-  if (have_home_coordinates_)
+  next_identity.have_home_coordinates = lat_ok && lon_ok
+    && std::isfinite (lat) && std::isfinite (lon)
+    && lat >= -90. && lat <= 90. && lon >= -180. && lon <= 180.;
+  if (next_identity.have_home_coordinates)
     {
-      home_latitude_ = lat;
-      home_longitude_ = lon;
+      next_identity.home_latitude = lat;
+      next_identity.home_longitude = lon;
     }
+  next_identity.op_call = ui_->opCallEntry->text ();
+  auto const region_key = ui_->region_combo_box->currentData (Qt::EditRole);
+  if (region_key.userType () == qMetaTypeId<IARURegions::Region> ())
+    {
+      auto const region = region_key.value<IARURegions::Region> ();
+      if (region >= IARURegions::ALL && region < IARURegions::SENTINAL) next_identity.region = region;
+    }
+  next_identity.use_dynamic_grid = ui_->use_dynamic_grid->isChecked ();
+  station_identity_.commit (std::move (next_identity));
   FD_exchange_= ui_->Field_Day_Exchange->text ().toUpper ();
   RTTY_exchange_= ui_->RTTY_Exchange->text ().toUpper ();
   Contest_Name_= ui_->Contest_Name->text ().toUpper ();
@@ -5633,14 +5513,14 @@ void Configuration::impl::accept ()
   monitor_off_at_startup_ = ui_->monitor_off_check_box->isChecked ();
   monitor_last_used_ = ui_->monitor_last_used_check_box->isChecked ();
   type_2_msg_gen_ = static_cast<Type2MsgGen> (ui_->type_2_msg_gen_combo_box->currentIndex ());
-  log_as_RTTY_ = ui_->log_as_RTTY_check_box->isChecked ();
-  report_in_comments_ = ui_->report_in_comments_check_box->isChecked ();
-  specOp_in_comments_ = ui_->specOp_in_comments_check_box->isChecked ();
-  prompt_to_log_ = ui_->prompt_to_log_check_box->isChecked ();
-  autoLog_ = ui_->cbAutoLog->isChecked();
-  contestingOnly_ = ui_->cbContestingOnly->isChecked();
-  ZZ00_ = ui_->cbZZ00->isChecked ();
-  log4digitGrids_ = ui_->cbLog4digitGrids->isChecked();
+  logging_preferences_.log_as_rtty = ui_->log_as_RTTY_check_box->isChecked ();
+  logging_preferences_.report_in_comments = ui_->report_in_comments_check_box->isChecked ();
+  logging_preferences_.spec_op_in_comments = ui_->specOp_in_comments_check_box->isChecked ();
+  logging_preferences_.prompt_to_log = ui_->prompt_to_log_check_box->isChecked ();
+  logging_preferences_.auto_log = ui_->cbAutoLog->isChecked ();
+  logging_preferences_.contesting_only = ui_->cbContestingOnly->isChecked ();
+  logging_preferences_.zz00 = ui_->cbZZ00->isChecked ();
+  logging_preferences_.log_4_digit_grids = ui_->cbLog4digitGrids->isChecked ();
   decodes_from_top_ = ui_->decodes_from_top_check_box->isChecked ();
   insert_blank_ = ui_->insert_blank_check_box->isChecked ();
   detailed_blank_ = ui_->cb_detailed_blank_line->isChecked ();
@@ -5708,7 +5588,6 @@ void Configuration::impl::accept ()
   AzElExtraLines_ = ui_->checkBoxAzElExtraLines->isChecked ();
   pwrBandTxMemory_ = ui_->checkBoxPwrBandTxMemory->isChecked ();
   pwrBandTuneMemory_ = ui_->checkBoxPwrBandTuneMemory->isChecked ();
-  opCall_=ui_->opCallEntry->text();
   OTPinterval_=ui_->sbOTPinterval->value();
   OTPSeed_=ui_->OTPSeed->text();
   auto const otp_url = FoxVerifier::normalize_url (ui_->OTPUrl->text ());
@@ -5758,13 +5637,6 @@ void Configuration::impl::accept ()
       macros_.setStringList (next_macros_.stringList ());
     }
 
-  auto const region_key = ui_->region_combo_box->currentData (Qt::EditRole);
-  if (region_key.userType () == qMetaTypeId<IARURegions::Region> ())
-    {
-      auto const region = region_key.value<IARURegions::Region> ();
-      if (region >= IARURegions::ALL && region < IARURegions::SENTINAL) region_ = region;
-    }
-
   if (frequencies_.frequency_list () != next_frequencies_.frequency_list ())
     {
       frequencies_.frequency_list (next_frequencies_.frequency_list ());
@@ -5785,17 +5657,10 @@ void Configuration::impl::accept ()
   LotW_days_since_upload_ = ui_->LotW_days_since_upload_spin_box->value ();
   lotw_users_.set_age_constraint (LotW_days_since_upload_);
 
-  if (ui_->use_dynamic_grid->isChecked() && !use_dynamic_grid_ )
-  {
-    // turning on so clear it so only the next location update gets used
-    dynamic_grid_.clear ();
-  }
-  use_dynamic_grid_ = ui_->use_dynamic_grid->isChecked();
   clear_DXcall_ = ui_->cbClearDXcall->isChecked();
   clear_DXgrid_ = ui_->cbClearDXgrid->isChecked();
   erase_BandActivity_ = ui_->cbEraseBandActivity->isChecked();
   set_RXtoTX_ = ui_->cbRxToTxAfterQSO->isChecked();
-  ZZ00_ = ui_->cbZZ00->isChecked();
   NCCC_Sprint_ = ui_->cb_NCCC_Sprint->isChecked();
   alert_Enabled_ = ui_->pbAlerts->isChecked();
   checked_alert_output ();
