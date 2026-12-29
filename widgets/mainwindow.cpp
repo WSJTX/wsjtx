@@ -177,6 +177,7 @@
 #include "SettingsBackupDialog.h"
 #include "EmeCabrilloDialog.hpp"
 #include "SunNoiseDialog.hpp"
+#include "DecodeMarginDialog.hpp"
 #include "SettingsGroup.hpp"
 #include "DockWidget.h"
 #include "DockAreaWidget.h"
@@ -14366,6 +14367,46 @@ void MainWindow::on_actionExport_EME_Cabrillo_log_triggered()
   EmeCabrilloDialog dialog {m_settings, adif, m_config.my_callsign (), m_config.my_grid (), days,
                             QFileInfo {adif}.absolutePath (), this};
   dialog.exec ();
+}
+
+void MainWindow::on_actionDecoding_margin_triggered()
+{
+  if (!m_decodeMarginDialog)
+    {
+      // The settings now in use here, for the tool to start from. It keeps its
+      // own copy: nothing changed there comes back.
+      auto current = [this] () {
+        DecodeMargin::Settings s;
+        s.codec = QDir {m_appDir}.filePath ("wsjt-codec");
+        s.share_dir = m_decoderDataDir.absolutePath ();
+        if ("Q65" == m_mode)
+          {
+            s.period = static_cast<int> (m_TRperiod);
+            s.submode = ui->sbSubmode->value ();
+            s.average = m_ndepth & 16;
+          }
+        s.depth = qBound (1, m_ndepth & 3, 3);
+        s.rx = ui->RxFreqSpinBox->value ();
+        s.tol = ui->sbFtol->value ();
+        s.qso_progress = static_cast<int> (m_QSOProgress);
+        s.my_call = m_config.my_callsign ();
+        s.my_grid = m_config.my_grid ();
+        s.dx_call = m_hisCall;
+        s.dx_grid = m_hisGrid;
+        return s;
+      };
+      auto busy = [this] () {return m_monitoring || m_transmitting || ui->autoButton->isChecked ();};
+      auto quiet = [this] () {
+        if (m_transmitting || ui->autoButton->isChecked ()) ui->stopTxButton->click ();
+        if (m_monitoring) monitor (false);
+      };
+      m_decodeMarginDialog.reset (new DecodeMarginDialog {m_settings, current, busy, quiet});
+      m_decodeMarginDialog->setAttribute (Qt::WA_QuitOnClose, false);
+      connect (this, &MainWindow::finished, m_decodeMarginDialog.data (), &DecodeMarginDialog::close);
+    }
+  m_decodeMarginDialog->showNormal ();
+  m_decodeMarginDialog->raise ();
+  m_decodeMarginDialog->activateWindow ();
 }
 
 void MainWindow::on_actionSun_noise_predictor_triggered()

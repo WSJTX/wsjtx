@@ -61,6 +61,19 @@ set_tests_properties (test_eme_cabrillo PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
   TIMEOUT 60)
 
+add_executable (test_decode_margin test_decode_margin.cpp)
+add_dependencies (test_decode_margin wsjt_qt_autogen)
+target_include_directories (test_decode_margin PRIVATE
+  ${CMAKE_BINARY_DIR}
+  ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include
+  ${CMAKE_BINARY_DIR}/wsjt_qt_autogen/include_$<CONFIG>)
+target_link_libraries (test_decode_margin wsjt_qt wsjt_cxx wsjt_fort_common
+  Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+wsjt_add_qt_test (test_decode_margin test_decode_margin)
+set_tests_properties (test_decode_margin PROPERTIES
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+  TIMEOUT 120)
+
 add_executable (test_sun_noise test_sun_noise.cpp)
 add_dependencies (test_sun_noise wsjt_qt_autogen)
 target_include_directories (test_sun_noise PRIVATE

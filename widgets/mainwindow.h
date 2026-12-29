@@ -182,6 +182,7 @@ struct CallRosterEntry;
 class FoxLogWindow;
 class CabrilloLogWindow;
 class SunNoiseDialog;
+class DecodeMarginDialog;
 class ColorHighlighting;
 class MessageClient;
 class QTime;
@@ -684,6 +685,7 @@ private slots:
   void on_actionExport_EME_Cabrillo_log_triggered();
   void on_actionSettings_backup_triggered ();
   void on_actionSun_noise_predictor_triggered();
+  void on_actionDecoding_margin_triggered();
   bool startTx2();
   void startP1();
   void stopTx();
@@ -1415,6 +1417,7 @@ private:
   QScopedPointer<LogQSO> m_logDlg;
   QScopedPointer<Astro> m_astroWidget;
   QScopedPointer<SunNoiseDialog> m_sunNoiseDialog;
+  QScopedPointer<DecodeMarginDialog> m_decodeMarginDialog;
   QScopedPointer<QSYMessageCreator> m_QSYMessageCreatorWidget;
   QScopedPointer<QSYMessage> m_QSYMessageWidget;
   QScopedPointer<QSYMonitor> m_qsymonitorWidget;

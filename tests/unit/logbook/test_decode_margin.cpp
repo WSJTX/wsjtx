@@ -1,0 +1,285 @@
+#include <cmath>
+#include <memory>
+#include <random>
+
+#include <QDir>
+#include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLineEdit>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QSettings>
+#include <QSpinBox>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTreeWidget>
+
+#include "Decoder/DecodeMargin.hpp"
+#include "widgets/DecodeMarginDialog.hpp"
+
+using namespace DecodeMargin;
+
+namespace
+{
+  Samples white_noise (int count, double rms)
+  {
+    std::mt19937 generator {7};
+    std::normal_distribution<double> normal {0., rms};
+    Samples out (count);
+    for (auto& x : out) x = static_cast<qint16> (normal (generator));
+    return out;
+  }
+
+  double rms (Samples const& x)
+  {
+    double sum {0.};
+    for (auto const v : x) sum += double (v) * v;
+    return std::sqrt (sum / x.size ());
+  }
+
+  Settings defaults ()
+  {
+    Settings s;
+    s.my_call = "K1ABC";
+    s.my_grid = "FN42";
+    s.dx_call = "G3XYZ";
+    s.dx_grid = "IO91";
+    return s;
+  }
+}
+
+class TestDecodeMargin final
+  : public QObject
+{
+  Q_OBJECT
+
+private Q_SLOTS:
+  void degrade_adds_the_requested_noise ()
+  {
+    auto const in = white_noise (120000, 1000.);
+    QCOMPARE (degrade (in, 0., 2500., 1), in);
+    // full band: the level is kept, and signal to total is down by db
+    auto const out = degrade (in, 3., 6000., 1);
+    QVERIFY (std::abs (rms (out) - rms (in)) < 10.);
+    double dot {0.};
+    for (int i = 0; i < in.size (); ++i) dot += double (in[i]) * out[i];
+    auto const gain = dot / (rms (in) * rms (in) * in.size ());
+    QVERIFY (std::abs (20. * std::log10 (gain) + 3.) < 0.1);
+    QCOMPARE (degrade (in, 3., 6000., 1), out);
+    QVERIFY (degrade (in, 3., 6000., 2) != out);
+  }
+
+  void bandwidth_of_white_noise ()
+  {
+    auto const measured = noise_bandwidth ({white_noise (240000, 1000.)});
+    QVERIFY2 (measured > 5900 && measured <= 6000, qPrintable (QString::number (measured)));
+    QCOMPARE (noise_bandwidth ({Samples (100, 0)}), 0);
+  }
+
+  void wav_round_trip ()
+  {
+    QTemporaryDir dir;
+    auto const path = dir.filePath ("a.wav");
+    auto const in = white_noise (1001, 500.);
+    QVERIFY (write_wav (path, in));
+    Samples out;
+    QString error;
+    QVERIFY2 (read_wav (path, out, &error), qPrintable (error));
+    QCOMPARE (out, in);
+    QVERIFY (!read_wav (dir.filePath ("none.wav"), out, &error));
+  }
+
+  void configure_and_decode_lines ()
+  {
+    Settings s = defaults ();
+    s.submode = 4;
+    auto message = configure_message (s, "18:07:00");
+    QCOMPARE (message["submode"].toString (), QString {"E"});
+    QCOMPARE (message["depth"].toInt (), 3);
+    QCOMPARE (message["eme_delay_seconds"].toDouble (), 2.5);
+    QCOMPARE (message["his_call"].toString (), QString {"G3XYZ"});
+    s.average = true;
+    message = configure_message (s, "18:07:00");
+    QVERIFY (message["use_averaging"].toBool () && !message.contains ("depth"));
+
+    QCOMPARE (period_label ("261223_1807.wav"), QString {"18:07:00"});
+    QCOMPARE (period_label ("210703_133430.wav"), QString {"13:34:30"});
+    QCOMPARE (period_label ("recording.wav"), QString {"00:00:00"});
+
+    Decode decode;
+    QVERIFY (parse_decode (QJsonDocument::fromJson (
+      R"({"v":1,"t":"decode","snr":-15,"dt":2.3,"freq":712,"message":"K1ABC G3XYZ -23"})").object (), decode));
+    QCOMPARE (decode.message, QString {"K1ABC G3XYZ -23"});
+    QCOMPARE (decode.snr, -15);
+    QCOMPARE (decode.freq, 712);
+    QVERIFY (!parse_decode (QJsonDocument::fromJson (R"({"v":1,"t":"decode_finished"})").object (), decode));
+  }
+
+  void half_point ()
+  {
+    std::vector<Level> levels {{0, 20, 20, 0}, {1, 19, 20, 0}, {2, 10, 20, 0}, {3, 1, 20, 0}, {4, 0, 20, 0}};
+    double db {0.}, low {0.}, high {0.};
+    QVERIFY (fit_half (levels, &db));
+    QVERIFY2 (std::abs (db - 2.) < 0.2, qPrintable (QString::number (db)));
+    QVERIFY (half_range (levels, &low, &high));
+    QVERIFY (low <= db && db <= high && high - low < 1.);
+    QVERIFY (!fit_half ({{0, 20, 20, 0}, {1, 20, 20, 0}}, &db));
+  }
+
+  void window_starts_from_the_main_window_but_keeps_its_own ()
+  {
+    QTemporaryDir dir;
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    auto const main_window = defaults ();
+    bool busy {false};
+    int quieted {0};
+    DecodeMarginDialog dialog {&settings, [&] () {return main_window;}, [&] () {return busy;}, [&] () {++quieted; busy = false;}};
+    QCOMPARE (dialog.settings ().my_call, QString {"K1ABC"});
+    QCOMPARE (dialog.settings ().bandwidth, 0);    // measured unless typed
+    dialog.swap_stations ();
+    QCOMPARE (dialog.settings ().my_call, QString {"G3XYZ"});
+    QCOMPARE (dialog.settings ().dx_grid, QString {"FN42"});
+    dialog.use_main_window ();
+    QCOMPARE (dialog.settings ().my_call, QString {"K1ABC"});
+
+    // Start switches Monitor and Tx off rather than refusing
+    busy = true;
+    dialog.add_files ({dir.filePath ("a.wav")});
+    QTRY_VERIFY (dialog.findChild<QPushButton *> ("start")->isEnabled ());
+    QCOMPARE (quieted, 0);
+    dialog.start ();
+    QCOMPARE (quieted, 1);
+    QVERIFY (dialog.running ());
+    dialog.stop ();
+  }
+
+  void window_fits_a_small_screen ()
+  {
+    QTemporaryDir dir;
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    DecodeMarginDialog dialog {&settings, [] () {return defaults ();}, [] () {return false;}, [] () {}};
+    dialog.show ();
+    dialog.resize (1000, 600);
+    QTest::qWait (100);
+    QVERIFY2 (dialog.height () <= 650, qPrintable (QString::number (dialog.minimumSizeHint ().height ())));
+    auto const picture = qEnvironmentVariable ("DECODE_MARGIN_PICTURE");
+    if (!picture.isEmpty ())
+      {
+        dialog.resize (1000, 760);
+        QTest::qWait (100);
+        QVERIFY (dialog.grab ().save (picture));
+      }
+  }
+
+  void window_remembers_the_stations ()
+  {
+    QTemporaryDir dir;
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    auto const main_window = defaults ();
+    auto const open = [&] () {
+      return std::make_unique<DecodeMarginDialog> (&settings, [&] () {return main_window;}
+                                                   , [] () {return false;}, [] () {});
+    };
+    {
+      auto const dialog = open ();
+      dialog->findChild<QLineEdit *> ("dx_call")->setText ("VK7XYZ");
+      dialog->findChild<QSpinBox *> ("rx")->setValue (1082);
+      dialog->findChild<QSpinBox *> ("tol")->setValue (150);
+    }
+    auto const again = open ();
+    QCOMPARE (again->settings ().dx_call, QString {"VK7XYZ"});
+    QCOMPARE (again->settings ().start_db, -1.);
+    QCOMPARE (again->settings ().rx, 1082);
+    QCOMPARE (again->settings ().tol, 150);
+    again->use_main_window ();
+    QCOMPARE (again->settings ().dx_call, QString {"G3XYZ"});
+    QCOMPARE (again->settings ().rx, main_window.rx);
+  }
+
+  //! Optional: a real sweep. DECODE_MARGIN_CODEC, DECODE_MARGIN_WAV (";"
+  //! separated), _SUBMODE, _RX, _TRIALS, _MY, _DX, _DXGRID, _PICTURE.
+  void real_sweep ()
+  {
+    auto const codec = qEnvironmentVariable ("DECODE_MARGIN_CODEC");
+    if (codec.isEmpty ()) QSKIP ("set DECODE_MARGIN_CODEC and DECODE_MARGIN_WAV");
+    Settings s;
+    s.codec = codec;
+    s.submode = qEnvironmentVariableIntValue ("DECODE_MARGIN_SUBMODE");
+    s.rx = qEnvironmentVariableIntValue ("DECODE_MARGIN_RX");
+    s.trials = qEnvironmentVariableIntValue ("DECODE_MARGIN_TRIALS");
+    s.my_call = qEnvironmentVariable ("DECODE_MARGIN_MY");
+    s.dx_call = qEnvironmentVariable ("DECODE_MARGIN_DX");
+    s.dx_grid = qEnvironmentVariable ("DECODE_MARGIN_DXGRID");
+    if (qEnvironmentVariableIsSet ("DECODE_MARGIN_START")) s.start_db = qEnvironmentVariableIntValue ("DECODE_MARGIN_START");
+
+    QTemporaryDir dir;
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    DecodeMarginDialog dialog {&settings, [&] () {return s;}, [] () {return false;}, [] () {}};
+    dialog.add_files (qEnvironmentVariable ("DECODE_MARGIN_WAV").split (';'));
+    dialog.resize (1000, 760);
+    dialog.show ();
+    QElapsedTimer timer;
+    timer.start ();
+    dialog.start ();
+    auto * bar = dialog.findChild<QProgressBar *> ("progress");
+    QTRY_VERIFY_WITH_TIMEOUT (bar->value () > 0 && bar->value () < bar->maximum (), 100000);
+    QTRY_VERIFY_WITH_TIMEOUT (!dialog.running (), 1500000);
+    qInfo () << "full run took" << timer.elapsed () / 1000. << "s";
+    QCOMPARE (bar->value (), bar->maximum ());
+    auto * files = dialog.findChild<QTreeWidget *> ("file_list");
+    for (int row = 0; row < files->topLevelItemCount (); ++row)
+      {
+        auto * item = files->topLevelItem (row);
+        QStringList text;
+        for (int column = 0; column < files->columnCount (); ++column) text << item->text (column);
+        qInfo ().noquote () << text.join (" | ");
+        if (s.start_db >= 0.) QCOMPARE (item->text (4), QString {"+%1 dB"}.arg (s.start_db));
+      }
+    auto * steps = dialog.findChild<QTreeWidget *> ("level_list");
+    for (int row = 0; row < steps->topLevelItemCount (); ++row)
+      qInfo ().noquote () << steps->topLevelItem (row)->text (1) << steps->topLevelItem (row)->text (2);
+    auto const picture = qEnvironmentVariable ("DECODE_MARGIN_PICTURE");
+    if (!picture.isEmpty ()) QVERIFY (dialog.grab ().save (picture));
+
+    // Clear empties the plot and the answers but keeps the recordings
+    auto const recordings = files->topLevelItemCount ();
+    auto * levels = dialog.findChild<QTreeWidget *> ("level_list");
+    QVERIFY (levels->topLevelItemCount () > 0);
+
+    // a step with no decodes is the last one for its recording
+    for (int row = 0; row + 1 < levels->topLevelItemCount (); ++row)
+      if (levels->topLevelItem (row)->text (2).startsWith ("0/"))
+        QVERIFY (levels->topLevelItem (row)->text (0) != levels->topLevelItem (row + 1)->text (0)
+                 || levels->topLevelItem (row + 1)->text (1).toDouble () < levels->topLevelItem (row)->text (1).toDouble ());
+
+    dialog.findChild<QPushButton *> ("clear")->click ();
+    QCOMPARE (levels->topLevelItemCount (), 0);
+    QCOMPARE (files->topLevelItemCount (), recordings);
+    QVERIFY (files->topLevelItem (0)->text (5).isEmpty ());
+    QCOMPARE (bar->value (), 0);
+    QCOMPARE (dialog.settings ().my_call, s.my_call);
+
+    // Stop once a step is below half: the completed steps still give a margin
+    dialog.start ();
+    auto const below_half = [levels] () {
+      bool below {false}, above {false};
+      for (int row = 0; row < levels->topLevelItemCount (); ++row)
+        {
+          auto const parts = levels->topLevelItem (row)->text (2).split ('/');
+          below = below || 2 * parts.at (0).toInt () < parts.at (1).toInt ();
+          above = above || 2 * parts.at (0).toInt () > parts.at (1).toInt ();
+        }
+      return below && above;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT (below_half (), 500000);
+    dialog.stop ();
+    QVERIFY (!dialog.running ());
+    QVERIFY (!files->topLevelItem (0)->text (5).isEmpty ());
+    qInfo ().noquote () << "stopped:" << files->topLevelItem (0)->text (5) << files->topLevelItem (0)->text (6);
+  }
+};
+
+QTEST_MAIN (TestDecodeMargin)
+
+#include "test_decode_margin.moc"
