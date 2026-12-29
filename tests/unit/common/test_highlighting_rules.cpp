@@ -1562,6 +1562,6 @@ private:
   }
 };
 
-QTEST_MAIN (TestHighlightingRules);
+QTEST_GUILESS_MAIN (TestHighlightingRules);
 
 #include "test_highlighting_rules.moc"

@@ -168,5 +168,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestMSK144FilterRules)
+QTEST_GUILESS_MAIN(TestMSK144FilterRules)
 #include "test_msk144_filter_rules.moc"

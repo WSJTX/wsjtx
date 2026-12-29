@@ -549,8 +549,6 @@ if (WSJT_ENABLE_TSAN)
     test_qt_helpers
     test_displaytext
     test_wf_palette
-    test_emulate_split_transceiver
-    test_hamlib_mode
     test_frequency_editors
     test_decoded_message_reaction
     test_decode_output_plan
