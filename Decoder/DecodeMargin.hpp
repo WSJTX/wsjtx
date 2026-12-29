@@ -34,7 +34,7 @@ namespace DecodeMargin
     bool average {false};       //!< decode all files as one averaged sequence
     int rx {1500};              //!< Hz
     int tol {100};              //!< Hz
-    int qso_progress {0};       //!< 0..5
+    int qso_progress {-1};      //!< 0..5 (CQ, Tx1..Tx5 last sent); < 0 = from the message
     int max_drift {0};          //!< as Max Drift in the main window
     QString my_call, my_grid, dx_call, dx_grid;
     QString expect;             //!< message that counts; blank = find it
@@ -70,6 +70,7 @@ namespace DecodeMargin
     bool clean_snr_valid {false};
     int clean_snr {0};
     int bandwidth {0};
+    int progress {0};           //!< the QSO state the decoder was given
     std::vector<Level> levels;
     bool has_margin {false};
     double margin {0.};
@@ -97,6 +98,8 @@ namespace DecodeMargin
   //! The decode in a line of the codec's output; false for any other line.
   bool parse_decode (QJsonObject const&, Decode&);
 
+  //! What the station receiving this message had last sent: 0 = CQ, 1..5 = Tx1..Tx5.
+  int progress_for (QString const& message);
   //! Maximum-likelihood logistic fit; false if the levels do not straddle 50 %.
   bool fit_half (std::vector<Level> const&, double * db, double * width = nullptr);
   //! The fitted chance of decoding with `db` of noise added.
@@ -158,6 +161,7 @@ namespace DecodeMargin
     Phase phase_ {Phase::clean};
     double probed_ {0.};        //!< most noise at which all the short runs decoded
     bool running_ {false};
+    bool automatic_ {false};    //!< the QSO state follows the message
     bool halved_ {false};       //!< the half steps have been chosen
     std::vector<double> half_;  //!< half steps still to measure
     QVector<QVector<Decode>> decodes_;

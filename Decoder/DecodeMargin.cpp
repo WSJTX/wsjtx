@@ -227,7 +227,7 @@ namespace DecodeMargin
     QJsonObject message {
       {"t", "configure"}, {"mode", "Q65"}, {"trperiod", period}, {"utc", utc},
       {"rxfreq", s.rx}, {"ntol", s.tol}, {"nfa", 200}, {"nfb", 4000},
-      {"qso_progress_state", s.qso_progress},
+      {"qso_progress_state", qMax (0, s.qso_progress)},
       {"mycall", call (s.my_call)}, {"mygrid", call (s.my_grid)},
       {"his_call", call (s.dx_call)}, {"his_grid", call (s.dx_grid)},
       // EME echoes arrive 2.5 s late, in every period; signals on time still decode
@@ -264,6 +264,19 @@ namespace DecodeMargin
     decode = {line.value ("snr").toInt (), line.value ("dt").toDouble (), line.value ("freq").toInt ()
               , line.value ("message").toString ().simplified ()};
     return true;
+  }
+
+  int progress_for (QString const& message)
+  {
+    auto const words = message.simplified ().toUpper ().split (' ');
+    if (words.size () < 2 || "CQ" == words.front ()) return 0;
+    auto const last = words.back ();
+    if ("RRR" == last || "RR73" == last) return 3;
+    if ("73" == last) return 4;
+    static QRegularExpression const report {R"(^(R?)[+-]\d\d$)"};
+    auto const match = report.match (last);
+    if (!match.hasMatch ()) return 0;     // a grid: the answer to a CQ
+    return match.captured (1).isEmpty () ? 1 : 2;
   }
 
   double fitted (double db, double half, double width)
@@ -396,6 +409,8 @@ namespace DecodeMargin
     stop ();
     settings_ = settings;
     settings_.expect = settings.expect.simplified ().toUpper ();
+    automatic_ = settings_.qso_progress < 0;
+    if (automatic_) settings_.qso_progress = progress_for (settings_.expect);
     auto sorted = files;
     std::sort (sorted.begin (), sorted.end (), [] (QString const& a, QString const& b) {
       return QString::compare (QFileInfo {a}.fileName (), QFileInfo {b}.fileName (), Qt::CaseInsensitive) < 0;
@@ -592,6 +607,14 @@ namespace DecodeMargin
       {
         auto const& clean = decodes_.front ();
         if (result_.expect.isEmpty ()) result_.expect = settings_.expect;
+        // some recordings only decode with the right state: try each in turn
+        if (result_.expect.isEmpty () && clean.isEmpty () && automatic_ && settings_.qso_progress < 5)
+          {
+            ++settings_.qso_progress;
+            decodes_.clear ();
+            next_ = done_ = 0;
+            return launch ();
+          }
         if (result_.expect.isEmpty ())
           {
             if (clean.isEmpty ())
@@ -613,6 +636,8 @@ namespace DecodeMargin
                 break;
               }
           }
+        if (automatic_) settings_.qso_progress = progress_for (result_.expect);
+        result_.progress = qMax (0, settings_.qso_progress);
         decodes_.clear ();
         next_ = done_ = 0;
         Q_EMIT started (result_);

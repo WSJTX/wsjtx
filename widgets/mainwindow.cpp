@@ -14389,7 +14389,6 @@ void MainWindow::on_actionDecoding_margin_triggered()
         s.depth = qBound (1, m_ndepth & 3, 3);
         s.rx = ui->RxFreqSpinBox->value ();
         s.tol = ui->sbFtol->value ();
-        s.qso_progress = static_cast<int> (m_QSOProgress);
         s.my_call = m_config.my_callsign ();
         s.my_grid = m_config.my_grid ();
         s.dx_call = m_hisCall;

@@ -504,6 +504,12 @@ than one step falls between all the trials decoding and none, the tool
 automatically adds steps half as far apart there, so that the 95% range can be
 relied on. The settings cannot be changed during a run.
 
+*Last message sent* tells the decoder how far the QSO had got, which changes
+what it assumes and so, sometimes, the margin. Left on *Automatic* it is worked
+out from each message: for a report, for example, the recording station had
+sent its grid (Tx1). The list shows the choice used. Choose one yourself to
+study its effect.
+
 Set *Max Drift* for recordings that need it, as in the main window.
 
 Running again with the same settings uses the same noise and so gives the same

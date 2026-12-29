@@ -138,6 +138,17 @@ private Q_SLOTS:
     QVERIFY (!fit_half ({{0, 20, 20, 0}, {1, 20, 20, 0}}, &db));
   }
 
+  void the_qso_state_follows_the_message ()
+  {
+    QCOMPARE (progress_for ("CQ K1ABC FN42"), 0);
+    QCOMPARE (progress_for ("K1ABC G3XYZ IO91"), 0);
+    QCOMPARE (progress_for ("K1ABC G3XYZ -23"), 1);
+    QCOMPARE (progress_for ("K1ABC G3XYZ R-15"), 2);
+    QCOMPARE (progress_for ("K1ABC G3XYZ RRR"), 3);
+    QCOMPARE (progress_for ("K1ABC G3XYZ RR73"), 3);
+    QCOMPARE (progress_for ("K1ABC G3XYZ 73"), 4);
+  }
+
   void steep_curves_get_half_steps ()
   {
     std::vector<Level> const steep {{3, 20, 20, 0}, {4, 20, 20, 0}, {5, 7, 20, 0}, {6, 0, 20, 0}};
@@ -175,6 +186,7 @@ private Q_SLOTS:
     QCOMPARE (result.expect, QString {"K1ABC G3XYZ -23"});
     QCOMPARE (first, 2.);       // found by the short runs
     QCOMPARE (result.paths, QStringList {path});
+    QCOMPARE (result.progress, 1);    // a report was received
     QVERIFY (result.has_margin);
     QVERIFY2 (std::abs (result.margin - 4.5) <= 0.5, qPrintable (QString::number (result.margin)));
     bool halved {false};
@@ -234,6 +246,7 @@ private Q_SLOTS:
     DecodeMarginDialog dialog {&settings, [&] () {return main_window;}, [&] () {return busy;}, [&] () {++quieted; busy = false;}};
     QCOMPARE (dialog.settings ().my_call, QString {"K1ABC"});
     QCOMPARE (dialog.settings ().bandwidth, 0);    // measured unless typed
+    QCOMPARE (dialog.settings ().qso_progress, -1); // from the message unless chosen
     dialog.swap_stations ();
     QCOMPARE (dialog.settings ().my_call, QString {"G3XYZ"});
     QCOMPARE (dialog.settings ().dx_grid, QString {"FN42"});
@@ -295,13 +308,14 @@ private Q_SLOTS:
   }
 
   //! Optional: a real sweep. DECODE_MARGIN_CODEC, DECODE_MARGIN_WAV (";"
-  //! separated), _PERIOD, _SUBMODE, _RX, _TRIALS, _MY, _DX, _DXGRID, _PICTURE.
+  //! separated), _PERIOD, _PROGRESS, _SUBMODE, _RX, _TRIALS, _MY, _DX, _DXGRID, _PICTURE.
   void real_sweep ()
   {
     auto const codec = qEnvironmentVariable ("DECODE_MARGIN_CODEC");
     if (codec.isEmpty ()) QSKIP ("set DECODE_MARGIN_CODEC and DECODE_MARGIN_WAV");
     Settings s;
     s.codec = codec;
+    if (qEnvironmentVariableIsSet ("DECODE_MARGIN_PROGRESS")) s.qso_progress = qEnvironmentVariableIntValue ("DECODE_MARGIN_PROGRESS");
     if (qEnvironmentVariableIsSet ("DECODE_MARGIN_PERIOD")) s.period = qEnvironmentVariableIntValue ("DECODE_MARGIN_PERIOD");
     s.submode = qEnvironmentVariableIntValue ("DECODE_MARGIN_SUBMODE");
     s.rx = qEnvironmentVariableIntValue ("DECODE_MARGIN_RX");

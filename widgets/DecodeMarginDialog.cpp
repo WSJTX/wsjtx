@@ -39,8 +39,10 @@
 
 namespace
 {
-  enum FileColumn {FileName, Message, Snr, Bandwidth, FirstStep, Margin, Range};
+  enum FileColumn {FileName, Message, Snr, Bandwidth, FirstStep, Margin, Range, LastSent};
 
+
+  QStringList sent_names () {return {"CQ / Tx6", "Tx1", "Tx2", "Tx3", "Tx4", "Tx5"};}
 
   // the curve of the n-th result; the recording's name is shown in the same colour
   QColor curve_colour (int n)
@@ -173,7 +175,7 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
   file_list_->setObjectName ("file_list");
   file_list_->setRootIsDecorated (false);
   file_list_->setSelectionMode (QAbstractItemView::ExtendedSelection);
-  file_list_->setHeaderLabels ({tr ("Recording"), tr ("Message"), tr ("SNR"), tr ("Bandwidth"), tr ("First step"), tr ("Margin"), tr ("95% range")});
+  file_list_->setHeaderLabels ({tr ("Recording"), tr ("Message"), tr ("SNR"), tr ("Bandwidth"), tr ("First step"), tr ("Margin"), tr ("95% range"), tr ("Last sent")});
   file_list_->header ()->setSectionResizeMode (QHeaderView::ResizeToContents);
   file_list_->setMinimumHeight (4 * (file_list_->fontMetrics ().height () + 6));
   add_ = new QPushButton {tr ("Add recordings ...")};
@@ -226,7 +228,10 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
   depth_ = new QComboBox;
   depth_->addItems ({tr ("Fast"), tr ("Normal"), tr ("Deep")});
   progress_ = new QComboBox;
-  progress_->addItems ({"CQ / Tx6", "Tx1", "Tx2", "Tx3", "Tx4", "Tx5"});
+  progress_->setObjectName ("last_sent");
+  progress_->addItems (QStringList {tr ("Automatic")} + sent_names ());
+  progress_->setToolTip (tr ("What the recording station had last sent, which sets the decoder's assumptions;"
+                             " Automatic works it out from each message"));
   decoder_form->addRow (tr ("T/R period (s)"), period_);
   decoder_form->addRow (tr ("Submode"), submode_);
   decoder_form->addRow (tr ("Depth"), depth_);
@@ -351,6 +356,7 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
         item->setText (Message, r.expect);
         item->setText (Snr, r.clean_snr_valid ? QString::number (r.clean_snr) : QString {"-"});
         item->setText (Bandwidth, QString::number (r.bandwidth));
+        item->setText (LastSent, sent_names ().value (r.progress));
       }
   });
   connect (sweep_, &DecodeMargin::Sweep::first_step, this, [this] (double db) {
@@ -435,7 +441,7 @@ void DecodeMarginDialog::read_settings ()
   rx_->setValue (settings_->value ("Rx", rx_->value ()).toInt ());
   tol_->setValue (settings_->value ("Tol", tol_->value ()).toInt ());
   drift_->setValue (settings_->value ("MaxDrift", drift_->value ()).toInt ());
-  progress_->setCurrentIndex (qBound (0, settings_->value ("Progress", progress_->currentIndex ()).toInt (), progress_->count () - 1));
+  progress_->setCurrentIndex (qBound (0, settings_->value ("LastSent", progress_->currentIndex ()).toInt (), progress_->count () - 1));
   average_->setChecked (settings_->value ("Average", average_->isChecked ()).toBool ());
 }
 
@@ -457,7 +463,7 @@ void DecodeMarginDialog::write_settings ()
   settings_->setValue ("Rx", rx_->value ());
   settings_->setValue ("Tol", tol_->value ());
   settings_->setValue ("MaxDrift", drift_->value ());
-  settings_->setValue ("Progress", progress_->currentIndex ());
+  settings_->setValue ("LastSent", progress_->currentIndex ());
   settings_->setValue ("Average", average_->isChecked ());
   for (auto const& field : station_fields ()) settings_->setValue (field.first, field.second->text ());
 }
@@ -467,7 +473,7 @@ void DecodeMarginDialog::show_settings (DecodeMargin::Settings const& s)
   period_->setCurrentText (QString::number (s.period));
   submode_->setCurrentIndex (qBound (0, s.submode, submode_->count () - 1));
   depth_->setCurrentIndex (qBound (0, s.depth - 1, 2));
-  progress_->setCurrentIndex (qBound (0, s.qso_progress, 5));
+  progress_->setCurrentIndex (qBound (-1, s.qso_progress, 5) + 1);
   average_->setChecked (s.average);
   rx_->setValue (s.rx);
   tol_->setValue (s.tol);
@@ -510,7 +516,7 @@ DecodeMargin::Settings DecodeMarginDialog::settings () const
   s.rx = rx_->value ();
   s.tol = tol_->value ();
   s.max_drift = drift_->value ();
-  s.qso_progress = progress_->currentIndex ();
+  s.qso_progress = progress_->currentIndex () - 1;    // Automatic is first
   s.my_call = my_call_->text ();
   s.my_grid = my_grid_->text ();
   s.dx_call = dx_call_->text ();
@@ -615,7 +621,7 @@ void DecodeMarginDialog::clear_results ()
   for (int row = 0; row < file_list_->topLevelItemCount (); ++row)
     {
       auto * item = file_list_->topLevelItem (row);
-      for (int column = Message; column <= Range; ++column) item->setText (column, {});
+      for (int column = Message; column <= LastSent; ++column) item->setText (column, {});
       item->setData (FileName, Qt::ForegroundRole, {});
     }
   progress_bar_->setValue (0);
@@ -713,17 +719,18 @@ void DecodeMarginDialog::save_csv ()
 {
   auto const path = QFileDialog::getSaveFileName (this, tr ("Save results"), directory_, tr ("CSV files (*.csv)"));
   if (path.isEmpty ()) return;
-  QString text {"files,message,added_dB,decodes,trials,mean_SNR,margin_dB,low95_dB,high95_dB,bandwidth_Hz\n"};
+  QString text {"files,message,added_dB,decodes,trials,mean_SNR,margin_dB,low95_dB,high95_dB,bandwidth_Hz,last_sent\n"};
   for (auto const& r : results_)
     {
       for (auto const& l : r.levels)
         {
-          text += QString {"\"%1\",%2,%3,%4,%5,%6,%7,%8,%9,%10\n"}
+          text += QString {"\"%1\",%2,%3,%4,%5,%6,%7,%8,%9,%10,%11\n"}
             .arg (r.files.join (' '), r.expect, QString::number (l.db), QString::number (l.hits)
                   , QString::number (l.trials), l.hits ? QString::number (l.snr, 'f', 1) : QString {}
                   , r.has_margin ? QString::number (r.margin, 'f', 2) : QString {}
                   , r.has_range ? QString::number (r.low, 'f', 2) : QString {})
-            .arg (r.has_range ? QString::number (r.high, 'f', 2) : QString {}, QString::number (r.bandwidth));
+            .arg (r.has_range ? QString::number (r.high, 'f', 2) : QString {}, QString::number (r.bandwidth)
+                  , sent_names ().value (r.progress));
         }
     }
   QSaveFile file {path};
