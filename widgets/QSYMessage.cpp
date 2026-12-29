@@ -3,16 +3,16 @@
 #include <QCloseEvent>
 #include <QDateTime>
 #include "SettingsGroup.hpp"
-#include "Configuration.hpp"
+#include "Radio.hpp"
 #include "QSYMessage.h"
 #include "WindowGeometryGuard.hpp"
 #include "widgets/QSYMessageParser.h"
 #include "ui_QSYMessage.h"
 
-QSYMessage::QSYMessage(const QString& message,const QString& theCall, QSettings * settings, Configuration const * configuration, QWidget *parent) :
+QSYMessage::QSYMessage(const QString& message,const QString& theCall, QSettings * settings, IARURegions::Region region, QWidget *parent) :
   QWidget {parent},
   settings_ {settings},
-  configuration_ {configuration},
+  region_ {region},
   ui(new Ui::QSYMessage),
   receivedMessage(message),receivedCall(theCall)
 {
@@ -62,7 +62,7 @@ void QSYMessage::on_noButton_clicked()
 void QSYMessage::getBandModeFreq()
 {
   QSYMessageParser::Message const message =
-      QSYMessageParser::decode (receivedMessage, configuration_->region ());
+      QSYMessageParser::decode (receivedMessage, region_);
   switch (message.type) {
   case QSYMessageParser::Type::Reply:
     ui->label->setText (message.call + " replied " + message.response);

@@ -4,7 +4,6 @@
 #include <QApplication>
 #include <QIdentityProxyModel>
 #include <QSqlTableModel>
-#include "Configuration.hpp"
 #include "models/Bands.hpp"
 #include "item_delegates/FrequencyDelegate.hpp"
 #include "item_delegates/ForeignKeyDelegate.hpp"
@@ -56,9 +55,9 @@ public:
   Ui::CabrilloLogWindow ui_;
 };
 
-CabrilloLogWindow::CabrilloLogWindow (QSettings * settings, Configuration const * configuration
+CabrilloLogWindow::CabrilloLogWindow (QSettings * settings, QFont const& decoded_text_font
                             , QSqlTableModel * cabrillo_log_model, QWidget * parent)
-  : AbstractLogWindow {"Cabrillo Log Window", settings, configuration, parent}
+  : AbstractLogWindow {"Cabrillo Log Window", settings, decoded_text_font, parent}
   , m_{cabrillo_log_model}
 {
   setWindowTitle (QApplication::applicationName () + " - Cabrillo Log");

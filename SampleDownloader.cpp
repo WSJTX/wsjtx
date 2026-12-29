@@ -1,5 +1,7 @@
 #include "SampleDownloader.hpp"
 
+#include <utility>
+
 #include <QString>
 #include <QSettings>
 #include <QtWidgets>
@@ -22,7 +24,8 @@ class SampleDownloader::impl final
   Q_OBJECT
 
 public:
-  explicit impl (QSettings * settings, Configuration const *, QNetworkAccessManager *, QWidget * parent);
+  explicit impl (QSettings * settings, SaveDirectoryProvider save_directory_provider,
+                 QNetworkAccessManager *, QWidget * parent);
   ~impl () {save_window_state ();}
 
   void refresh ()
@@ -62,9 +65,9 @@ private:
 
 #include "SampleDownloader.moc"
 
-SampleDownloader::SampleDownloader (QSettings * settings, Configuration const * configuration
+SampleDownloader::SampleDownloader (QSettings * settings, SaveDirectoryProvider save_directory_provider
                                     , QNetworkAccessManager * network_manager, QWidget * parent)
-  : m_ {settings, configuration, network_manager, parent}
+  : m_ {settings, std::move (save_directory_provider), network_manager, parent}
 {
 }
 
@@ -78,12 +81,12 @@ void SampleDownloader::show ()
 }
 
 SampleDownloader::impl::impl (QSettings * settings
-                              , Configuration const * configuration
+                              , SaveDirectoryProvider save_directory_provider
                               , QNetworkAccessManager * network_manager
                               , QWidget * parent)
   : QDialog {parent, Qt::Window | Qt::WindowTitleHint | Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint}
   , settings_ {settings}
-  , directory_ {configuration, network_manager}
+  , directory_ {std::move (save_directory_provider), network_manager}
   , button_box_ {QDialogButtonBox::Close, Qt::Vertical}
 {
   setWindowTitle (windowTitle () + ' ' + tr ("Download Samples"));

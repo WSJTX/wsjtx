@@ -630,7 +630,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   ui(new Ui::MainWindow),
   m_config {&m_network_manager, temp_directory, m_settings, this, nullptr, &hamlib_update,
             RX_SAMPLE_RATE * downSampleFactor},
-  m_astroController {m_settings, &m_config},
+  m_astroController {m_settings, {[this] { return m_config.azel_directory (); }, m_config.data_dir ()}},
   m_decoderDataDir {decoder_data_path.isEmpty ()
                     ? m_config.data_dir () : QDir {decoder_data_path}},
   m_logBook {&m_config.history_settings (), m_config.bands (),
@@ -641,7 +641,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_WSPR_band_hopping {m_settings, &m_config, this},
   m_rigErrorMessageBox {MessageBox::Critical, tr ("Rig Control Error")
       , MessageBox::Cancel | MessageBox::Ok | MessageBox::Retry, this},
-  m_logDlg (new LogQSO (program_title (), m_settings, &m_config, &m_logBook, this)),
+  m_logDlg (new LogQSO (program_title (), m_settings, m_config.data_directories (),
+                        m_config.bands (), &m_config.logging_preferences (), &m_logBook, this)),
   m_callRosterModel {std::make_unique<CallRosterModel> ()},
   m_dialFreqRxWSPR {0},
   m_detector {new Detector {RX_SAMPLE_RATE, double(NTMAX), downSampleFactor}},
@@ -783,7 +784,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
         m_config.udp_server_name (), m_config.udp_server_port (),
         m_config.udp_interface_names (), m_config.udp_TTL (),
         this}},
-  m_psk_Reporter {&m_config, QString {"WSJT-X v" + version() + " " + m_revision}.simplified()},
+  m_psk_Reporter {PSKReporter::Options {
+      m_config.psk_reporter_tcpip (),
+      m_config.data_dir ().absoluteFilePath ("eclipse.txt"),
+      QString {"WSJT-X v" + version() + " " + m_revision}.simplified ()}},
   m_manual {&m_network_manager},
   m_block_udp_status_updates {false}
 {
@@ -1299,7 +1303,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (ui->download_samples_action, &QAction::triggered, [this] () {
       if (!m_sampleDownloader)
         {
-          m_sampleDownloader.reset (new SampleDownloader {m_settings, &m_config, &m_network_manager, this});
+          m_sampleDownloader.reset (new SampleDownloader {m_settings, [this] { return m_config.save_directory (); },
+                                                          &m_network_manager, this});
         }
       m_sampleDownloader->show ();
     });
@@ -4088,7 +4093,7 @@ void MainWindow::showQSYMessage(QString message)
         QString const finalMatch = qsy.payload;
         if(the_call == qCall && ui->actionEnable_QSY_Popups->isChecked()) {
           if(m_QSYMessageWidget) m_QSYMessageWidget->write_settings();
-          m_QSYMessageWidget.reset (new QSYMessage(finalMatch, qCall, m_settings, &m_config));
+          m_QSYMessageWidget.reset (new QSYMessage(finalMatch, qCall, m_settings, m_config.region ()));
 
           connect (this, &MainWindow::finished, m_QSYMessageWidget.data (), &QSYMessage::close);
           connect (m_QSYMessageWidget.data (), &QSYMessage::sendReply, this, &MainWindow::reply_tx5,static_cast<Qt::ConnectionType>(Qt::UniqueConnection));
@@ -4111,7 +4116,7 @@ void MainWindow::showQSYMessage(QString message)
       on_stopTxButton_clicked();
       QString qNewMessage = QString("$ ") + qDXCall + yesOrNo;
       if(m_QSYMessageWidget) m_QSYMessageWidget->write_settings();
-      m_QSYMessageWidget.reset (new QSYMessage(qNewMessage, qDXCall, m_settings, &m_config));
+      m_QSYMessageWidget.reset (new QSYMessage(qNewMessage, qDXCall, m_settings, m_config.region ()));
 
       connect (this, &MainWindow::finished, m_QSYMessageWidget.data (), &QSYMessage::close);
       m_QSYMessageWidget->show();
@@ -7033,7 +7038,7 @@ void MainWindow::skedFreq (double freqMHz)
 void MainWindow::on_actionQSYMessage_Creator_triggered()
 {
   if (!m_QSYMessageCreatorWidget) {
-    m_QSYMessageCreatorWidget.reset (new QSYMessageCreator {m_settings, &m_config});
+    m_QSYMessageCreatorWidget.reset (new QSYMessageCreator {m_settings, [this] { return m_config.region (); }});
     // hook up termination signal
     connect (this, &MainWindow::finished, m_QSYMessageCreatorWidget.data (), &QSYMessageCreator::close);
     //connect to signal from QSYMessageCreator
@@ -7052,7 +7057,8 @@ void MainWindow::on_actionQSYMessage_Creator_triggered()
 void MainWindow::on_actionQSY_Monitor_triggered()
 {
   if (!m_qsymonitorWidget) {
-    m_qsymonitorWidget.reset (new QSYMonitor {m_settings, m_config.decoded_text_font (), &m_config});
+    m_qsymonitorWidget.reset (new QSYMonitor {m_settings, m_config.decoded_text_font (),
+                                              [this] { return m_config.region (); }});
     // hook up termination signal
     connect (this, &MainWindow::finished, m_qsymonitorWidget.data (), &QSYMonitor::close);
   }
@@ -7066,7 +7072,9 @@ void MainWindow::on_fox_log_action_triggered()
 {
   if (!m_foxLogWindow)
     {
-      m_foxLogWindow.reset (new FoxLogWindow {m_settings, &m_config, m_logBook.fox_log ()});
+      m_foxLogWindow.reset (new FoxLogWindow {m_settings, m_config.decoded_text_font (),
+                                              m_config.bands (), m_config.writeable_data_dir (),
+                                              m_logBook.fox_log ()});
 
       // Connect signals from fox log window
       connect (this, &MainWindow::finished, m_foxLogWindow.data (), &FoxLogWindow::close);
@@ -7083,7 +7091,8 @@ void MainWindow::on_contest_log_action_triggered()
 {
   if (!m_contestLogWindow)
     {
-      m_contestLogWindow.reset (new CabrilloLogWindow {m_settings, &m_config, m_logBook.contest_log ()->model ()});
+      m_contestLogWindow.reset (new CabrilloLogWindow {m_settings, m_config.decoded_text_font (),
+                                                       m_logBook.contest_log ()->model ()});
 
       // Connect signals from contest log window
       connect (this, &MainWindow::finished, m_contestLogWindow.data (), &CabrilloLogWindow::close);
@@ -14357,7 +14366,7 @@ void MainWindow::on_reset_cabrillo_log_action_triggered ()
 
 void MainWindow::on_actionExport_Cabrillo_log_triggered()
 {
-  if (QDialog::Accepted == ExportCabrillo {m_settings, &m_config, m_logBook.contest_log ()}.exec())
+  if (QDialog::Accepted == ExportCabrillo {m_settings, m_config.writeable_data_dir (), m_logBook.contest_log ()}.exec())
     {
       MessageBox::information_message (this, tr ("Cabrillo Log saved"));
     }

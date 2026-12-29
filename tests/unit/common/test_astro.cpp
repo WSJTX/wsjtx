@@ -45,7 +45,7 @@ void TestAstro::keyboard_navigation ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  AstroController controller {&settings, nullptr};
+  AstroController controller {&settings};
   ToolWindowTestHost host;
   Astro panel {&settings, controller, &host};
   host.checkTabOrder ({"Doppler tracking"});
@@ -82,7 +82,7 @@ void TestAstro::window_visibility_and_position ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  AstroController controller {&settings, nullptr};
+  AstroController controller {&settings};
   Astro window {&settings, controller};
   QVERIFY (window.isWindow ());
   QCOMPARE (window.windowType (), Qt::Dialog);
@@ -119,7 +119,7 @@ void TestAstro::moon_now_agrees_with_the_window ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  AstroController controller {&settings, nullptr};
+  AstroController controller {&settings};
   Astro window {&settings, controller};
   QDateTime const t {QDate {2026, 11, 27}, QTime {12, 30, 0}, Qt::UTC};
 
@@ -167,7 +167,7 @@ void TestAstro::restores_visible_position ()
           auto const saved = screen->availableGeometry ().topLeft () + QPoint {20, 30};
           settings.setValue ("Astro/window/pos", saved);
           settings.setValue ("Astro/DopplerTracking", tracking);
-          AstroController controller {&settings, nullptr};
+          AstroController controller {&settings};
           Astro window {&settings, controller};
           window.findChild<QLabel *> ("text_label")->setText (QString {"UTC: 12:34:56\n"}.repeated (10));
           window.show ();
@@ -191,7 +191,7 @@ void TestAstro::preserves_position_across_available_screens ()
   QPoint saved;
   QRegion available_region;
   {
-    AstroController controller {&settings, nullptr};
+    AstroController controller {&settings};
     Astro window {&settings, controller};
     auto const label = window.findChild<QLabel *> ("text_label");
     auto const tracking = window.findChild<QCheckBox *> ("cbDopplerTracking");
@@ -256,7 +256,7 @@ void TestAstro::preserves_position_across_available_screens ()
     QCOMPARE (settings.value ("Astro/window/pos").toPoint (), saved);
   }
   QCOMPARE (settings.value ("Astro/window/pos").toPoint (), saved);
-  AstroController restored_controller {&settings, nullptr};
+  AstroController restored_controller {&settings};
   Astro restored {&settings, restored_controller};
   restored.findChild<QLabel *> ("text_label")->setText (QString {"UTC: 12:34:56\n"}.repeated (10));
   restored.show ();
@@ -303,7 +303,7 @@ void TestAstro::recovers_unavailable_position ()
   settings.setValue ("Astro/DopplerTracking", tracking);
   QPoint recovered;
   {
-    AstroController controller {&settings, nullptr};
+    AstroController controller {&settings};
     Astro window {&settings, controller};
     window.findChild<QLabel *> ("text_label")->setText (QString {"UTC: 12:34:56\n"}.repeated (25));
     window.show ();
@@ -323,7 +323,7 @@ void TestAstro::recovers_unavailable_position ()
     window.close ();
     QCOMPARE (settings.value ("Astro/window/pos").toPoint (), recovered);
   }
-  AstroController restored_controller {&settings, nullptr};
+  AstroController restored_controller {&settings};
   Astro restored {&settings, restored_controller};
   restored.findChild<QLabel *> ("text_label")->setText (QString {"UTC: 12:34:56\n"}.repeated (25));
   restored.show ();
@@ -336,7 +336,7 @@ void TestAstro::keeps_title_bar_visible_after_layout_growth ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  AstroController controller {&settings, nullptr};
+  AstroController controller {&settings};
   Astro window {&settings, controller};
   window.show ();
   QCoreApplication::processEvents ();
@@ -369,7 +369,7 @@ void TestAstro::preserves_tracking_across_views ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  AstroController controller {&settings, nullptr};
+  AstroController controller {&settings};
   ToolWindowTestHost host;
   auto * parent = embedded ? &host : nullptr;
   QDateTime const t {QDate {2026, 11, 27}, QTime {12, 30}, Qt::UTC};
@@ -438,7 +438,7 @@ void TestAstro::binds_radio_button_state ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  AstroController controller {&settings, nullptr};
+  AstroController controller {&settings};
   Astro view {&settings, controller};
   auto * none = view.findChild<QRadioButton *> ("rbNoDoppler");
   auto * full = view.findChild<QRadioButton *> ("rbFullTrack");
@@ -460,7 +460,7 @@ void TestAstro::binds_radio_button_state ()
   QCOMPARE (tracking_changed.count (), 3);
   controller.set_tracking_selected (true);
   controller.write_settings ();
-  AstroController restarted {&settings, nullptr};
+  AstroController restarted {&settings};
   QVERIFY (!restarted.doppler_tracking ());
   QCOMPARE (restarted.DopplerMethod (), 10);
   restarted.set_shift_enabled (true);
@@ -475,7 +475,7 @@ void TestAstro::round_trips_doppler_settings ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  AstroController controller {&settings, nullptr};
+  AstroController controller {&settings};
   controller.set_tracking_selected (true);
   controller.set_doppler_method (4);
   controller.set_shift_enabled (true);
@@ -492,7 +492,7 @@ void TestAstro::round_trips_doppler_settings ()
   QCOMPARE (settings.value ("Astro/EnableShift").toBool (), true);
 
   QSettings reopened {settings.fileName (), QSettings::IniFormat};
-  AstroController restored {&reopened, nullptr};
+  AstroController restored {&reopened};
   QVERIFY (restored.doppler_tracking ());
   QCOMPARE (restored.DopplerMethod (), 4);
   QCOMPARE (restored.shift_mhz (), -7);
@@ -505,7 +505,7 @@ void TestAstro::computes_doppler_corrections ()
   QTemporaryDir directory;
   QVERIFY (directory.isValid ());
   QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
-  AstroController controller {&settings, nullptr};
+  AstroController controller {&settings};
   QDateTime const t {QDate {2026, 11, 27}, QTime {12, 30}, Qt::UTC};
   auto const update = [&] (QDateTime const& at, bool midpoint, bool auto_tx = false) {
     return controller.astroUpdate (at, "JN68lm", "FN20qi", false, 0., 0., 10368000000ull,

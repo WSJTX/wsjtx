@@ -2,10 +2,11 @@
 #include "WindowGeometryGuard.hpp"
 #include "ui_qsymonitor.h"
 #include "SettingsGroup.hpp"
-#include "Configuration.hpp"
 #include "widgets/QSYMessageParser.h"
 #include "qt_helpers.hpp"
 #include "commons.h"
+#include <utility>
+#include <QFont>
 #include <QSettings>
 #include <QObject>
 #include <QCloseEvent>
@@ -17,10 +18,10 @@
 #include <QMessageBox>
 #include <QStringList>
 
-QSYMonitor::QSYMonitor(QSettings * settings, QFont const& font, Configuration const * configuration, QWidget *parent)
+QSYMonitor::QSYMonitor(QSettings * settings, QFont const& font, RegionProvider region_provider, QWidget *parent)
   : QWidget(parent),
   settings_ {settings},
-  configuration_ {configuration},
+  region_provider_ {std::move (region_provider)},
   ui(new Ui::QSYMonitor)
 {
   ui->setupUi(this);
@@ -101,7 +102,7 @@ void QSYMonitor::createQSYLine(QString value)
 void QSYMonitor::getBandModeFreq(QString theTime, QString theCall, QString value)
 {
   QSYMessageParser::Message const message =
-      QSYMessageParser::decode (value, configuration_->region ());
+      QSYMessageParser::decode (value, region_provider_ ? region_provider_ () : IARURegions::ALL);
   if (message.type != QSYMessageParser::Type::Frequency) return;
 
   int numSpaces1 = 2;

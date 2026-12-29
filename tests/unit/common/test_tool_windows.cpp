@@ -1,14 +1,13 @@
-#include <QNetworkAccessManager>
+#include <QDir>
+#include <QFont>
 #include <QSqlDatabase>
 #include <QSqlError>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <memory>
 
-#include "Configuration.hpp"
-#include "MetaDataRegistry.hpp"
 #include "ToolWindowTestHost.hpp"
+#include "models/Bands.hpp"
 #include "models/CabrilloLog.hpp"
 #include "models/DecodeHighlightingModel.hpp"
 #include "models/FoxLog.hpp"
@@ -27,12 +26,6 @@ class TestToolWindows final : public QObject
   Q_OBJECT
 
 private Q_SLOTS:
-  void initTestCase ()
-  {
-    register_types ();
-    QStandardPaths::setTestModeEnabled (true);
-  }
-
   void geometry_data ()
   {
     QTest::addColumn<QString> ("key");
@@ -59,7 +52,7 @@ private Q_SLOTS:
     else if (name == "qsy-monitor")
       {
         ToolWindowTestHost::checkGeometry (settings, key, [&] (QWidget * parent) {
-          return std::make_unique<QSYMonitor> (&settings, QFont {}, nullptr, parent);
+          return std::make_unique<QSYMonitor> (&settings, QFont {}, QSYMonitor::RegionProvider {}, parent);
         }, true, Qt::Window, {"QSYMonitor/window/pos"});
       }
     else if (name == "colors")
@@ -75,22 +68,22 @@ private Q_SLOTS:
         db.setDatabaseName (":memory:");
         QVERIFY2 (db.open (), qPrintable (db.lastError ().text ()));
         {
-          QNetworkAccessManager network;
-          Configuration config {&network, QDir {dir.path ()}, &settings};
+          Bands bands;
+          QDir const writeable_dir {dir.path ()};
           if (name == "fox-log")
             {
-              FoxLog log {[&config] {
-                return FoxLog::StationIdentity {config.my_callsign (), config.my_grid (), config.opCall ()};
+              FoxLog log {[] {
+                return FoxLog::StationIdentity {QStringLiteral ("K1ABC"), QStringLiteral ("FN42"), QString {}};
               }};
               ToolWindowTestHost::checkGeometry (settings, key, [&] (QWidget * parent) {
-                return std::make_unique<FoxLogWindow> (&settings, &config, &log, parent);
+                return std::make_unique<FoxLogWindow> (&settings, QFont {}, &bands, writeable_dir, &log, parent);
               });
             }
           else
             {
-              CabrilloLog log {config.bands (), [&config] { return config.my_callsign (); }};
+              CabrilloLog log {&bands, [] { return QStringLiteral ("K1ABC"); }};
               ToolWindowTestHost::checkGeometry (settings, key, [&] (QWidget * parent) {
-                return std::make_unique<CabrilloLogWindow> (&settings, &config, log.model (), parent);
+                return std::make_unique<CabrilloLogWindow> (&settings, QFont {}, log.model (), parent);
               });
             }
         }

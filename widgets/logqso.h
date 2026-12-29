@@ -8,7 +8,9 @@
 #include <QScopedPointer>
 #include <QDateTime>
 
+#include "DataDirectories.hpp"
 #include "HelpTextWindow.hpp"
+#include "LoggingPreferences.hpp"
 #include "QsoLogData.hpp"
 #include "Radio.hpp"
 
@@ -16,8 +18,8 @@ namespace Ui {
   class LogQSO;
 }
 
+class Bands;
 class QSettings;
-class Configuration;
 class QByteArray;
 class LogBook;
 
@@ -26,7 +28,8 @@ class LogQSO : public QDialog
   Q_OBJECT
 
 public:
-  explicit LogQSO(QString const& programTitle, QSettings *, Configuration const *, LogBook *, QWidget *parent = 0);
+  explicit LogQSO(QString const& programTitle, QSettings *, DataDirectories const&,
+                  Bands const *, LoggingPreferences const *, LogBook *, QWidget *parent = 0);
   ~LogQSO();
   void initLogQSO(QsoLogData const&);
   void storeSettings () const;
@@ -58,7 +61,9 @@ private:
 
   QScopedPointer<Ui::LogQSO> ui;
   QSettings * m_settings;
-  Configuration const * m_config;
+  DataDirectories m_data_dirs;
+  Bands const * m_bands;
+  LoggingPreferences const * m_logging_preferences;
   LogBook * m_log;
   QString m_txPower;
   QString m_comments;

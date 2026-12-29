@@ -6,11 +6,11 @@
 #include <QDir>
 #include <QSqlTableModel>
 #include <QFileDialog>
+#include <QTextStream>
 
 #include "Theme.hpp"
 
 #include "SettingsGroup.hpp"
-#include "Configuration.hpp"
 #include "MessageBox.hpp"
 #include "models/Bands.hpp"
 #include "models/FoxLog.hpp"
@@ -26,19 +26,21 @@
 class FoxLogWindow::impl final
 {
 public:
-  explicit impl (FoxLog * log)
-    : log_ {log}
+  explicit impl (QDir const& writeable_data_dir, FoxLog * log)
+    : writeable_data_dir_ {writeable_data_dir}
+    , log_ {log}
   {
   }
 
+  QDir writeable_data_dir_;
   FoxLog * log_;
   Ui::FoxLogWindow ui_;
 };
 
-FoxLogWindow::FoxLogWindow (QSettings * settings, Configuration const * configuration
-                            , FoxLog * fox_log, QWidget * parent)
-  : AbstractLogWindow {"Fox Log Window", settings, configuration, parent}
-  , m_ {fox_log}
+FoxLogWindow::FoxLogWindow (QSettings * settings, QFont const& decoded_text_font, Bands const * bands
+                            , QDir const& writeable_data_dir, FoxLog * fox_log, QWidget * parent)
+  : AbstractLogWindow {"Fox Log Window", settings, decoded_text_font, parent}
+  , m_ {writeable_data_dir, fox_log}
 {
   setWindowTitle (QApplication::applicationName () + " - Fox Log");
   m_->ui_.setupUi (this);
@@ -48,7 +50,7 @@ FoxLogWindow::FoxLogWindow (QSettings * settings, Configuration const * configur
   m_->ui_.log_table_view->setItemDelegateForColumn (1, new SQLiteDateTimeDelegate {this});
   m_->ui_.log_table_view->setItemDelegateForColumn (2, new CallsignDelegate {this});
   m_->ui_.log_table_view->setItemDelegateForColumn (3, new MaidenheadLocatorDelegate {this});
-  m_->ui_.log_table_view->setItemDelegateForColumn (6, new ForeignKeyDelegate {configuration->bands (), 0, this});
+  m_->ui_.log_table_view->setItemDelegateForColumn (6, new ForeignKeyDelegate {bands, 0, this});
   m_->ui_.log_table_view->horizontalHeader ()->moveSection (6, 1); // move band to first column
   m_->ui_.rate_label->setText ("");
   m_->ui_.queued_label->setNum (0);
@@ -57,10 +59,10 @@ FoxLogWindow::FoxLogWindow (QSettings * settings, Configuration const * configur
   // actions
   auto export_action = new QAction {tr ("&Export ADIF ..."), m_->ui_.log_table_view};
   m_->ui_.log_table_view->insertAction (nullptr, export_action);
-  connect (export_action, &QAction::triggered, [this, configuration] (bool /*checked*/) {
+  connect (export_action, &QAction::triggered, [this] (bool /*checked*/) {
       auto file_name = QFileDialog::getSaveFileName (this
                                                      , tr ("Export ADIF Log File")
-                                                     , configuration->writeable_data_dir ().absolutePath ()
+                                                     , m_->writeable_data_dir_.absolutePath ()
                                                      , tr ("ADIF Log (*.adi)"), nullptr, Theme::fileDialogOptions ());
       if (file_name.size () && m_->log_)
         {
@@ -82,13 +84,13 @@ FoxLogWindow::FoxLogWindow (QSettings * settings, Configuration const * configur
 
   auto reset_action = new QAction {tr ("&Reset ..."), m_->ui_.log_table_view};
   m_->ui_.log_table_view->insertAction (nullptr, reset_action);
-  connect (reset_action, &QAction::triggered, [this, configuration] (bool /*checked*/) {
+  connect (reset_action, &QAction::triggered, [this] (bool /*checked*/) {
       if (MessageBox::Yes == MessageBox::query_message( this
                                                         , tr ("Confirm Reset")
                                                         , tr ("Are you sure you want to erase file FoxQSO.txt "
                                                               "and start a new Fox log?")))
         {
-          QFile f{configuration->writeable_data_dir ().absoluteFilePath ("FoxQSO.txt")};
+          QFile f{m_->writeable_data_dir_.absoluteFilePath ("FoxQSO.txt")};
           f.remove ();
           Q_EMIT reset_log_model ();
         }

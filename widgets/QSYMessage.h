@@ -5,8 +5,9 @@
 #include <QWidget>
 #include <QCloseEvent>
 
+#include "models/IARURegions.hpp"
+
 class QSettings;
-class Configuration;
 namespace Ui {
   class QSYMessage;
 }
@@ -18,7 +19,7 @@ class QSYMessage
 
 
 public:
-  explicit QSYMessage(const QString& message, const QString& theCall, QSettings * settings, Configuration const *, QWidget * parent = 0);
+  explicit QSYMessage(const QString& message, const QString& theCall, QSettings * settings, IARURegions::Region region, QWidget * parent = 0);
   ~QSYMessage();
   void getBandModeFreq();
  
@@ -33,7 +34,7 @@ signals:
 
 private:
   QSettings * settings_;
-  Configuration const * configuration_;
+  IARURegions::Region region_;
   Ui::QSYMessage *ui;
   QString receivedMessage;
   QString receivedCall;

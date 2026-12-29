@@ -219,7 +219,6 @@ set (wsjtx_CXXSRCS
   Audio/AudioOutputSink.hpp
   DecoderOutputFramer.cpp
   Network/PSKReporter.cpp
-  Network/PSKReporterConfiguration.cpp
   Network/PSKReporterIPFIX.cpp
   Network/HeardByMqtt.cpp
   Network/LiveCQSpots.cpp
