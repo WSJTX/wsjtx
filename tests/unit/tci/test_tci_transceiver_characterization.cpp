@@ -3923,15 +3923,16 @@ private slots:
           keyed_at_split_off->append (*keyed);
         if (verb != QStringLiteral ("trx")) return false;
         *keyed = args.value (1) == QStringLiteral ("true");
-        if (*keyed && !confirmed) QTimer::singleShot (0, rig, [rig] {rig->stop ();});
-        return !confirmed;
+        if (*keyed)
+          QTimer::singleShot (0, rig, [rig, confirmed] {
+            // Read the confirmation here, not through the socket: stop () deletes the socket, which must
+            // not happen inside one of its signals.
+            if (confirmed)
+              static_cast<TCITransceiver *> (rig)->onMessageReceived (QStringLiteral ("trx:0,true;"));
+            rig->stop ();
+          });
+        return true;
       });
-    // Connected after the transceiver's own slot, so it has read the confirmation but not acted on it.
-    if (confirmed)
-      connect (static_cast<TCITransceiver *> (rig)->commander_, &QWebSocket::textMessageReceived, rig,
-               [rig] (QString const& text) {
-                 if (text.startsWith (QStringLiteral ("trx:0,true"))) rig->stop ();
-               });
     state.ptt (true);
     harness.set (state, 3);
     QVERIFY2 (harness.server ().wait_for ([&] {return harness.server ().client_disconnected ();}, 5000),
