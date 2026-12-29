@@ -126,7 +126,9 @@ program wsprcode
      write(*,'(a)') 'Invalid WSPR message'
      stop 1
   endif
-  write(*,1002) data0(1:7),data0(1:6),data0(7)/64
+  id7=data0(7)
+  if(id7.lt.0) id7=id7+256
+  write(*,1002) data0(1:7),data0(1:6),id7/64
 1002 format(/'Source-encoded message, 50 bits:'/'Hex:    ',7z3.2/    &
           'Binary: ',6b9.8,b3.2)
 
