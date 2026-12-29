@@ -1340,6 +1340,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
            });
   connect (bandActivityDisplay (), &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnCall2);
   connect (rxFrequencyDisplay (), &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnCall);
+  for (auto * display : {bandActivityDisplay (), rxFrequencyDisplay ()})
+    connect (display, &DisplayText::selectStationWithoutTx, this, &MainWindow::selectStationWithoutTx);
   connect (ui->dxCallEntry, &QLineEdit::textEdited, this, [this] {
     cancelAutomaticCQSelection ();
     setBestSPArmed (false);
@@ -9462,6 +9464,7 @@ void MainWindow::callSandP2(int n, bool doubleClick)
     m_bDoubleClicked=true;
     m_txFirst=true;
     setDXInfo(m_deCall, m_deGrid);
+    releaseNoTxSelection ();
     ui->txFirstCheckBox->setChecked(m_txFirst);
     genStdMsgs("-22");
     setTxMsg(3);
@@ -9517,6 +9520,7 @@ void MainWindow::callSandP2(int n, bool doubleClick)
     if(w[3].right(1)=="F") ui->sbSubmode->setValue(5);
     m_bDoubleClicked=true;
     setDXInfo(m_deCall, m_deGrid);
+    releaseNoTxSelection ();
     genStdMsgs(w[3]);
     setTxMsg(1);
     ui->txFirstCheckBox->setChecked(m_txFirst);
@@ -9558,6 +9562,7 @@ void MainWindow::applyQ65StationSelection (Q65StationSelection const& selection)
 
   m_bDoubleClicked=true;
   setDXInfo(m_deCall, m_deGrid);
+  releaseNoTxSelection ();
   ui->rptSpinBox->setValue(selection.report.toInt());
   genStdMsgs(selection.report);
   setTxMsg(1);
@@ -10135,9 +10140,19 @@ void MainWindow::readFromStdout()                             //readFromStdout
       postDecode (true, decodedtext.string ());
 
       if(m_mode=="FT8" and SpecOp::HOUND==m_specOp) {
-        auto const houndPlan = DecodedMessageReaction::planHoundReply(
+        auto houndPlan = DecodedMessageReaction::planHoundReply(
           decodedtext0, qsoReactionSnapshot(Qt::NoModifier, DecodedMessageReaction::SelectionOrigin::Synthetic));
         if (houndPlan.disposition == DecodedMessageReaction::ReactionDisposition::IgnoreDecode) return;
+        if (m_dxSelectedWithoutTx) {
+          // Keep Fox RR73/ack logging intact while suppressing automatic Hound replies and Tx.
+          using Kind = DecodedMessageReaction::QsoReactionEffect::Kind;
+          auto& effects = houndPlan.effects;
+          effects.erase (std::remove_if (effects.begin (), effects.end (), [] (auto const& effect) {
+            return effect.kind == Kind::PrepareHoundReply
+              || effect.kind == Kind::ProcessSyntheticMessageNow
+              || (effect.kind == Kind::SetAutoEnabled && effect.boolValue);
+          }), effects.end ());
+        }
         applyQsoReactionPlan(houndPlan, decodedtext0);
       }
 
@@ -12098,6 +12113,90 @@ void MainWindow::on_txb5_doubleClicked()
 }
 
 
+void MainWindow::selectStationWithoutTx (QString const& call, QString const& grid, QString const& mode,
+                                         int frequency, int snr, unsigned timeSeconds)
+{
+  if (mode != m_mode || call.isEmpty ()
+      || m_mode == "WSPR" || m_mode == "FST4W" || m_mode == "Echo"
+      || m_mode == "FreqCal" || m_mode == "JTTY")
+    return;
+  // A decode can arrive or Tx can start while the context menu is open.
+  if (m_auto || ui->autoButton->isChecked () || m_tune || iqTxKeyed () || m_tx_when_ready
+      || ptt1Timer.isActive () || TxAgainTimer.isActive () || m_networkTxDrainPending)
+    {
+      showStatusMessage (tr ("Stop transmitting and disable Tx before selecting a station."));
+      return;
+    }
+  if (SpecOp::HOUND == m_specOp && timeSeconds % 30 != 0)
+    {
+      showStatusMessage (tr ("Hound: select a Fox at :00 or :30."));
+      return;
+    }
+  bool updateTxFirst = false;
+  bool txFirst = m_txFirst;
+  if (operatingControl (ModeUiControl::TxFirst) && m_TRperiod > 0.0)
+    {
+      int const nmod = std::fmod (double (timeSeconds), 2.0 * m_TRperiod);
+      bool const oppositeTxFirst = nmod != 0;
+      if (!(m_tx_first_user_enabled && m_tx_first_mode_enabled))
+        {
+          if (oppositeTxFirst != ui->txFirstCheckBox->isChecked ())
+            {
+              showStatusMessage (tr ("Tx even/1st is locked to this station's period."));
+              return;
+            }
+        }
+      else
+        {
+          txFirst = oppositeTxFirst;
+          if (m_specOp == SpecOp::HOUND) txFirst = false;
+          if (m_specOp == SpecOp::FOX) txFirst = true;
+          updateTxFirst = true;
+        }
+    }
+
+  // A double-click can advance the exchange, queue a Hound or request Quick Call.
+  QScopedValueRollback<bool> no_tx {m_suppressTxEnable, true};
+  setBestSPArmed (false);
+  disarmWaitAndCall ();
+  if (updateTxFirst)
+    {
+      m_txFirst = txFirst;
+      ui->txFirstCheckBox->setChecked (m_txFirst);
+    }
+  auto const currentGrid = call == m_hisCall ? ui->dxGridEntry->text () : QString {};
+  auto resolvedGrid = grid.isEmpty () ? m_decodedGridHistory.lookup (call, currentGrid) : grid;
+  if (!currentGrid.isEmpty () && !resolvedGrid.isEmpty ()
+      && currentGrid.size () > resolvedGrid.size ()
+      && currentGrid.startsWith (resolvedGrid, Qt::CaseInsensitive))
+    resolvedGrid = currentGrid;
+  {
+    QScopedValueRollback<bool> selection {m_bDoubleClicked, true};
+    setDXInfo (call, resolvedGrid);
+  }
+  lookup ();
+  m_hisGrid = ui->dxGridEntry->text ();
+  if ((isSuperHoundOperation () || m_superHoundFoxSelection == SuperHoundFoxSelection::AwaitingDecode)
+      && !m_hisCall.isEmpty ())
+    m_superHoundFoxSelection = SuperHoundFoxSelection::Decoded;
+  // Wait & Reply and Hound can otherwise enable Tx on a later decode from this station.
+  m_dxSelectedWithoutTx = true;
+  m_maxPoints = -1;
+  if (ui->RxFreqSpinBox->isEnabled () && m_mode != "MSK144")
+    ui->RxFreqSpinBox->setValue (frequency);
+  ui->rptSpinBox->setValue (snr);
+  genStdMsgsForSelection (QString::number (ui->rptSpinBox->value ()));
+  selectTxNextMessage (ui->tx1->isEnabled () ? 1 : 2);
+  check_button_color ();
+}
+
+void MainWindow::releaseNoTxSelection ()
+{
+  if (!m_dxSelectedWithoutTx) return;
+  m_dxSelectedWithoutTx = false;
+  check_button_color ();
+}
+
 void MainWindow::doubleClickOnCall2(QString const& line, QString const& word,
                                     Qt::KeyboardModifiers modifiers,
                                     QString const& clicked_token)
@@ -12206,9 +12305,11 @@ void MainWindow::handleDecodeSelection(
     QScopedValueRollback<bool> selectionContext {m_bDoubleClicked};
     m_bDoubleClicked = true;
     m_hisCall0 = m_hisCall;
+    bool const altOnly = SpecOp::FOX != m_specOp && modifiers == Qt::AltModifier;
+    QScopedValueRollback<bool> suppressTx {m_suppressTxEnable, m_suppressTxEnable || altOnly};
     processMessage (message, modifiers, selection_origin);
     // pressing ALT while double-clicking on a call only adds the callsign to DX Call Box
-    if(SpecOp::FOX!=m_specOp && modifiers==Qt::AltModifier) {
+    if(altOnly) {
         m_bDoubleClicked = false;
         if (m_auto) auto_tx_mode (false);
     }
@@ -12618,7 +12719,15 @@ void MainWindow::processMessage(DecodedText const& message, Qt::KeyboardModifier
                                 DecodedMessageReaction::SelectionOrigin selection_origin)
 {
   auto const snapshot = qsoReactionSnapshot(modifiers, selection_origin);
-  applyQsoReactionPlan(DecodedMessageReaction::planProcessMessage(message, snapshot), message);
+  auto const plan = DecodedMessageReaction::planProcessMessage(message, snapshot);
+  applyQsoReactionPlan(plan, message);
+  if (plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted
+      && !m_suppressTxEnable && modifiers != Qt::AltModifier
+      && (selection_origin == DecodedMessageReaction::SelectionOrigin::ManualLeftPane
+          || selection_origin == DecodedMessageReaction::SelectionOrigin::ManualRightPane)
+      && !m_hisCall.isEmpty ()
+      && Radio::base_callsign (message.fields ().sender) == Radio::base_callsign (m_hisCall))
+    releaseNoTxSelection ();
 }
 
 void MainWindow::processSyntheticMessage(DecodedText const& message)
@@ -13490,6 +13599,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
 
 void MainWindow::on_dxCallEntry_textChanged (QString const& call)
 {
+  m_dxSelectedWithoutTx = false;
   if (m_qsoCompletion && call != m_qsoCompletion->call) endQsoRepeat (QsoRepeatEnd::Superseded);
   m_q65PileupCopiedLastRxCall.clear();
   clearCwQsoFields ();   // a different station: a new report and a new name
@@ -16261,6 +16371,9 @@ void MainWindow::replyToCQ (QTime time, qint32 snr, float delta_time, quint32 de
                  << " low confidence: " << low_confidence << " modifiers: " << unsigned (modifiers));
     }
   auto const accepted = applyQsoReactionPlan (plan, message);
+  if (reacted && accepted && kbmod != Qt::AltModifier && !m_hisCall.isEmpty ()
+      && Radio::base_callsign (message.fields ().sender) == Radio::base_callsign (m_hisCall))
+    releaseNoTxSelection ();
   tx_watchdog (false);
   if (reacted && accepted) notifyAcceptedUdpRequest ();
 }
@@ -19092,7 +19205,7 @@ void MainWindow::check_button_color()
       m_config.NCCC_Sprint()
     };
     auto const waitAndCallEligible = wait_and_call_arming_eligible (waitContext);
-    auto const enableTxWarning = enable_tx_warning (waitContext);
+    auto const enableTxWarning = m_dxSelectedWithoutTx ? EnableTxWarning::NONE : enable_tx_warning (waitContext);
     auto expiredContext = [this] (std::optional<WaitRetryContext> const& attempt) {
       return attempt && (!isWaitStation (attempt->call)
         || attempt->mode != m_mode || attempt->band != nominalRxBand () || attempt->period != m_TRperiod);
@@ -19658,6 +19771,7 @@ MainWindow::WaitReaction MainWindow::processWaitReplyCall(
 bool MainWindow::waitDecodeEligible (DecodedMessageReaction::WaitDecodeSource source, QString const& mode,
                                     SpecialOperatingActivity activity) const
 {
+  if (m_dxSelectedWithoutTx) return false;
   bool const waitFeaturesEnabled = m_config.Wait_features_enabled();
   WaitFeatureContext const waitContext {
     mode,

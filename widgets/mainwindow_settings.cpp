@@ -55,6 +55,10 @@ void MainWindow::writeSettings()
   m_settings->setValue("TxFirst",m_txFirst);
   m_settings->setValue("DXcall",ui->dxCallEntry->text());
   m_settings->setValue("DXgrid",ui->dxGridEntry->text());
+  if (m_dxSelectedWithoutTx)
+    m_settings->setValue ("DXcallWithoutTx", ui->dxCallEntry->text ());
+  else
+    m_settings->remove ("DXcallWithoutTx");
   m_settings->setValue("AstroDisplayed", ui->actionAstronomical_data->isChecked ());
   m_settings->setValue("MsgAvgDisplayed", m_msgAvgWidget && m_msgAvgWidget->isVisible ());
   m_settings->setValue("FoxLogDisplayed", !m_foxLogDock->isClosed ());
@@ -326,6 +330,7 @@ void MainWindow::readSettings()
   m_settings->beginGroup ("MainWindow");
   setDXInfo(m_settings->value ("DXcall", QString {}).toString (),
            m_settings->value ("DXgrid", QString {}).toString ());
+  m_dxSelectedWithoutTx = !m_hisCall.isEmpty () && m_settings->value ("DXcallWithoutTx").toString () == m_hisCall;
   m_path = m_settings->value("MRUdir", m_config.save_directory ().absolutePath ()).toString ();
   m_txFirst = m_settings->value("TxFirst",false).toBool();
   auto displayAstro = m_settings->value ("AstroDisplayed", false).toBool ();

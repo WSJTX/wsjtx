@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
@@ -39,6 +40,7 @@
 #include "Decoder/decodedtext.h"
 #include "logbook/logbook.h"
 #include "models/DecodeHighlightingModel.hpp"
+#include "tests/ContextMenuTestSupport.hpp"
 #include "widgets/JttyMessages.hpp"
 #include "widgets/DecodeHighlightingListView.hpp"
 #include "widgets/DecodePane.hpp"
@@ -416,6 +418,115 @@ private slots:
       QCOMPARE (formatAt (bracketBlock, bracketCallStart + i).background (), QBrush {Qt::cyan});
   }
 
+  void decodeMenuUsesClickedSenderAndCleanPayload ()
+  {
+    createConfiguration (false);
+    LogBook logbook {&configuration_->history_settings ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    display.resize (800, 300);
+    display.show ();
+    display.insertText ("selected text");
+    auto const standard = ContextMenuTest::open (display, positionWithin (display, "selected"));
+    QVERIFY (standard.contains ("&Erase"));
+    QVERIFY (standard.join (' ').remove ('&').contains ("Copy"));
+    QVERIFY (standard.join (' ').remove ('&').contains ("Select All"));
+
+    DecodedText const cq {"060515 -10  0.3  815 ~  CQ K1ABC FN42"};
+    DecodedText const directed {"060530 -12  0.1 1420 ~  W9XYZ G3BBB -05"};
+    auto const facts = classifyDecode (cq, "FT8", "20m", logbook);
+    QVERIFY (display.displayDecodedText (cq, "W1AAA", "FT8", true, logbook, "20m", false, false,
+                                         false, 0, false, -99, "123 km", false, &facts));
+    QVERIFY (display.displayDecodedText (directed, "W1AAA", "FT8", false, logbook));
+    display.setTextCursor (display.document ()->find ("selected text"));
+    auto const point = positionWithin (display, "CQ");
+    QStringList const actions {"Select K1ABC (no Tx)", "", "Copy Callsign", "Copy Grid", "Copy Message", ""};
+    QCOMPARE (ContextMenuTest::open (display, point), actions + standard);
+    auto * clipboard = QApplication::clipboard ();
+    QVERIFY (clipboard);
+    ContextMenuTest::open (display, point, "Copy Callsign");
+    QCOMPARE (clipboard->text (), QString {"K1ABC"});
+    ContextMenuTest::open (display, point, "Copy Grid");
+    QCOMPARE (clipboard->text (), QString {"FN42"});
+    ContextMenuTest::open (display, point, "Copy Message");
+    QCOMPARE (clipboard->text (), QString {"CQ K1ABC FN42"});
+    QCOMPARE (display.textCursor ().selectedText (), QString {"selected text"});
+
+    auto const destination = positionWithin (display, "W9XYZ");
+    QStringList const noGrid {"Select G3BBB (no Tx)", "", "Copy Callsign", "Copy Message", ""};
+    QCOMPARE (ContextMenuTest::open (display, destination, "Copy Callsign"), noGrid + standard);
+    QCOMPARE (clipboard->text (), QString {"G3BBB"});
+    display.setTextCursor (display.document ()->find ("K1ABC"));
+    QCOMPARE (ContextMenuTest::open (display, destination, {}, {}, QContextMenuEvent::Keyboard), actions + standard);
+  }
+
+  void decodeMenuSurvivesRowReplacement ()
+  {
+    createConfiguration (false);
+    LogBook logbook {&configuration_->history_settings ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    display.resize (800, 300);
+    display.show ();
+    QSignalSpy selections {&display, &DisplayText::selectStationWithoutTx};
+    DecodedText const original {"060515 -10  0.3  815 ~  W9XYZ K1ABC FN42"};
+    DecodedText const replacement {"060530 -12  0.1 1420 ~  CQ G3BBB IO91"};
+    QVERIFY (display.displayDecodedText (original, "W1AAA", "FT8", false, logbook));
+    display.insertText ("earlier\n", {}, {}, {}, {}, QTextCursor::Start);
+    ContextMenuTest::open (display, positionWithin (display, "W9XYZ"), "Select K1ABC (no Tx)", [&] {
+      display.clear ();
+      QVERIFY (display.displayDecodedText (replacement, "W1AAA", "FT8", false, logbook));
+    });
+    QCOMPARE (selections.count (), 1);
+    QCOMPARE (selections.first (), QVariantList ({"K1ABC", "FN42", "FT8", 815, -10, original.timeInSeconds ()}));
+    display.document ()->setMaximumBlockCount (1);
+    ContextMenuTest::open (display, positionWithin (display, "G3BBB"), "Copy Message", [&] {
+      QVERIFY (display.displayDecodedText (original, "W1AAA", "FT8", false, logbook));
+    });
+    QCOMPARE (display.toPlainText (), original.string ());
+    QCOMPARE (QApplication::clipboard ()->text (), QString {"CQ G3BBB IO91"});
+    QCOMPARE (selections.count (), 1);
+
+    auto * transient = new DisplayText;
+    transient->set_configuration (configuration_.get ());
+    transient->resize (800, 300);
+    transient->show ();
+    QVERIFY (transient->displayDecodedText (original, "W1AAA", "FT8", false, logbook));
+    auto const labels = ContextMenuTest::open (*transient, positionWithin (*transient, "K1ABC"), {}, [&] {
+      delete transient;
+      transient = nullptr;
+    });
+    QVERIFY (labels.contains ("Select K1ABC (no Tx)"));
+  }
+
+  void decodeMenuOmitsStationActionsOutsideReceivedRows ()
+  {
+    createConfiguration (false);
+    LogBook logbook {&configuration_->history_settings ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    display.resize (800, 400);
+    display.show ();
+    auto const standard = ContextMenuTest::open (display, {20, 20});
+    QVERIFY (standard.contains ("&Erase"));
+    DecodedText const decoded {"060515 -10  0.3  815 ~  CQ K1ABC FN42"};
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook));
+    display.insertText ("prefix ", {}, {}, {}, {}, QTextCursor::Start);
+    display.insertText (decoded.string ());
+    display.insertLineSpacer ("----- 20m -----");
+    display.displayTransmittedText ("CQ W1AAA FN31", "FT8", 1500, false, 15, false);
+    for (auto const * line : {".", "999999 -10  0.3  815 ~  CQ K1ABC FN42",
+                             "060515  Tx      815 ~  CQ K1ABC FN42", "060515 -10  0.3  815 ~  CQ ... FN42"})
+      QVERIFY (display.displayDecodedText (DecodedText {line}, "W1AAA", "FT8", false, logbook));
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook));
+    for (auto block = display.document ()->begin (); block != display.document ()->lastBlock (); block = block.next ())
+      QCOMPARE (ContextMenuTest::open (display, display.cursorRect (QTextCursor {block}).center ()), standard);
+    auto const last = display.cursorRect (QTextCursor {display.document ()->lastBlock ()}).center ();
+    QVERIFY (ContextMenuTest::open (display, last).contains ("Copy Callsign"));
+    QCOMPARE (ContextMenuTest::open (display, {last.x (), display.viewport ()->height () - 2}), standard);
+    QCOMPARE (ContextMenuTest::open (display, {display.viewport ()->width () - 2, last.y ()}), standard);
+  }
+
   void decodeSpanHighlightSurvivesPrependAndPreservesRowColors ()
   {
     Theme theme {*qApp};
@@ -502,6 +613,9 @@ private slots:
       0, 1, QDateTime {}, 0.0, 1500, "CQ TEST DE W1AW", -10, false, {}, {}, {}};
     QVERIFY (!jtty.render (*display.document (), presentation, {}, display.contentFont ()).isNull ());
     QVERIFY (display.toPlainText ().contains ("CQ TEST DE W1AW"));
+    auto const menu = ContextMenuTest::open (display, positionWithin (display, "W1AW"));
+    QVERIFY (menu.contains ("&Erase"));
+    QVERIFY (!menu.contains ("Copy Callsign"));
 
     DecodedText const decoded {"060522 -10  0.3  815 ~  CQ K1ABC FN42"};
     QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));

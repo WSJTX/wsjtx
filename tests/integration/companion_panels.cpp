@@ -9,6 +9,8 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QSettings>
 #include <QScrollBar>
@@ -24,8 +26,10 @@
 #include "DockWidget.h"
 #include "DockWidgetTab.h"
 #include "FloatingDockContainer.h"
+#include "DecodedMessageReaction.hpp"
 #include "MultiSettings.hpp"
 #include "SettingsBackup.hpp"
+#include "tests/ContextMenuTestSupport.hpp"
 #include "widgets/CabrilloLogWindow.hpp"
 #include "widgets/DockWorkspace.hpp"
 #include "widgets/FoxLogWindow.hpp"
@@ -44,6 +48,7 @@ QString MainWindow::checkCompanionPanelsTest ()
   auto * right = rxFrequencyDisplay ();
   auto * leftDocument = left->document ();
   auto * rightDocument = right->document ();
+  auto const source = DecodedMessageReaction::WaitDecodeSource::SlowDecoder;
   auto * manager = m_dockWorkspace->manager ();
 
   if (m_multi_settings->configuration_name () == "Restored")
@@ -240,10 +245,125 @@ QString MainWindow::checkCompanionPanelsTest ()
       if (m_QSOText.isEmpty ()) return "Erasing Band Activity cleared the QSO text.";
       right->erase ();
       if (!m_QSOText.isEmpty ()) return "Erasing Rx Frequency retained the QSO text.";
+
+      if (!m_config.quick_call () || !m_config.Wait_features_enabled () || m_mode != "FT8")
+        return "Expected FT8 with Quick Call and Wait features enabled.";
+      ui->txFirstCheckBox->setChecked (true);
+      bool enabledTx = false;
+      QObject selectionChecks;
+      connect (ui->autoButton, &QPushButton::toggled, &selectionChecks, [&] (bool on) { enabledTx |= on; });
+      for (auto * pane : {left, right})
+        {
+          DecodedText const decode {pane == left ? "120000 -10  0.3  815 ~  CQ K1ABC FN42"
+                                                : "120015 -12  0.1 1420 ~  W9XYZ G3BBB IO91"};
+          bool const expectedTxFirst = pane == right;
+          if (!pane->displayDecodedText (decode, m_config.my_callsign (), m_mode, false, m_logBook))
+            return "Could not display a station for selection.";
+          auto const& call = decode.fields ().sender;
+          auto const point = pane->cursorRect (pane->document ()->find (call)).center ();
+          auto const select = DisplayText::tr ("Select %1 (no Tx)").arg (call);
+          if (pane == right)
+            {
+              QScopedValueRollback<bool> pending {m_tx_when_ready, true};
+              if (!ContextMenuTest::open (*pane, point, select).contains (select)
+                  || ui->dxCallEntry->text () != "K1ABC" || ui->RxFreqSpinBox->value () != 815
+                  || m_txFirst || ui->txFirstCheckBox->isChecked ())
+                return "Selection retargeted a pending transmission.";
+            }
+          ContextMenuTest::open (*pane, point, select);
+          if (ui->dxCallEntry->text () != call || ui->dxGridEntry->text () != decode.fields ().grid
+              || ui->RxFreqSpinBox->value () != decode.frequencyOffset ()
+              || m_txFirst != expectedTxFirst || ui->txFirstCheckBox->isChecked () != expectedTxFirst
+              || m_ntx != (ui->tx1->isEnabled () ? 1 : 2)
+              || !ui->tx1->text ().startsWith (call + " ") || !ui->tx2->text ().endsWith (decode.report ()))
+            return "Selecting " + call + " did not set the DX fields, Tx period, Rx frequency and standard messages.";
+          DecodedText const reply {"120030 -08  0.1 1420 ~  W1AAA " + call + " -03"};
+          if (DecodedMessageReaction::planWaitReplyCall (reply, qsoReactionSnapshot (), source).disposition
+              != WaitReaction::Reacted)
+            return "The reply would not normally trigger Wait & Reply.";
+          if (processWaitReplyCall (reply, source) != WaitReaction::NoReaction
+              || enabledTx || m_auto || ui->autoButton->isChecked () || m_tx_when_ready
+              || ptt1Timer.isActive () || TxAgainTimer.isActive () || iqTxKeyed ())
+            return "Selecting " + call + " enabled or started Tx with Quick Call on.";
+        }
       ui->cbMenus->setChecked (false);
       layout ();
       auto const docked = size ();
       writeSettings ();
+      if (m_settings->value ("MainWindow/DXcallWithoutTx").toString () != "G3BBB")
+        return "Saving the DX call lost its no-Tx selection.";
+      // Double-clicking an own-Tx row or Alt+double-clicking with Quick Call on must keep no-Tx intact.
+      doubleClickOnCall2 ("120020  Tx     1420 ~  G3BBB W1AAA -10", {}, Qt::NoModifier, {});
+      if (waitDecodeEligible (source, m_mode, m_specOp))
+        return "Double-clicking an own-Tx row cleared the no-Tx guard.";
+      doubleClickOnCall2 ("120015 -12  0.1 1420 ~  W9XYZ G3BBB IO91", {}, Qt::AltModifier, {});
+      if (enabledTx || waitDecodeEligible (source, m_mode, m_specOp))
+        return "Alt+double-clicking with Quick Call enabled cleared the no-Tx guard.";
+      // Preserving a 6-character grid when re-selecting a 4-character decode for the same station.
+      ui->dxGridEntry->setText ("IO91AB");
+      selectStationWithoutTx ("G3BBB", "IO91", m_mode, 1420, -12, 43215U);
+      if (ui->dxGridEntry->text () != "IO91AB")
+        return QString {"Selecting a 4-character decode overwrote a matching 6-character grid (call=%1 hisCall=%2 grid=%3)."}
+          .arg (ui->dxCallEntry->text (), m_hisCall, ui->dxGridEntry->text ());
+      {
+        // Locking Tx even/1st must refuse same-period selections without changing the checkbox.
+        auto const restoreTxFirst = qScopeGuard ([this] { updateTxFirstEnabledState (); });
+        QScopedValueRollback<bool> userEnabled {m_tx_first_user_enabled, false};
+        updateTxFirstEnabledState ();
+        selectStationWithoutTx ("K1ABC", "FN42", m_mode, 815, -10, 43200U);
+        if (ui->dxCallEntry->text () != "G3BBB" || ui->RxFreqSpinBox->value () != 1420
+            || !m_txFirst || !ui->txFirstCheckBox->isChecked ())
+          return "Selecting a same-period station overrode a locked Tx even/1st period.";
+        selectStationWithoutTx ("K1ABC", "FN42", m_mode, 815, -10, 43215U);
+        if (ui->dxCallEntry->text () != "K1ABC" || !m_txFirst || !ui->txFirstCheckBox->isChecked ())
+          return "Selecting an opposite-period station failed while Tx even/1st was locked.";
+        selectStationWithoutTx ("G3BBB", "IO91", m_mode, 1420, -12, 43215U);
+      }
+      {
+        // Double-clicking the same callsign without enabling Tx must still release the no-Tx guard.
+        QScopedValueRollback<bool> tuning {m_tune, true};
+        doubleClickOnCall2 ("120015 -12  0.1 1420 ~  W9XYZ G3BBB IO91", {}, Qt::NoModifier, {});
+      }
+      if (ui->dxCallEntry->text () != "G3BBB" || !waitDecodeEligible (source, m_mode, m_specOp))
+        return "Double-clicking the same station did not restore Wait & Reply.";
+      selectStationWithoutTx ("G3BBB", "IO91", m_mode, 1420, -12, 43215U);
+      if (waitDecodeEligible (source, m_mode, m_specOp))
+        return "Re-selecting the station without Tx left Wait & Reply enabled.";
+      // Explicit selection through Q65/QMAP/LiveCQ helper must also release the no-Tx guard.
+      applyQ65StationSelection ({"G3BBB", "IO91", "-12", {}, false});
+      if (!waitDecodeEligible (source, m_mode, m_specOp))
+        return "Explicit station selection did not restore Wait & Reply.";
+      selectStationWithoutTx ("G3BBB", "IO91", m_mode, 1420, -12, 43215U);
+      {
+        // SuperHound with Wait & Call armed must refuse non-Fox slots and promote a decoded Fox.
+        QScopedValueRollback<SpecialOperatingActivity> specOp {m_specOp, SpecOp::HOUND};
+        QScopedValueRollback<SuperHoundFoxSelection> foxSel {m_superHoundFoxSelection, SuperHoundFoxSelection::AwaitingDecode};
+        selectStationWithoutTx ("K1ABC", "FN42", m_mode, 815, -10, 43215U);
+        if (ui->dxCallEntry->text () != "G3BBB" || m_superHoundFoxSelection != SuperHoundFoxSelection::AwaitingDecode)
+          return "Hound no-Tx selection accepted a non-Fox :15 decode.";
+        selectStationWithoutTx ("G3BBB", "IO91", m_mode, 1420, -12, 43200U);
+        if (m_superHoundFoxSelection != SuperHoundFoxSelection::Decoded
+            || m_txFirst || ui->txFirstCheckBox->isChecked ())
+          return "Selecting a SuperHound Fox without Tx left SuperHound awaiting decode or kept Tx even/1st checked.";
+      }
+      {
+        // CALL3.TXT lookup still populates the grid when the decode omits one.
+        auto const call3Path = m_config.writeable_data_dir ().absoluteFilePath ("CALL3.TXT");
+        bool const existed = QFileInfo::exists (call3Path);
+        QFile call3 {call3Path};
+        if (!existed && call3.open (QIODevice::WriteOnly | QIODevice::Text))
+          {
+            call3.write ("K9CCC,EM12AB,\n");
+            call3.close ();
+            auto const cleanup = qScopeGuard ([&] { QFile::remove (call3Path); });
+            selectStationWithoutTx ("K9CCC", {}, m_mode, 1100, -11, 43215U);
+            if (ui->dxGridEntry->text () != "EM12AB")
+              return "Selecting a station without a grid skipped CALL3.TXT lookup.";
+          }
+      }
+      ui->dxCallEntry->setText ("K2XYZ");
+      if (!waitDecodeEligible (source, m_mode, m_specOp))
+        return "Changing DX Call did not restore Wait & Reply.";
       if (m_settings->value ("MainWindow/geometryNoControls").toByteArray () != savedTrim
           || m_settings->value ("MainWindow/SWLModeGeometry").toByteArray () != savedSwl)
         failures << "Docked layout changes overwrote the standalone geometries.";
@@ -511,6 +631,10 @@ QString MainWindow::checkCompanionPanelsTest ()
       || ui->actionActiveStations->isChecked () || ui->actionHeard_by->isChecked ()
       || !ui->actionLiveCQView->isChecked () || !m_liveCQViewDock->isFloating ())
     return "Startup did not open just the requested LiveCQ window.";
+
+  if (ui->dxCallEntry->text () != "K2XYZ" || waitDecodeEligible (source, m_mode, m_specOp))
+    return "Restoring a no-Tx station allowed automatic replies.";
+  ui->dxCallEntry->clear ();
 
   QSet<QDate> const days {QDate {2026, 1, 4}};
   m_liveCQViewWindow->set_wanted_days (true, days);

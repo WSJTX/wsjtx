@@ -190,6 +190,7 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
   m_specOp=m_config.special_op_id();
   ui->pbBandHopping->setChecked(false); // disable band hopping when Tx is enabled
   if (checked) {
+      m_dxSelectedWithoutTx = false;
       if (m_qsoCompletion && !m_qsoCompletion->waiting ()
           && m_qsoCompletion->phase != QsoCompletion::Phase::Ordinary
           && !(m_qsoCompletion->phase == QsoCompletion::Phase::TimedOut
@@ -450,6 +451,7 @@ void MainWindow::on_DX_Call_Button_clicked (bool checked)
     m_config.NCCC_Sprint()
   };
   if (checked && wait_and_call_arming_eligible (waitContext)) {
+    m_dxSelectedWithoutTx = false;
     wait_and_call = true;
     if (isSuperHoundOperation () && !m_hisCall.isEmpty ()
         && m_superHoundFoxSelection == SuperHoundFoxSelection::None)

@@ -835,7 +835,16 @@ static int run_application (int argc, char *argv[], bool& startup_smoke_test,
           || multi_settings.settings ()->status () != QSettings::NoError || QFileInfo::exists (settings_file + ".lock")))
         throw std::runtime_error {"Invalid initial test settings sync"};
       if (companion_test)
-        multi_settings.settings ()->setValue ("MainWindow/LiveCQViewDisplayed", true);
+        {
+          auto * settings = multi_settings.settings ();
+          settings->setValue ("MainWindow/LiveCQViewDisplayed", true);
+          settings->setValue ("MainWindow/DXcall", "K2XYZ");
+          settings->setValue ("MainWindow/DXcallWithoutTx", "K2XYZ");
+          settings->setValue ("Configuration/MyCall", "W1AAA");
+          settings->setValue ("Configuration/MyGrid", "FN31");
+          settings->setValue ("Configuration/QuickCall", true);
+          settings->setValue ("Configuration/WaitFeaturesEnabled", true);
+        }
       auto const release_radio = qScopeGuard ([operating_band_test] {
         if (operating_band_test) OperatingBandApplicationTestController::stopFixtures ();
       });

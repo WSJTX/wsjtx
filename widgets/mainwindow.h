@@ -1387,7 +1387,7 @@ private:
   void iqLabelRange (double& low_hz, double& high_hz, QString const& mode) const;
   int iqHuntPlace (IqHuntRun::Slot what, double rf, double table_hz, bool mode_changed, int * audio_out);
   void iqHuntPlaceLater (IqHuntRun::Slot what, double rf, double table_hz, int tries, quint64 serial);
-  bool m_suppressTxEnable {false};         // set while an IQ-window label sets up a QSO: Tx is not enabled
+  bool m_suppressTxEnable {false};
   QHash<QString, IqHuntLine> m_iqHuntLines; // decoded line of an other-mode slot -> where it came from
   IqHuntPanel * m_iqHuntPanel {nullptr};
   IqHuntScheduler * m_iqHunt {nullptr};
@@ -1889,6 +1889,7 @@ private:
   QString m_path;
   QString m_baseCall;
   QString m_hisCall;
+  bool m_dxSelectedWithoutTx {false};
   enum class SuperHoundFoxSelection {None, AwaitingDecode, Decoded};
   SuperHoundFoxSelection m_superHoundFoxSelection {SuperHoundFoxSelection::None};
   QString m_hisGrid;
@@ -2193,6 +2194,9 @@ private:
   void synchronizeOperatingBandState (FrequencyChangeIntent = FrequencyChangeIntent::Observation);
   void completeBandReportingTransition (quint64 identity);
   void transmitDisplay (bool);
+  void selectStationWithoutTx (QString const& call, QString const& grid, QString const& mode,
+                               int frequency, int snr, unsigned timeSeconds);
+  void releaseNoTxSelection ();
   void handleDecodeSelection(QString const& line, Qt::KeyboardModifiers modifiers,
                              DecodedMessageReaction::SelectionOrigin selection_origin,
                              QString const& clicked_token);
