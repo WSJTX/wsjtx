@@ -42,7 +42,9 @@ If your receiver can be used during your own transmissions, as when
 working through a satellite such as QO-100 with a separate uplink
 transmitter, check *View | Receive during transmit (satellite duplex)*.
 _QMAP_ then receives, decodes, and saves as usual, and its status bar
-shows *Receiving (Duplex, Tx)* while _WSJT-X_ transmits. This setting
+shows *Receiving (Duplex, Tx)* while _WSJT-X_ transmits. A satellite
+signal has no lunar Doppler, so with this option checked _QMAP_ also
+leaves it out of _Fsked_. This setting
 is independent of the _WSJT-X_ *Duplex* mode. Leave it unchecked for
 EME and other work where transmitting would overload the receiver.
 

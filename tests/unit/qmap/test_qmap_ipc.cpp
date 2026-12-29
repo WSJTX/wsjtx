@@ -19,6 +19,7 @@ private slots:
   void clearsOnlyMappedProtocolBytes();
   void mutesDuringTransmitUnlessReceivingDuplex_data();
   void mutesDuringTransmitUnlessReceivingDuplex();
+  void removesNoLunarDopplerWhenReceivingDuplex();
 };
 
 void TestQMapIpc::leavesIncompleteBatchPending()
@@ -116,6 +117,14 @@ void TestQMapIpc::mutesDuringTransmitUnlessReceivingDuplex()
   QFETCH (int, mutingPeriod);
 
   QCOMPARE (qmapMutingPeriod (wsjtxPeriod, duplex), mutingPeriod);
+}
+
+void TestQMapIpc::removesNoLunarDopplerWhenReceivingDuplex()
+{
+  QCOMPARE (qmapSelfDoppler (13700, false), 13700);
+  QCOMPARE (qmapSelfDoppler (-13700, false), -13700);
+  QCOMPARE (qmapSelfDoppler (13700, true), 0);
+  QCOMPARE (qmapSelfDoppler (-13700, true), 0);
 }
 
 QTEST_GUILESS_MAIN (TestQMapIpc)
