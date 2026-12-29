@@ -309,6 +309,6 @@ private:
   }
 };
 
-QTEST_MAIN (TestSoundOutputRouter)
+QTEST_GUILESS_MAIN (TestSoundOutputRouter)
 
 #include "test_sound_output_router.moc"
