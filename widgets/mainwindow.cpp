@@ -786,6 +786,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
   PerformanceTrace::Phase ui_initialize {m_startup_trace_run, "mainwindow.ui_initialize"};
   programStart = true;
   ui->setupUi(this);
+  // The online guide describes the latest published release, not the betas.
+  ui->actionOnline_User_Guide->setEnabled (QLatin1String {WSJT_RELEASE_CHANNEL} != QLatin1String {"BETA"});
   ui->lh_decodes_widget->setRole (DecodePane::Role::BandActivity);
   ui->rh_decodes_widget->setRole (DecodePane::Role::RxFrequency);
   m_centralLayout = std::make_unique<CentralLayout> (*ui->centralWidget,

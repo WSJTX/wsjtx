@@ -5462,9 +5462,6 @@ Double-click to reset to the standard 73 message</string>
    </property>
   </action>
   <action name="actionOnline_User_Guide">
-   <property name="enabled">
-    <bool>false</bool>
-   </property>
    <property name="text">
     <string>Online User Guide</string>
    </property>
