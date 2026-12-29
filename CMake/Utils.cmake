@@ -40,7 +40,6 @@ add_executable (sumsim lib/sumsim.f90)
 wsjt_link_common_fortran (sumsim)
 
 add_executable (cablog lib/cablog.f90)
-target_link_libraries (cablog)
 
 add_executable (test_snr lib/test_snr.f90)
 wsjt_link_common_fortran (test_snr)
@@ -115,7 +114,7 @@ add_executable (hash22calc lib/77bit/hash22calc.f90)
 wsjt_link_common_fortran (hash22calc)
 
 add_executable (wsprsim ${wsprsim_CSRCS})
-target_link_libraries (wsprsim ${LIBM_LIBRARIES})
+target_link_libraries (wsprsim PRIVATE ${LIBM_LIBRARIES})
 
 add_executable (jt4code lib/jt4code.f90)
 wsjt_link_common_fortran (jt4code)

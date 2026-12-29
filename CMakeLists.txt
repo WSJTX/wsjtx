@@ -310,10 +310,10 @@ endif ()
 function (wsjt_link_system_appearance target)
   target_sources (${target} PRIVATE ${CMAKE_SOURCE_DIR}/widgets/SystemAppearance.cpp)
   if (TARGET ${WSJT_QT_PACKAGE}::DBus)
-    target_link_libraries (${target} ${WSJT_QT_PACKAGE}::DBus)
+    target_link_libraries (${target} PRIVATE ${WSJT_QT_PACKAGE}::DBus)
     target_compile_definitions (${target} PRIVATE WSJTX_HAVE_APPEARANCE_DBUS)
   elseif (WIN32)
-    target_link_libraries (${target} advapi32)
+    target_link_libraries (${target} PRIVATE advapi32)
   endif ()
 endfunction ()
 
@@ -539,7 +539,12 @@ add_library (wsjt_fort_common INTERFACE)
 target_link_libraries (wsjt_fort_common INTERFACE ${WSJT_COMMON_FORT_TARGET})
 
 function (wsjt_link_common_fortran tgt)
-  target_link_libraries (${tgt} PUBLIC wsjt_fort_common)
+  get_target_property (type ${tgt} TYPE)
+  if (type STREQUAL "EXECUTABLE")
+    target_link_libraries (${tgt} PRIVATE wsjt_fort_common)
+  else ()
+    target_link_libraries (${tgt} PUBLIC wsjt_fort_common)
+  endif ()
 endfunction ()
 
 function (wsjt_add_simulator_usage_test tgt usage_pattern)
@@ -613,7 +618,7 @@ endif()
 
 
 target_include_directories (wsprd PRIVATE ${FFTW3_INCLUDE_DIRS})
-target_link_libraries (wsprd ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
+target_link_libraries (wsprd PRIVATE ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
 
 
 
@@ -739,7 +744,7 @@ endif (WIN32)
 add_library (qcp STATIC ${qcp_CXXSRCS})
 wsjt_enable_qt_automoc (qcp)
 target_include_directories (qcp PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/qcustomplot-source>)
-target_link_libraries (qcp ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::PrintSupport)
+target_link_libraries (qcp PUBLIC ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::PrintSupport)
 
 if (APPLE)
   find_library (APPKIT_FRAMEWORK AppKit)
@@ -755,30 +760,41 @@ if (WSJTX_QT_MAJOR STREQUAL "5")
   target_sources (wsjt_qt PRIVATE Audio/Qt5AudioOutput.cpp)
   if (APPLE)
     find_library (COREAUDIO_FRAMEWORK CoreAudio)
-    target_link_libraries (wsjt_qt ${COREAUDIO_FRAMEWORK})
+    target_link_libraries (wsjt_qt PRIVATE ${COREAUDIO_FRAMEWORK})
   elseif (WIN32)
-    target_link_libraries (wsjt_qt ole32)
+    target_link_libraries (wsjt_qt PRIVATE ole32)
   endif ()
 endif ()
 wsjt_enable_qt_automoc (wsjt_qt)
 wsjt_link_system_appearance (wsjt_qt)
 # set wsjtx_udp exports to static variants
 target_compile_definitions (wsjt_qt PUBLIC UDP_STATIC_DEFINE)
-target_link_libraries (wsjt_qt Hamlib::Hamlib Boost::log qcp ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Multimedia ${WSJT_QT_PACKAGE}::SerialPort ${WSJT_QT_PACKAGE}::Sql ${WSJT_QT_PACKAGE}::WebSockets ${WSJT_QT_PACKAGE}::Concurrent)
+target_link_libraries (wsjt_qt PUBLIC
+  Hamlib::Hamlib
+  Boost::log
+  qcp
+  ${WSJT_QT_PACKAGE}::Widgets
+  ${WSJT_QT_PACKAGE}::Network
+  ${WSJT_QT_PACKAGE}::Multimedia
+  ${WSJT_QT_PACKAGE}::SerialPort
+  ${WSJT_QT_PACKAGE}::Sql
+  ${WSJT_QT_PACKAGE}::WebSockets
+  ${WSJT_QT_PACKAGE}::Concurrent
+  )
 if (WIN32)
-  target_link_libraries (wsjt_qt ${WSJT_QT_PACKAGE}::AxContainer dwmapi)
+  target_link_libraries (wsjt_qt PUBLIC ${WSJT_QT_PACKAGE}::AxContainer PRIVATE dwmapi)
   if (WSJTX_QT_MAJOR STREQUAL "5")
-    target_link_libraries (wsjt_qt Qt5::AxBase)
+    target_link_libraries (wsjt_qt PUBLIC Qt5::AxBase)
   endif ()
 elseif (APPLE)
-  target_link_libraries (wsjt_qt wsjt_macos_appearance)
+  target_link_libraries (wsjt_qt PRIVATE wsjt_macos_appearance)
 endif ()
 
 # build a library of WSJT Qt multimedia components
 add_library (wsjt_qtmm STATIC ${wsjt_qtmm_CXXSRCS} ${wsjt_qtmm_GENUISRCS})
 wsjt_enable_qt_automoc (wsjt_qtmm)
-target_link_libraries (wsjt_qtmm ${WSJT_QT_PACKAGE}::Multimedia)
-target_link_libraries (wsjt_qt wsjt_qtmm)
+target_link_libraries (wsjt_qtmm PUBLIC ${WSJT_QT_PACKAGE}::Multimedia)
+target_link_libraries (wsjt_qt PUBLIC wsjt_qtmm)
 
 # build the jt9 slow mode decoder driver
 generate_version_info (jt9_VERSION_RESOURCES
@@ -790,7 +806,7 @@ generate_version_info (jt9_VERSION_RESOURCES
 
 add_executable (record_time_signal Audio/tools/record_time_signal.cpp)
 wsjt_enable_qt_automoc (record_time_signal)
-target_link_libraries (record_time_signal wsjt_cxx wsjt_qtmm wsjt_qt)
+target_link_libraries (record_time_signal PRIVATE wsjt_cxx wsjt_qtmm wsjt_qt)
 
 add_executable (jt9 ${jt9_FSRCS} ${jt9_VERSION_RESOURCES})
 
@@ -1847,7 +1863,7 @@ set_target_properties (wsjtx_udp-static PROPERTIES
   OUTPUT_NAME wsjtx_udp
   )
 target_compile_definitions (wsjtx_udp-static PUBLIC UDP_STATIC_DEFINE)
-target_link_libraries (wsjtx_udp-static ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Gui)
+target_link_libraries (wsjtx_udp-static PUBLIC ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Gui)
 generate_export_header (wsjtx_udp-static BASE_NAME udp)
 
 generate_version_info (udp_daemon_VERSION_RESOURCES
@@ -1858,7 +1874,7 @@ generate_version_info (udp_daemon_VERSION_RESOURCES
   )
 add_executable (udp_daemon UDPExamples/UDPDaemon.cpp ${udp_daemon_VERSION_RESOURCES})
 wsjt_enable_qt_automoc (udp_daemon)
-target_link_libraries (udp_daemon wsjtx_udp-static)
+target_link_libraries (udp_daemon PRIVATE wsjtx_udp-static)
 
 generate_version_info (wsjtx_app_version_VERSION_RESOURCES
   NAME wsjtx_app_version
@@ -1867,7 +1883,7 @@ generate_version_info (wsjtx_app_version_VERSION_RESOURCES
   FILE_DESCRIPTION "Display WSJT-X Application Version on console"
   )
 add_executable (wsjtx_app_version AppVersion/AppVersion.cpp ${wsjtx_app_version_VERSION_RESOURCES})
-target_link_libraries (wsjtx_app_version wsjt_qt)
+target_link_libraries (wsjtx_app_version PRIVATE wsjt_qt)
 
 generate_version_info (message_aggregator_VERSION_RESOURCES
   NAME message_aggregator

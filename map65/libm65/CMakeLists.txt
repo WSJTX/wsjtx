@@ -387,7 +387,7 @@ endif()
 
 add_executable (mapsim mapsim.f90)
 add_dependencies(mapsim m65impl)
-target_link_libraries (mapsim m65impl ${FFTW3_LIBRARIES})
+target_link_libraries (mapsim PRIVATE m65impl ${FFTW3_LIBRARIES})
 wsjt_add_simulator_usage_test (mapsim "Usage:[ ]+mapsim")
 
 #add_executable (synctest synctest.f90)
