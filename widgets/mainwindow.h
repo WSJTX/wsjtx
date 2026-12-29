@@ -2196,6 +2196,7 @@ private:
                             DecodedText const& message, bool * block_right_display = nullptr);
   bool applyQsoReactionEffect(DecodedMessageReaction::QsoReactionEffect const& effect,
                               DecodedText const& message, bool * block_right_display);
+  bool isWaitStation (QString const& call) const;
   void startWaitRetry (bool reply, int milliseconds, QDateTime const& receivedPeriod,
                        bool acknowledge = true,
                        WaitCallTimeoutOwner owner = WaitCallTimeoutOwner::WaitAndCall);

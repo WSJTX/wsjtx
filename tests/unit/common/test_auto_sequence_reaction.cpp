@@ -122,6 +122,7 @@ private slots:
       QTest::newRow((prefix + "portable").constData()) << mode << "K1ABC/P W1AW/P 73" << true;
       QTest::newRow((prefix + "wrong-recipient").constData()) << mode << "K2ABC W1AW 73" << false;
       QTest::newRow((prefix + "wrong-sender").constData()) << mode << "K1ABC W2XYZ 73" << false;
+      QTest::newRow((prefix + "other-suffix").constData()) << mode << "K1ABC <W1AW/4GA> 73" << false;
       QTest::newRow((prefix + "recipient-substring").constData()) << mode << "K1ABCD W1AW 73" << false;
       QTest::newRow((prefix + "sender-substring").constData()) << mode << "K1ABC XW1AW 73" << false;
       QTest::newRow((prefix + "reversed").constData()) << mode << "W1AW K1ABC 73" << false;
@@ -509,6 +510,17 @@ private slots:
       << "K1ABC <ABCDEFGX> -10" << false;
     QTest::newRow("nonstandard-partner-substring") << "K1ABC" << "ABCDEF"
       << "K1ABC <ABCDEFGH> -10" << false;
+    QTest::newRow("same-suffix") << "K1ABC" << "W1AW/4GA" << "K1ABC <W1AW/4GA> -10" << true;
+    QTest::newRow("different-suffix") << "K1ABC" << "W1AW/4GA" << "K1ABC <W1AW/5MS> -10" << false;
+    QTest::newRow("suffix-from-plain-partner") << "K1ABC" << "W1AW" << "K1ABC <W1AW/4GA> -10" << false;
+    QTest::newRow("different-call-area") << "K1ABC" << "W1AW/4" << "K1ABC <W1AW/5> -10" << false;
+    QTest::newRow("rover-sender") << "K1ABC" << "W1AW" << "K1ABC W1AW/R -10" << true;
+    QTest::newRow("local-suffix") << "W1AW/5MS" << "K1ABC" << "<W1AW/5MS> K1ABC -10" << true;
+    QTest::newRow("different-local-suffix") << "W1AW/5MS" << "K1ABC" << "<W1AW/4GA> K1ABC -10" << false;
+    QTest::newRow("dual-message-from-plain-partner") << "K1ABC" << "KH7Z"
+      << "W9XYZ RR73; K1ABC <KH1/KH7Z> -12" << true;
+    QTest::newRow("dual-message-different-prefix") << "K1ABC" << "KH3/KH7Z"
+      << "W9XYZ RR73; K1ABC <KH1/KH7Z> -12" << false;
     QTest::newRow("empty-partner") << "K1ABC" << "" << "K1ABC W1AW -10" << false;
     QTest::newRow("unresolved-partner") << "K1ABC" << "<...>" << "K1ABC W1AW -10" << false;
   }
@@ -543,11 +555,28 @@ private slots:
     }
   }
 
+  void callingCqIgnoresCallersOfAnotherSuffix()
+  {
+    auto snapshot = baseSnapshot();
+    snapshot.myCall = "W1AW/5MS";
+    snapshot.baseCall = "W1AW";
+    snapshot.dxCall.clear();
+    snapshot.hisCall.clear();
+    snapshot.callingCq = snapshot.autoReply = true;
+    for (bool ours : {true, false}) {
+      auto const message = decode(ours ? "<W1AW/5MS> K1ABC FN42" : "<W1AW/4GA> K1ABC FN42");
+      auto const plan = DecodedMessageReaction::planAutoSequence(
+        message, snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode, 25, 50);
+      QCOMPARE(hasEffect(plan, Effect::Kind::ProcessSyntheticMessageNow), ours);
+    }
+  }
+
   void stopRuleMatchesWholeStationIdentities_data()
   {
     QTest::addColumn<QString>("payload");
     QTest::addColumn<bool>("stops");
     QTest::newRow("partner") << "K9XYZ W1AW -10" << true;
+    QTest::newRow("suffix-from-plain-partner") << "K9XYZ <W1AW/5MS> -10" << false;
     QTest::newRow("different-sender") << "K9XYZ W1AWX -10" << false;
     QTest::newRow("different-recipient") << "AK1ABC W1AW -10" << true;
     QTest::newRow("our-portable-call") << "K1ABC/P W1AW -10" << false;

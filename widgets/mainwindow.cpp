@@ -5027,11 +5027,18 @@ void MainWindow::invalidateWaitRetries()
   cancelWaitRetry(false);
 }
 
+bool MainWindow::isWaitStation (QString const& call) const
+{
+  // DX Call can gain a prefix or suffix during a QSO, so a timer started for the base call stays.
+  return call == m_hisCall
+    || DecodedMessageReaction::isSelectedStation (call, m_hisCall, m_mode, m_specOp);
+}
+
 void MainWindow::startWaitRetry(bool reply, int milliseconds, QDateTime const& receivedPeriod,
                                 bool acknowledge, WaitCallTimeoutOwner owner)
 {
   cancelWaitRetry(reply);
-  WaitRetryContext context {Radio::base_callsign(m_hisCall), m_mode, nominalRxBand (),
+  WaitRetryContext context {m_hisCall, m_mode, nominalRxBand (),
                             m_TRperiod, receivedPeriod, ++m_waitRetryGeneration, acknowledge};
   auto& timer = reply ? stopWRTimer : stopWCTimer;
   timer.disconnect(this);
@@ -5066,8 +5073,9 @@ void MainWindow::acknowledgeWaitReply(DecodedText const& message, QDateTime cons
   if (m_mode == "MSK144" && ui->actionFull_Duplex_Mode->isChecked() && m_txing) return;
   if (message.isTX() || m_tune) return;
   bool const directed = message.isStandardMessage() && fields.sender != "..." && fields.destination != "..."
-    && Radio::base_callsign(fields.sender) == Radio::base_callsign(m_hisCall)
-    && Radio::base_callsign(fields.destination) == m_baseCall;
+    && DecodedMessageReaction::isSelectedStation(fields.sender, m_hisCall, m_mode, m_specOp,
+                                                 !fields.acknowledgedRecipient.isEmpty())
+    && DecodedMessageReaction::isSelectedStation(fields.destination, m_config.my_callsign (), m_mode, m_specOp);
   if (!directed && !sequencedReply) return;
   if (directed && m_mode == "MSK144" && ui->DX_Call_Button->isChecked()) {
     disarmWaitAndCall ();
@@ -5076,7 +5084,7 @@ void MainWindow::acknowledgeWaitReply(DecodedText const& message, QDateTime cons
     if (!attempt || !attempt->acknowledgeReply || !receivedPeriod.isValid()
         || receivedPeriod < attempt->receivedPeriod
         || ((reply || m_mode != "MSK144") && receivedPeriod == attempt->receivedPeriod)) return;
-    if (attempt->call != Radio::base_callsign(m_hisCall) || attempt->mode != m_mode
+    if (!isWaitStation (attempt->call) || attempt->mode != m_mode
         || attempt->band != nominalRxBand () || attempt->period != m_TRperiod) return;
     bool const waitCall = !reply && m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall;
     if (waitCall) disarmWaitAndCall ();
@@ -5091,7 +5099,7 @@ void MainWindow::stopWRTimeout()
 {
   auto const attempt = m_waitReplyAttempt;
   cancelWaitRetry(true);
-  if (!attempt || attempt->call != Radio::base_callsign(m_hisCall) || attempt->mode != m_mode
+  if (!attempt || !isWaitStation (attempt->call) || attempt->mode != m_mode
       || attempt->band != nominalRxBand () || attempt->period != m_TRperiod) return;
   auto_tx_mode(false);
 }
@@ -5101,7 +5109,7 @@ void MainWindow::stopWCTimeout()
   auto const attempt = m_waitCallAttempt;
   auto const owner = m_waitCallTimeoutOwner;
   cancelWaitRetry(false);
-  if (!attempt || attempt->call != Radio::base_callsign(m_hisCall) || attempt->mode != m_mode
+  if (!attempt || !isWaitStation (attempt->call) || attempt->mode != m_mode
       || attempt->band != nominalRxBand () || attempt->period != m_TRperiod) return;
   if (owner == WaitCallTimeoutOwner::None) return;
   if (owner == WaitCallTimeoutOwner::WaitAndCall && ui->DX_Call_Button->isChecked())
@@ -12680,10 +12688,10 @@ void MainWindow::genStdMsgs(QString rpt, bool unconditional)
       if (!keepTx5) msgtype(t, ui->tx5->lineEdit());
     } else if ("MSK144" == m_mode && m_bShMsgs) {
       if (!keepTx5) msgtype(t, ui->tx5->lineEdit());
-    } else if(unconditional || hisBase != m_lastCallsign || !m_lastCallsign.size ()) {
+    } else if(unconditional || hisCall != m_lastCallsign || !m_lastCallsign.size ()) {
       // only update tx5 when forced or  callsign changes
       if (!keepTx5) msgtype(t, ui->tx5->lineEdit());
-      m_lastCallsign = hisBase;
+      m_lastCallsign = hisCall;
     }
   }
 
@@ -18834,7 +18842,7 @@ void MainWindow::check_button_color()
     auto const waitAndCallEligible = wait_and_call_arming_eligible (waitContext);
     auto const enableTxWarning = enable_tx_warning (waitContext);
     auto expiredContext = [this] (std::optional<WaitRetryContext> const& attempt) {
-      return attempt && (attempt->call != Radio::base_callsign(m_hisCall)
+      return attempt && (!isWaitStation (attempt->call)
         || attempt->mode != m_mode || attempt->band != nominalRxBand () || attempt->period != m_TRperiod);
     };
     if (expiredContext(m_waitReplyAttempt)) cancelWaitRetry(true);
@@ -19379,7 +19387,7 @@ MainWindow::WaitReaction MainWindow::processWaitReplyCall(
   auto const receivedPeriod = source == DecodedMessageReaction::WaitDecodeSource::SlowDecoder
     ? m_activeJt9Decode.context.sequenceStart : m_dateTimeSeqStart;
   auto stale = [this] (std::optional<WaitRetryContext> const& attempt) {
-    return attempt && (attempt->call != Radio::base_callsign(m_hisCall)
+    return attempt && (!isWaitStation (attempt->call)
       || attempt->mode != m_mode || attempt->band != nominalRxBand () || attempt->period != m_TRperiod);
   };
   if (stale(m_waitReplyAttempt)) cancelWaitRetry(true);
