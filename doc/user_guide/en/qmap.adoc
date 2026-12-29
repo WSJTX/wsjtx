@@ -41,12 +41,14 @@ By default _QMAP_ mutes its receiver while _WSJT-X_ is transmitting.
 If your receiver can be used during your own transmissions, as when
 working through a satellite such as QO-100 with a separate uplink
 transmitter, check *View | Receive during transmit (satellite duplex)*.
-_QMAP_ then receives, decodes, and saves as usual, and its status bar
-shows *Receiving (Duplex, Tx)* while _WSJT-X_ transmits. A satellite
-signal has no lunar Doppler, so with this option checked _QMAP_ also
-leaves it out of _Fsked_. This setting
-is independent of the _WSJT-X_ *Duplex* mode. Leave it unchecked for
-EME and other work where transmitting would overload the receiver.
+_QMAP_ then receives, decodes, and saves as usual, its status bar shows
+*Duplex Tx* while _WSJT-X_ transmits, and _Fsked_ is calculated without
+lunar Doppler. Set the _WSJT-X_ dial to the downlink band, because PSK
+Reporter spots take their MHz from it. Your own decoded signal is treated
+like any other station's: _QMAP_ uploads it to LiveCQ, and _WSJT-X_ sends
+it to PSK Reporter if spotting is enabled. _QMAP_ is told about
+transmissions only while _WSJT-X_ is in Q65 mode. This setting is
+independent of the _WSJT-X_ *Duplex* mode. Leave it unchecked for EME.
 
 ////
 Ideas that might be used later, elsewhere:

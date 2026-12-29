@@ -155,6 +155,11 @@ MainWindow::MainWindow(QWidget *parent) :
 //  fftwf_import_wisdom_from_filename (QDir {m_appDir}.absoluteFilePath ("qmap_wisdom.dat").toLocal8Bit ());
   readSettings();		             //Restore user's setup params
 
+  // Mute or unmute at once, without waiting for the once-a-second check.
+  connect (ui->actionReceive_during_Tx, &QAction::toggled, this, [this] (bool on) {
+      m_bWTransmitting = qmapMutingPeriod (m_reportedTxPeriod, on) > 0;
+    });
+
   m_pbdecoding_style1="QPushButton{background-color: cyan; \
       border-style: outset; border-width: 1px; border-radius: 5px; \
       border-color: black; min-width: 5em; padding: 3px;}";
@@ -1385,6 +1390,7 @@ void MainWindow::guiUpdate()
       transmitting=ipc_wsjtx->decodes.nWTransmitting;
       mem_qmap.unlock ();
     }
+    m_reportedTxPeriod=transmitting;
     int const muting=qmapMutingPeriod(transmitting,
                                       ui->actionReceive_during_Tx->isChecked());
     if(muting>0) {
@@ -1428,7 +1434,7 @@ void MainWindow::guiUpdate()
         t="Nil";
         lab1->setStyleSheet("QLabel{background-color: #ffc0cb}");
       }
-      lab1->setText((transmitting>0 ? "Receiving (Duplex, Tx) " : "Receiving ") + t);
+      lab1->setText((transmitting>0 ? "Duplex Tx ": "Receiving ") + t);
     } else if(transmitting>0) {
       lab1->setStyleSheet("QLabel{background-color: #ffff00}");  //Yellow
       lab1->setText("WSJT-X Transmitting");
