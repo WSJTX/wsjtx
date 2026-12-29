@@ -26,6 +26,7 @@
 #include <QMouseEvent>
 #include <QProcess>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QScopedValueRollback>
 #include <QProcessEnvironment>
 #include <QSet>
@@ -822,7 +823,8 @@ void OperatingBandApplicationTestController::prepare ()
     }
   if (qEnvironmentVariableIsSet ("WSJT_ECHO_TUNE_TEST"))
     {
-      if (echoTune ()) finish (true, "Tune stayed independent of the Echo waveform.");
+      if (echoTune () && tuneAndSettings ())
+        finish (true, "Tune stayed independent of the Echo waveform and stopped with the rig.");
       return;
     }
   if (qEnvironmentVariableIsSet ("WSJT_SPECTRUM_GRAPHS_TEST"))
@@ -923,6 +925,37 @@ bool OperatingBandApplicationTestController::echoReady () const
     && !window_->m_rigState.ptt () && !window_->ptt0Timer.isActive ()
     && !window_->ptt1Timer.isActive () && !window_->tuneButtonTimer.isActive ()
     && !window_->m_modulator->isActive ();
+}
+
+bool OperatingBandApplicationTestController::tuneAndSettings ()
+{
+  auto& w = *window_;
+  auto * ui = w.ui.data ();
+  ui->actionFT8->trigger ();
+  QRadioButton * otherSplit = nullptr;
+  for (auto * widget : QApplication::allWidgets ())
+    if (auto * button = qobject_cast<QRadioButton *> (widget))
+      if ((button->objectName () == "split_none_radio_button"
+           || button->objectName () == "split_emulate_radio_button") && !button->isChecked ())
+        otherSplit = button;
+
+  scenario_ = "Rig settings during Tune";
+  if (!require (otherSplit, "Could not find the Split setting.")
+      || !waitUntil ([&] {return echoReady ();}, "Radio not ready.")) return false;
+  ui->tuneButton->click ();
+  w.guiUpdateAt (QDateTime::fromString ("2026-01-01T12:00:00Z", Qt::ISODate));
+  if (!waitUntil ([&] {return w.m_rigState.ptt () && w.m_modulator->isActive ();}, "No PTT or audio."))
+    return false;
+  // Opens the rig again if its settings differ, as OK in Settings does.
+  w.m_config.transceiver_online ();
+  if (!require (w.m_tune && ui->tuneButton->isChecked () && w.m_rigState.ptt (),
+                "Tune ended without a rig change.")) return false;
+  otherSplit->setChecked (true);
+  w.m_config.transceiver_online ();
+  if (!require (!w.m_tune && !ui->tuneButton->isChecked (), "Tune stayed on when the rig was reopened."))
+    return false;
+  return waitUntil ([&] {return w.m_rigState.online () && echoReady ();},
+                    "WSJT-X still showed a transmission after the rig was reopened.");
 }
 
 bool OperatingBandApplicationTestController::echoMeasurements ()

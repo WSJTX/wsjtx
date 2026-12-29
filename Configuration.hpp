@@ -654,6 +654,8 @@ public:
   // Settings (Test CAT, Test PTT, OK, or Cancel after one of them) is about to close an open radio IQ
   // rig to open one again: until the slot returns the dial is still the operator's.
   Q_SIGNAL void radio_iq_rig_replaced () const;
+  // The same moment for any rig: commands sent from the slot still go to the old connection
+  Q_SIGNAL void rig_replaced () const;
   Q_SIGNAL void recovery_status (QString text, RecoveryStatus status) const;
   Q_SIGNAL void recovery_started (QString reason) const;
   Q_SIGNAL void recovery_failed (QString reason) const;

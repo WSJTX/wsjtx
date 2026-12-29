@@ -8418,6 +8418,7 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
           // Not when a radio IQ rig is opened again with the parameters it had: a Cancel in the dialog
           // must leave that connection alone.
           if (!parameters || !transceiver_factory_.may_have_radio_iq (rig_data.rig_name)) rig_changed_ = true;
+          if (!parameters && rig_active_) Q_EMIT self_->rig_replaced ();
           if (!parameters && radio_iq_rig_open ()) Q_EMIT self_->radio_iq_rig_replaced ();
           // Deferred opens and recovery retries already closed the old connection.
           // Closing again would also cancel a PTT test waiting for this replacement.
