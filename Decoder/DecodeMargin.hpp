@@ -31,7 +31,6 @@ namespace DecodeMargin
     int period {60};            //!< T/R period, s
     int submode {0};            //!< 0 = A
     int depth {3};              //!< 1..3
-    bool average {false};       //!< decode all files as one averaged sequence
     int rx {1500};              //!< Hz
     int tol {100};              //!< Hz
     int qso_progress {-1};      //!< 0..5 (CQ, Tx1..Tx5 last sent); < 0 = from the message
@@ -64,8 +63,8 @@ namespace DecodeMargin
 
   struct Result
   {
-    QStringList files;          //!< names of the recordings
-    QStringList paths;          //!< and where they are, in the same order
+    QString file;               //!< name of the recording
+    QString path;               //!< and where it is
     QString expect;
     bool clean_snr_valid {false};
     int clean_snr {0};
@@ -104,17 +103,18 @@ namespace DecodeMargin
   bool fit_half (std::vector<Level> const&, double * db, double * width = nullptr);
   //! The fitted chance of decoding with `db` of noise added.
   double fitted (double db, double half, double width);
-  //! 95 % range of that point from the counting statistics alone.
+  //! 95 % range of that point from the counting statistics alone; false if
+  //! every level is all or nothing, which says too little about the curve.
   bool half_range (std::vector<Level> const&, double * low, double * high);
-  //! Where to add levels half a step apart: a curve with no more than one
-  //! level between all and none is too steep for the range to be trusted.
+  //! Where to add levels, half way between two that are there: a curve with
+  //! no more than one level between all and none is too steep for the range to
+  //! be trusted. With none at all, call again until the gap is 0.4 dB or less.
   //! The levels are in order of added noise.
   std::vector<double> half_steps (std::vector<Level> const&, double step);
   //! Margin and range from the levels of a result, complete or not.
   void conclude (Result&);
 
-  //! Runs one recording (or one averaged sequence) without blocking the event
-  //! loop.
+  //! Runs one recording without blocking the event loop.
   class Sweep final
     : public QObject
   {
@@ -124,7 +124,7 @@ namespace DecodeMargin
     explicit Sweep (QObject * parent = nullptr);
     ~Sweep ();
 
-    void start (Settings const&, QStringList const& files);
+    void start (Settings const&, QString const& path);
     void stop ();               //!< kills the decoders; nothing more is signalled
     bool running () const {return running_;}
 
@@ -135,6 +135,9 @@ namespace DecodeMargin
     void progress (double db, int done, int trials); //!< after each trial of a step
     void finished (DecodeMargin::Result const&);
     void failed (QString const&);
+    //! The message doesn't decode even without added noise: other settings
+    //! may cure it. `found` lists what did decode.
+    void not_decoded (QString const& expected, QStringList const& found);
 
   private:
     enum class Phase {clean, probe, steps}; //!< no noise; finding the start; counting
@@ -151,8 +154,7 @@ namespace DecodeMargin
     void kill_all ();
 
     Settings settings_;
-    QStringList names_;
-    std::vector<Samples> signals_;
+    Samples signal_;
     std::vector<std::unique_ptr<Worker>> workers_;
     Result result_;
     double db_ {0.};

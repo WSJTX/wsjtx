@@ -3,7 +3,10 @@
 #include <random>
 
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QDialog>
 #include <QDir>
+#include <QFile>
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -37,6 +40,15 @@ namespace
     double sum {0.};
     for (auto const v : x) sum += double (v) * v;
     return std::sqrt (sum / x.size ());
+  }
+
+  // a period of the tone that the stand-in decoder looks for
+  Samples tone (int seconds)
+  {
+    Samples out (seconds * sample_rate);
+    for (int i = 0; i < out.size (); ++i)
+      out[i] = static_cast<qint16> (3000. * std::sin (2. * std::acos (-1.) * 1500. * i / sample_rate));
+    return out;
   }
 
   Settings defaults ()
@@ -89,6 +101,14 @@ private Q_SLOTS:
     QVERIFY2 (read_wav (path, out, &error), qPrintable (error));
     QCOMPARE (out, in);
     QVERIFY (!read_wav (dir.filePath ("none.wav"), out, &error));
+
+    // an empty recording, and one cut off part way
+    QVERIFY (write_wav (dir.filePath ("empty.wav"), {}));
+    QVERIFY (!read_wav (dir.filePath ("empty.wav"), out, &error));
+    QVERIFY2 (error.contains ("empty or cut off"), qPrintable (error));
+    QVERIFY (QFile::resize (path, 44 + 1000));
+    QVERIFY (!read_wav (path, out, &error));
+    QVERIFY2 (error.contains ("empty or cut off"), qPrintable (error));
   }
 
   void configure_and_decode_lines ()
@@ -107,10 +127,6 @@ private Q_SLOTS:
     QCOMPARE (thirty["eme_delay_seconds"].toDouble (), 2.5);
     QCOMPARE (thirty["max_drift_hz"].toInt (), 10);
     QCOMPARE (message["his_call"].toString (), QString {"G3XYZ"});
-    s.average = true;
-    message = configure_message (s, "18:07:00");
-    QVERIFY (message["use_averaging"].toBool () && !message.contains ("depth"));
-
     QCOMPARE (period_label ("261223_1807.wav"), QString {"18:07:00"});
     QCOMPARE (period_label ("210703_133430.wav"), QString {"13:34:30"});
     QCOMPARE (period_label ("recording.wav"), QString {"00:00:00"});
@@ -138,6 +154,18 @@ private Q_SLOTS:
     QVERIFY (!fit_half ({{0, 20, 20, 0}, {1, 20, 20, 0}}, &db));
   }
 
+  void no_range_from_all_or_nothing ()
+  {
+    double db {0.}, low {0.}, high {0.};
+    std::vector<Level> const sharp {{0, 30, 30, 0}, {2.5, 30, 30, 0}, {5, 0, 30, 0}};
+    QVERIFY (fit_half (sharp, &db));
+    QVERIFY (!half_range (sharp, &low, &high));
+    // keeps halving until the gap is small
+    QCOMPARE (half_steps ({{2.5, 30, 30, 0}, {5, 0, 30, 0}}, 5.), (std::vector<double> {3.75}));
+    QCOMPARE (half_steps ({{2.5, 30, 30, 0}, {3.125, 0, 30, 0}}, 5.), (std::vector<double> {2.8125}));
+    QVERIFY (half_steps ({{2.5, 30, 30, 0}, {2.8125, 0, 30, 0}}, 5.).empty ());
+  }
+
   void the_qso_state_follows_the_message ()
   {
     QCOMPARE (progress_for ("CQ K1ABC FN42"), 0);
@@ -161,10 +189,7 @@ private Q_SLOTS:
   {
     QTemporaryDir dir;
     auto const path = dir.filePath ("261223_1807.wav");
-    Samples tone (15 * sample_rate);
-    for (int i = 0; i < tone.size (); ++i)
-      tone[i] = static_cast<qint16> (3000. * std::sin (2. * std::acos (-1.) * 1500. * i / sample_rate));
-    QVERIFY (write_wav (path, tone));
+    QVERIFY (write_wav (path, tone (15)));
 
     Settings s = defaults ();
     s.codec = FAKE_DECODER;
@@ -177,15 +202,18 @@ private Q_SLOTS:
     QString failure;
     double first {-1.};
     bool done {false};
+    QStringList found;
+    int refused {0};
+    connect (&sweep, &Sweep::not_decoded, [&] (QString const&, QStringList const& f) {++refused; found = f; done = true;});
     connect (&sweep, &Sweep::first_step, [&] (double db) {first = db;});
     connect (&sweep, &Sweep::finished, [&] (Result const& r) {result = r; done = true;});
     connect (&sweep, &Sweep::failed, [&] (QString const& what) {failure = what; done = true;});
-    sweep.start (s, {path});
+    sweep.start (s, path);
     QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
     QVERIFY2 (failure.isEmpty (), qPrintable (failure));
     QCOMPARE (result.expect, QString {"K1ABC G3XYZ -23"});
     QCOMPARE (first, 2.);       // found by the short runs
-    QCOMPARE (result.paths, QStringList {path});
+    QCOMPARE (result.path, path);
     QCOMPARE (result.progress, 1);    // a report was received
     QVERIFY (result.has_margin);
     QVERIFY2 (std::abs (result.margin - 4.5) <= 0.5, qPrintable (QString::number (result.margin)));
@@ -193,16 +221,44 @@ private Q_SLOTS:
     for (auto const& l : result.levels) halved = halved || std::abs (l.db - 4.5) < 1e-9;
     QVERIFY (halved);
 
+    // only one period counts: silence after it changes nothing
+    auto const margin = result.margin;
+    auto longer = tone (15);
+    longer += Samples (15 * sample_rate, 0);
+    auto const long_path = dir.filePath ("261223_1808.wav");
+    QVERIFY (write_wav (long_path, longer));
+    done = false;
+    sweep.start (s, long_path);
+    QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
+    QCOMPARE (result.margin, margin);
+
+    // part of the message is not the message
+    done = false;
+    s.expect = "K1ABC G3XYZ -2";
+    sweep.start (s, path);
+    QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
+    QCOMPARE (refused, 1);
+    QCOMPARE (found, QStringList {"K1ABC G3XYZ -23"});
+    QVERIFY (!sweep.running ());
+    s.expect.clear ();
+
+    done = false;
+    s.my_call = "SKIP";
+    sweep.start (s, path);
+    QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
+    QVERIFY2 (failure.contains ("skipped"), qPrintable (failure));
+    failure.clear ();
+
     // a decoder that stops, and one that is not there
     done = false;
     s.my_call = "FAIL";
-    sweep.start (s, {path});
+    sweep.start (s, path);
     QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
     QVERIFY2 (failure.contains ("code 3"), qPrintable (failure));
     done = false;
     failure.clear ();
     s.codec = dir.filePath ("no_such_decoder");
-    sweep.start (s, {path});
+    sweep.start (s, path);
     QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
     QVERIFY2 (failure.contains ("Cannot start"), qPrintable (failure));
   }
@@ -234,6 +290,95 @@ private Q_SLOTS:
     QVERIFY (!controls->isEnabled ());
     dialog.stop ();
     QVERIFY (controls->isEnabled ());
+  }
+
+  void window_asks_when_a_message_does_not_decode ()
+  {
+    QTemporaryDir dir;
+    QStringList const paths {dir.filePath ("261223_1807.wav"), dir.filePath ("261223_1809.wav")};
+    for (auto const& path : paths) QVERIFY (write_wav (path, tone (15)));
+    Settings s = defaults ();
+    s.codec = FAKE_DECODER;
+    s.period = 15;
+    s.submode = 1;              // wrong: the stand-in wants A
+    s.trials = 4;
+    s.workers = 2;
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    DecodeMarginDialog dialog {&settings, [&] () {return s;}, [] () {return false;}, [] () {}};
+    dialog.findChild<QSpinBox *> ("bandwidth")->setValue (2500);
+    dialog.add_files (paths);
+    auto * files = dialog.findChild<QTreeWidget *> ("file_list");
+    auto const prompt = [&dialog] () {return dialog.findChild<QDialog *> ("prompt");};
+    auto const gone = [&] () {
+      QCoreApplication::sendPostedEvents (nullptr, QEvent::DeferredDelete);
+      return !prompt ();
+    };
+
+    // skip the first, correct the second
+    dialog.start ();
+    QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
+    QVERIFY (dialog.running ());
+    prompt ()->findChild<QPushButton *> ("skip")->click ();
+    QVERIFY (gone ());
+    QCOMPARE (files->topLevelItem (0)->text (1), QString {"not decoded"});
+    QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
+    prompt ()->findChild<QComboBox *> ("submode")->setCurrentIndex (0);
+    prompt ()->findChild<QPushButton *> ("again")->click ();
+    QVERIFY (gone ());
+    QTRY_VERIFY_WITH_TIMEOUT (!dialog.running (), 60000);
+    QCOMPARE (files->topLevelItem (1)->text (1), QString {"K1ABC G3XYZ -23"});
+    QVERIFY (!files->topLevelItem (1)->text (5).isEmpty ());
+    QCOMPARE (dialog.settings ().submode, 0);     // the correction is kept
+
+    // Stop ends the run
+    dialog.findChild<QComboBox *> ("submode")->setCurrentIndex (1);
+    dialog.start ();
+    QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
+    prompt ()->findChild<QPushButton *> ("end")->click ();
+    QVERIFY (!dialog.running ());
+    QVERIFY (gone ());
+
+    // so does stopping the run from outside, which takes the prompt away
+    dialog.start ();
+    QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
+    dialog.stop ();
+    QVERIFY (gone ());
+    QVERIFY (!dialog.running ());
+  }
+
+  //! Monitor coming back on as one recording ends used to crash.
+  void window_stops_between_recordings ()
+  {
+    QTemporaryDir dir;
+    QStringList const paths {dir.filePath ("261223_1807.wav"), dir.filePath ("261223_1809.wav")};
+    for (auto const& path : paths) QVERIFY (write_wav (path, tone (15)));
+    Settings s = defaults ();
+    s.codec = FAKE_DECODER;
+    s.period = 15;
+    s.trials = 4;
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    // Monitor is found on just as the second recording is about to start,
+    // more than 5 s after Start
+    DecodeMarginDialog * window {nullptr};
+    bool busy {false};
+    auto const monitoring = [&] () {
+      auto * files = window ? window->findChild<QTreeWidget *> ("file_list") : nullptr;
+      if (!busy && files && files->topLevelItemCount () && !files->topLevelItem (0)->text (5).isEmpty ())
+        {
+          QTest::qSleep (5100);
+          busy = true;
+        }
+      return busy;
+    };
+    DecodeMarginDialog dialog {&settings, [&] () {return s;}, monitoring, [] () {}};
+    window = &dialog;
+    dialog.findChild<QSpinBox *> ("bandwidth")->setValue (2500);
+    dialog.add_files (paths);
+    dialog.start ();
+    QTRY_VERIFY_WITH_TIMEOUT (busy && !dialog.running (), 60000);
+    QTest::qWait (100);         // the queued start must not happen
+    QVERIFY (!dialog.running ());
+    QVERIFY (dialog.findChild<QTreeWidget *> ("file_list")->topLevelItem (1)->text (5).isEmpty ());
   }
 
   void window_starts_from_the_main_window_but_keeps_its_own ()

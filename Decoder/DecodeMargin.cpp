@@ -113,6 +113,9 @@ namespace DecodeMargin
           {
             if (!format_ok) break;
             auto const data = file.read (size);
+            // an interrupted recording; with no audio the codec never answers
+            if (size < 2 || data.size () != qint64 (size))
+              return complain (QObject::tr ("the recording is empty or cut off"));
             samples.resize (data.size () / 2);
             for (int i = 0; i < samples.size (); ++i)
               samples[i] = qFromLittleEndian<qint16> (data.constData () + 2 * i);
@@ -234,19 +237,7 @@ namespace DecodeMargin
       {"eme_delay_seconds", 2.5},
       {"submode", QString {QChar {'A' + s.submode}}}};
     if (s.max_drift) message["max_drift_hz"] = s.max_drift;
-    if (s.average)
-      {
-        // averaging, clearing it automatically
-        message["vhf_features"] = true;
-        message["depth_level"] = s.depth;
-        message["q65_maxiters_level"] = s.depth;
-        message["use_averaging"] = true;
-        message["q65_auto_clear_average"] = true;
-      }
-    else
-      {
-        message["depth"] = s.depth;
-      }
+    message["depth"] = s.depth;
     return message;
   }
 
@@ -339,6 +330,9 @@ namespace DecodeMargin
 
   bool half_range (std::vector<Level> const& levels, double * low, double * high)
   {
+    // all or nothing at every level would repeat the same counts each time
+    auto const partial = [] (Level const& l) {return l.hits && l.hits < l.trials;};
+    if (std::none_of (levels.cbegin (), levels.cend (), partial)) return false;
     constexpr int repeats = 300;
     std::mt19937_64 generator {1};
     std::vector<double> values;
@@ -372,7 +366,9 @@ namespace DecodeMargin
         auto const& a = levels[i];
         auto const& b = levels[i + 1];
         bool const flat = (a.hits == a.trials && b.hits == b.trials) || (!a.hits && !b.hits);
-        if (!flat && b.db - a.db > 0.75 * step) out.push_back ((a.db + b.db) / 2.);
+        // with a partial level one halving will do; without, go on
+        auto const wide = partial ? 0.75 * step : 0.4;
+        if (!flat && b.db - a.db > wide) out.push_back ((a.db + b.db) / 2.);
       }
     return out;
   }
@@ -388,7 +384,6 @@ namespace DecodeMargin
     QTemporaryDir dir;
     std::unique_ptr<QProcess> process;
     int number {0};             //!< the trial it is decoding
-    int periods {0};            //!< periods of that trial still to come
     bool busy {false};
     QByteArray errors;          //!< the end of what it wrote to standard error
     QVector<Decode> decodes;
@@ -404,19 +399,14 @@ namespace DecodeMargin
     stop ();
   }
 
-  void Sweep::start (Settings const& settings, QStringList const& files)
+  void Sweep::start (Settings const& settings, QString const& path)
   {
     stop ();
     settings_ = settings;
     settings_.expect = settings.expect.simplified ().toUpper ();
     automatic_ = settings_.qso_progress < 0;
     if (automatic_) settings_.qso_progress = progress_for (settings_.expect);
-    auto sorted = files;
-    std::sort (sorted.begin (), sorted.end (), [] (QString const& a, QString const& b) {
-      return QString::compare (QFileInfo {a}.fileName (), QFileInfo {b}.fileName (), Qt::CaseInsensitive) < 0;
-    });
-    names_.clear ();
-    signals_.clear ();
+    signal_.clear ();
     result_ = Result {};
     db_ = 0.;
     next_ = done_ = 0;
@@ -426,18 +416,14 @@ namespace DecodeMargin
     half_.clear ();
     decodes_.clear ();
     running_ = true;
-    for (auto const& path : sorted)
-      {
-        Samples samples;
-        QString error;
-        if (!read_wav (path, samples, &error)) return fail (error);
-        names_ << QFileInfo {path}.fileName ();
-        result_.paths << path;
-        signals_.push_back (samples);
-      }
-    if (signals_.empty ()) return fail (tr ("No recordings"));
-    result_.files = names_;
-    result_.bandwidth = settings_.bandwidth > 0 ? settings_.bandwidth : noise_bandwidth (signals_);
+    QString error;
+    if (!read_wav (path, signal_, &error)) return fail (error);
+    // only one period is decoded, so only that may set the noise level
+    auto const length = settings_.period * sample_rate;
+    if (signal_.size () > length) signal_.resize (length);
+    result_.path = path;
+    result_.file = QFileInfo {path}.fileName ();
+    result_.bandwidth = settings_.bandwidth > 0 ? settings_.bandwidth : noise_bandwidth ({signal_});
     if (result_.bandwidth <= 0) return fail (tr ("Cannot measure the bandwidth of this recording: type a value in Bandwidth"));
     launch ();
   }
@@ -526,20 +512,15 @@ namespace DecodeMargin
     worker->busy = true;
     worker->number = next_++;
     worker->decodes.clear ();
-    worker->periods = names_.size ();
-    auto const length = settings_.period * sample_rate;
-    for (int f = 0; f < names_.size (); ++f)
-      {
-        // the same trial, level and file always get the same noise
-        auto const seed = quint64 (worker->number + 1) * 1000003u + quint64 (qRound (db_ * 100)) * 101u + f;
-        auto const noisy = degrade (signals_[f], db_, result_.bandwidth, seed);
-        auto message = configure_message (settings_, period_label (names_[f]));
-        // nothing carries over from the trial before
-        if (!f) message["clear_average"] = true;
-        QByteArray audio (2 * qMin (noisy.size (), length), '\0');
-        for (int i = 0; i < audio.size () / 2; ++i) qToLittleEndian<qint16> (noisy[i], audio.data () + 2 * i);
-        worker->process->write (control (message) + frame (0x01, audio) + control ({{"t", "flush"}}));
-      }
+    // the same trial and level always get the same noise
+    auto const seed = quint64 (worker->number + 1) * 1000003u + quint64 (qRound (db_ * 100)) * 101u;
+    auto const noisy = degrade (signal_, db_, result_.bandwidth, seed);
+    auto message = configure_message (settings_, period_label (result_.file));
+    // nothing carries over from the trial before
+    message["clear_average"] = true;
+    QByteArray audio (2 * noisy.size (), '\0');
+    for (int i = 0; i < noisy.size (); ++i) qToLittleEndian<qint16> (noisy[i], audio.data () + 2 * i);
+    worker->process->write (control (message) + frame (0x01, audio) + control ({{"t", "flush"}}));
   }
 
   void Sweep::launch ()
@@ -576,7 +557,13 @@ namespace DecodeMargin
           {
             return fail (tr ("The decoder reports %1").arg (QString::fromUtf8 (text.trimmed ())));
           }
-        else if ("decode_finished" == type && worker->busy && !--worker->periods)
+        else if ("pass_skipped" == type)
+          {
+            // not counting it would pass for a signal that didn't decode
+            return fail (tr ("The decoder skipped a decoding pass (%1), so the result could not be trusted."
+                             " Closing other programs may help.").arg (line.value ("reason").toString ()));
+          }
+        else if ("decode_finished" == type && worker->busy)
           {
             return trial_done (worker);
           }
@@ -615,10 +602,8 @@ namespace DecodeMargin
             next_ = done_ = 0;
             return launch ();
           }
-        if (result_.expect.isEmpty ())
+        if (result_.expect.isEmpty () && !clean.isEmpty ())
           {
-            if (clean.isEmpty ())
-              return fail (tr ("No decode even without added noise: check T/R period, submode, Rx frequency and calls"));
             Decode const * best {nullptr};
             auto const near = [this] (Decode const& d) {return qAbs (d.freq - settings_.rx) <= qMax (settings_.tol, 20);};
             for (auto const& d : clean)
@@ -629,12 +614,22 @@ namespace DecodeMargin
           }
         for (auto const& d : clean)
           {
-            if (d.message.contains (result_.expect))
+            if (d.message == result_.expect)
               {
                 result_.clean_snr_valid = true;
                 result_.clean_snr = d.snr;
                 break;
               }
+          }
+        if (!result_.clean_snr_valid)
+          {
+            // adding noise can't help, so there is nothing to measure
+            QStringList found;
+            for (auto const& d : clean) found << d.message;
+            auto const expected = result_.expect;
+            stop ();
+            Q_EMIT not_decoded (expected, found);
+            return;
           }
         if (automatic_) settings_.qso_progress = progress_for (result_.expect);
         result_.progress = qMax (0, settings_.qso_progress);
@@ -655,7 +650,7 @@ namespace DecodeMargin
         bool hit {false};
         for (auto const& d : decodes)
           {
-            if (!hit && d.message.contains (result_.expect))
+            if (!hit && d.message == result_.expect)
               {
                 hit = true;
                 ++level.hits;
@@ -701,8 +696,8 @@ namespace DecodeMargin
         db_ = highest.db + settings_.step;
         if (highest.hits && db_ <= settings_.max_db + 1e-9) return launch ();
         halved_ = true;
-        half_ = half_steps (result_.levels, settings_.step);
       }
+    if (half_.empty ()) half_ = half_steps (result_.levels, settings_.step);
     if (!half_.empty ())
       {
         db_ = half_.back ();

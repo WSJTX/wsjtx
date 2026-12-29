@@ -14384,7 +14384,6 @@ void MainWindow::on_actionDecoding_margin_triggered()
             s.period = static_cast<int> (m_TRperiod);
             s.submode = ui->sbSubmode->value ();
             s.max_drift = ui->sbMaxDrift->value ();
-            s.average = m_ndepth & 16;
           }
         s.depth = qBound (1, m_ndepth & 3, 3);
         s.rx = ui->RxFreqSpinBox->value ();

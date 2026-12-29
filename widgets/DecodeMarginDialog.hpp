@@ -7,12 +7,13 @@
 #include <vector>
 
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QWidget>
 
 #include "Decoder/DecodeMargin.hpp"
 
-class QCheckBox;
 class QComboBox;
+class QDialog;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
@@ -71,7 +72,9 @@ private:
   void save_csv ();
   void next_batch ();
   void show_margin (DecodeMargin::Result const&);
-  void advance (double fraction_of_batch);
+  void advance (double fraction_of_file);
+  void decode_file ();         //!< the current one, with trial_
+  void ask_again (QString const& expected, QStringList const& found);
   void update_controls ();
 
   QSettings * settings_;
@@ -79,16 +82,20 @@ private:
   BusyFunction busy_;
   QuietFunction quiet_;
   QElapsedTimer since_start_;
-  int steps_ {0};                               // finished for this batch
+  int steps_ {0};                               // finished for this recording
   int step_hits_ {-1};                          // percentage decoded at the last one
   DecodeMargin::Sweep * sweep_;
   QStringList files_;
   QString directory_;
-  std::vector<QStringList> batches_;            // each a list of files
+  QStringList queue_;                           // the recordings of this run
   DecodeMargin::Settings run_;                  // as they were at Start
+  DecodeMargin::Settings trial_;                // run_, or a correction not yet proved
+  bool corrected_ {false};                      // trial_ differs from run_
+  int run_number_ {0};                          // tells a stale timer or prompt
+  QPointer<QDialog> prompt_;                    // shown when a message doesn't decode
   QWidget * controls_;                          // the settings, locked during a run
   std::vector<DecodeMargin::Result> results_;
-  int batch_ {-1};
+  int batch_ {-1};                              // index into queue_
   QString codec_;
   QString share_dir_;
 
@@ -99,7 +106,6 @@ private:
   QComboBox * period_, * submode_, * depth_, * progress_;
   QSpinBox * rx_, * tol_, * drift_, * bandwidth_, * trials_;
   QDoubleSpinBox * step_, * start_db_;
-  QCheckBox * average_;
   QPushButton * add_, * remove_, * start_, * save_, * clear_;
   QLabel * status_;
   QProgressBar * progress_bar_;

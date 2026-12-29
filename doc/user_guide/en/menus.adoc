@@ -502,7 +502,9 @@ Noise is added until a step gives no decodes. *Stop* ends the run sooner; if the
 steps already completed span 50%, the margin from them is shown. When no more
 than one step falls between all the trials decoding and none, the tool
 automatically adds steps half as far apart there, so that the 95% range can be
-relied on. The settings cannot be changed during a run.
+relied on. If every step is still all or nothing, it goes on halving until the
+two either side of 50% are no more than 0.4 dB apart, and then gives the margin
+with no range. The settings cannot be changed during a run.
 
 *Last message sent* tells the decoder how far the QSO had got, which changes
 what it assumes and so, sometimes, the margin. Left on *Automatic* it is worked
@@ -537,9 +539,14 @@ press *Swap stations* and press *Start* again. Do not mix the two directions in
 one run, as the calls given to the decoder are right for only one of them.
 
 Leave *Expected message* blank to use whatever each recording decodes to
-without added noise. *Average the recordings* treats them as one receive
-sequence, for repeats of the same message; more recordings usually give more
-margin, so quote how many were used.
+without added noise. A message typed there applies to every recording, and only
+that complete message counts.
+
+Each recording is measured on its own, and only its first T/R period is used.
+If the message does not decode even without added noise, usually because the
+*Submode* or *Rx frequency* is wrong, a window asks you to correct the settings.
+*Try again* decodes the same file with them and, if it works, keeps them for the
+remaining files; *Skip this file* goes on to the next one; *Stop* ends the run.
 
 The tool uses most of the processor, so *Start* switches *Monitor* and Tx off,
 and the measurement stops if either is switched on again. They are not switched
