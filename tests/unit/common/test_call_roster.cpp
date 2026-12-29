@@ -26,6 +26,7 @@
 #include "models/CallRosterModel.hpp"
 #include "models/CallRosterProxyModel.hpp"
 #include "models/DecodeHighlightingModel.hpp"
+#include "tests/ContextMenuTestSupport.hpp"
 #include "widgets/CallRosterSpotDialog.hpp"
 #include "widgets/CallRosterWidget.hpp"
 #include "widgets/Theme.hpp"
@@ -85,6 +86,7 @@ private slots:
   void widgetDefaultsPersistenceAndArrlFooter ();
   void widgetAttachesToLiveRoster ();
   void widgetCallsOnlyTheSelectedDecode ();
+  void contextMenuDistinguishesSelectionFromQuickCall ();
   void dockReadinessIsWindowGuards ();
   void narrowPanelKeepsFiltersAndActionsReachable ();
   void spotOptInDefaultsAndDialog ();
@@ -671,6 +673,43 @@ void TestCallRoster::widgetAttachesToLiveRoster ()
     QVERIFY (model.entryForCall ("G3BBB"));
   }
   QVERIFY (model.entryForCall ("G3BBB"));
+}
+
+void TestCallRoster::contextMenuDistinguishesSelectionFromQuickCall ()
+{
+  QTemporaryDir dir;
+  QVERIFY (dir.isValid ());
+  QSettings settings (dir.filePath ("settings.ini"), QSettings::IniFormat);
+  ActiveStations widget (&settings, QFont {});
+  auto * roster = widget.callRoster ();
+  auto * table = roster->tableView ();
+  auto entry = makeEntry ("K1AAA", "CQ", -4, 1000, QDateTime::currentMSecsSinceEpoch (), "FN42");
+  entry.decodeId = 12;
+  entry.callable = true;
+  roster->model ()->upsertDecode (entry);
+  widget.show ();
+  auto const point = table->visualRect (table->model ()->index (0, CallRosterModel::Call)).center ();
+  QString const select {"Select K1AAA (no Tx)"};
+  QString const call {"Call K1AAA and enable Tx"};
+  auto const normal = ContextMenuTest::open (*table, point);
+  QVERIFY (normal.contains (select));
+  QVERIFY (!normal.contains (call));
+  roster->setQuickCallEnabled (true);
+  qRegisterMetaType<Qt::KeyboardModifiers> ("Qt::KeyboardModifiers");
+  QSignalSpy calls {&widget, &ActiveStations::callRosterCallRequested};
+  auto const quick = ContextMenuTest::open (*table, point, select);
+  QCOMPARE (quick.mid (0, 3), QStringList ({select, call, ""}));
+  QCOMPARE (calls.count (), 1);
+  QCOMPARE (calls.first ().at (0).toString (), entry.call);
+  QCOMPARE (calls.first ().at (2).value<Qt::KeyboardModifiers> (), Qt::AltModifier);
+  ContextMenuTest::open (*table, point, call);
+  QCOMPARE (calls.count (), 2);
+  QCOMPARE (calls.last ().at (2).value<Qt::KeyboardModifiers> (), Qt::NoModifier);
+  roster->setCallEnabled (false);
+  auto const disabled = ContextMenuTest::open (*table, point);
+  QVERIFY (!disabled.contains (select));
+  QVERIFY (!disabled.contains (call));
+  QVERIFY (disabled.contains ("Copy Callsign (K1AAA)"));
 }
 
 void TestCallRoster::widgetCallsOnlyTheSelectedDecode ()

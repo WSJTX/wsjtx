@@ -29,6 +29,7 @@
 #include "DecodedMessageReaction.hpp"
 #include "MultiSettings.hpp"
 #include "SettingsBackup.hpp"
+#include "models/CallRosterModel.hpp"
 #include "tests/ContextMenuTestSupport.hpp"
 #include "widgets/CabrilloLogWindow.hpp"
 #include "widgets/DockWorkspace.hpp"
@@ -360,6 +361,26 @@ QString MainWindow::checkCompanionPanelsTest ()
             if (ui->dxGridEntry->text () != "EM12AB")
               return "Selecting a station without a grid skipped CALL3.TXT lookup.";
           }
+      }
+      {
+        // Call Roster no-Tx selection (Alt) must also set Tx even/1st opposite to the station.
+        ui->txFirstCheckBox->setChecked (true);
+        CallRosterEntry rosterEntry;
+        rosterEntry.call = "N0DDD";
+        rosterEntry.grid = "DN70";
+        rosterEntry.latestDecodeLine = "120000 -07  0.2 1250 ~  CQ N0DDD DN70";
+        rosterEntry.reception = currentCallRosterReception ();
+        rosterEntry.decodeId = 99;
+        rosterEntry.snr = -7;
+        rosterEntry.audioFreq = 1250;
+        rosterEntry.callable = true;
+        rosterEntry.lastHeardMs = QDateTime::currentMSecsSinceEpoch ();
+        m_callRosterModel->upsertDecode (rosterEntry, rosterEntry.lastHeardMs);
+        callFromRoster (rosterEntry.call, rosterEntry.decodeId, Qt::AltModifier);
+        if (ui->dxCallEntry->text () != "N0DDD" || ui->RxFreqSpinBox->value () != 1250
+            || m_txFirst || ui->txFirstCheckBox->isChecked ()
+            || enabledTx || waitDecodeEligible (source, m_mode, m_specOp))
+          return "Call Roster no-Tx selection did not set DX fields and opposite Tx period without enabling Tx.";
       }
       ui->dxCallEntry->setText ("K2XYZ");
       if (!waitDecodeEligible (source, m_mode, m_specOp))

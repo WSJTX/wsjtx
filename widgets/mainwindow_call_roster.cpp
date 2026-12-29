@@ -288,6 +288,12 @@ void MainWindow::callFromRoster (QString const& call, quint64, Qt::KeyboardModif
       rejected (tr ("That station is no longer available on the current band/mode."));
       return;
     }
+  if (modifiers == Qt::AltModifier)
+    {
+      selectStationWithoutTx (entry->call, entry->grid, entry->reception.mode,
+                              entry->audioFreq, entry->snr, decoded.timeInSeconds ());
+      return;
+    }
   // Aggregated roster rows only keep the latest decode; rewrite a directed final 73
   // into a fresh call so the operator can still start a new QSO from this row.
   if (DecodedMessageReaction::isFinal73ForOperator (decoded, entry->reception.receiveCall ())
