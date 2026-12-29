@@ -35,7 +35,8 @@ class DecodeThreadLongPolicyTests(unittest.TestCase):
     def test_linux_leaves_them_out_in_release_builds(self):
         self.assertOneCtest(".github/actions/build-linux-payload/action.yml",
                             '      run: >-\n'
-                            '        xvfb-run -a -s "-screen 0 1280x1024x24" ctest --parallel 3\n'
+                            '        xvfb-run -a -s "-noreset -screen 0 1280x1024x24"'
+                            ' ctest --parallel 3\n'
                             '        ${{ (' + RELEASE + ')' + LINUX_EXCLUDE + '\n'
                             '        ' + OUTPUTS + '\n')
 
