@@ -1800,10 +1800,15 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
       LABELS "gui;decoder;${fst4_mode_lower};integration"
       PROCESSORS 1)
   endforeach ()
+  set (wav_decoder_tests
+    test_wsjtx_jt9_wav test_wsjtx_jt4_wav test_wsjtx_jt65_wav test_wsjtx_q65_wav
+    test_wsjtx_fst4_wav test_wsjtx_fst4w_wav)
+  if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_property (TEST ${wav_decoder_tests} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif ()
   if (WSJT_ENABLE_TSAN)
-    set_tests_properties (test_wsjtx_jt4_wav test_wsjtx_jt9_wav test_wsjtx_jt65_wav test_wsjtx_q65_wav
-      test_wsjtx_fst4_wav test_wsjtx_fst4w_wav PROPERTIES
-      ENVIRONMENT "TSAN_OPTIONS=${wsjt_tsan_gui_options}")
+    set_property (TEST ${wav_decoder_tests} APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_gui_options}")
   endif ()
 
   set (live_test "test_wsjtx_live_audio_jtty")
