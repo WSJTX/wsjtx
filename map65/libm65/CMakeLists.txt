@@ -150,7 +150,7 @@ endif ()
 #  ipcomm.cpp
 #  )
 
-add_definitions (-DBIGSYM=1)
+add_compile_definitions (BIGSYM=1)
 set_source_files_properties (sec_midn.f90 PROPERTIES COMPILE_FLAGS -fno-second-underscore)
 # pol is genuine C-supplied state (bind(C, name='run_m65_'), called from
 # MAP65's audio callback) that the current implementation doesn't happen
@@ -389,9 +389,6 @@ add_executable (mapsim mapsim.f90)
 add_dependencies(mapsim m65impl)
 target_link_libraries (mapsim PRIVATE m65impl ${FFTW3_LIBRARIES})
 wsjt_add_simulator_usage_test (mapsim "Usage:[ ]+mapsim")
-
-#add_executable (synctest synctest.f90)
-#target_link_libraries (synctest m65impl ${FFTW3_LIBRARIES})
 
 if (WIN32)
   install (

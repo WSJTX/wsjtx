@@ -59,11 +59,8 @@ if (APPLE)
   endif ()
 
   set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-headerpad_max_install_names -Wl,-dead_strip_dylibs")
-endif (APPLE)
-
-if(APPLE)
-    add_compile_definitions(FORTRAN_APPLE)
-endif()
+  add_compile_definitions (FORTRAN_APPLE)
+endif ()
 
 include ("${CMAKE_CURRENT_LIST_DIR}/CMake/Modules/read_release_state.cmake")
 set (wsjt_release_state_file "${CMAKE_CURRENT_LIST_DIR}/release-state.txt")
@@ -163,9 +160,6 @@ endif (NOT CMAKE_BUILD_TYPE)
 if (CMAKE_BUILD_TYPE MATCHES "[Dd][Ee][Bb][Uu][Gg]")
   set (is_debug_build 1)
 endif ()
-
-# Uncomment locally to catch uses of Qt APIs deprecated through 5.15.
-#add_definitions(-DQT_DISABLE_DEPRECATED_BEFORE=0x050F00)
 
 #
 # Options & features
@@ -276,9 +270,9 @@ if (WSJT_FOX_OTP)
 endif ()
 
 if (WSJT_ENABLE_TESTS)
-     enable_testing ()
-     message (STATUS "Including tests")
- endif()
+  enable_testing ()
+  message (STATUS "Including tests")
+endif ()
 
 # Fresh build trees have no timing history. Give stable tests taking roughly
 # 10 seconds or longer a representative COST so parallel CTest runs start them
@@ -291,12 +285,8 @@ include (CMake/Sources.cmake)
 if (APPLE)
   set (WSJTX_BUNDLE_VERSION ${wsjtx_VERSION})
 
-  # make sure CMAKE_INSTALL_PREFIX ends in /
-  string (LENGTH "${CMAKE_INSTALL_PREFIX}" LEN)
-  math (EXPR LEN "${LEN} -1" )
-  string (SUBSTRING "${CMAKE_INSTALL_PREFIX}" ${LEN} 1 ENDCH)
-  if (NOT "${ENDCH}" STREQUAL "/")
-    set (CMAKE_INSTALL_PREFIX "${CMAKE_INSTALL_PREFIX}/")
+  if (NOT CMAKE_INSTALL_PREFIX MATCHES "/$")
+    string (APPEND CMAKE_INSTALL_PREFIX "/")
   endif ()
 endif (APPLE)
 
@@ -350,20 +340,20 @@ else ()
 endif ()
 
 # project definitions
-add_definitions (-DCMAKE_BUILD -DBIGSYM=1)
+add_compile_definitions (CMAKE_BUILD BIGSYM=1)
 if (NOT Boost_USE_STATIC_LIBS)
-  add_definitions (-DBOOST_ALL_DYN_LINK)
+  add_compile_definitions (BOOST_ALL_DYN_LINK)
 endif ()
 if (CMAKE_HOST_UNIX)
-  add_definitions (-DUNIX)
+  add_compile_definitions (UNIX)
 elseif (CMAKE_HOST_WIN32)
-  add_definitions (-DWIN32)
+  add_compile_definitions (WIN32)
 endif ()
 
 #
 # sub-directories
 #
-if (EXISTS ${CMAKE_SOURCE_DIR}/samples AND IS_DIRECTORY ${CMAKE_SOURCE_DIR}/samples)
+if (IS_DIRECTORY "${CMAKE_SOURCE_DIR}/samples")
   add_subdirectory (samples)
 endif ()
 if (WSJT_GENERATE_DOCS)
@@ -569,7 +559,7 @@ function (wsjt_link_fortran_openmp tgt)
     Fortran_MODULE_DIRECTORY ${WSJT_FORTRAN_OPENMP_MODULE_DIR})
 endfunction ()
 
-if (WSJT_ENABLE_TESTS AND EXISTS ${CMAKE_SOURCE_DIR}/tests AND IS_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
+if (WSJT_ENABLE_TESTS AND IS_DIRECTORY "${CMAKE_SOURCE_DIR}/tests")
   add_subdirectory (tests)
 endif ()
 
@@ -1845,20 +1835,12 @@ if (NOT EXISTS "${CMAKE_SOURCE_DIR}/samples")
 endif ()
 
 # make a library for WSJT-X UDP servers
-# add_library (wsjtx_udp SHARED ${UDP_library_CXXSRCS})
 add_library (wsjtx_udp-static STATIC ${UDP_library_CXXSRCS})
 wsjt_enable_qt_automoc (wsjtx_udp-static)
-#target_include_directories (wsjtx_udp
-#  INTERFACE
-#  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/wsjtx>
-#  )
 target_include_directories (wsjtx_udp-static
   INTERFACE
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/wsjtx>
   )
-#set_target_properties (wsjtx_udp PROPERTIES
-#  PUBLIC_HEADER "${UDP_library_HEADERS}"
-#  )
 set_target_properties (wsjtx_udp-static PROPERTIES
   OUTPUT_NAME wsjtx_udp
   )
