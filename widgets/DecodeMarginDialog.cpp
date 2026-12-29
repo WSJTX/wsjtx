@@ -63,7 +63,8 @@ namespace
   }
 }
 
-//! Percentage decoded against added noise, one curve for each recording.
+//! Percentage decoded against added noise, for each recording: the steps as
+//! dots, and the curve fitted to them, on which the margin lies.
 class MarginPlot final
   : public QWidget
 {
@@ -124,8 +125,25 @@ protected:
         p.setBrush (colour);
         QPolygonF line;
         for (auto const& l : r.levels) line << QPointF {x (l.db), y (double (l.hits) / l.trials)};
-        p.drawPolyline (line);
         for (auto const& point : line) p.drawEllipse (point, 2.5, 2.5);
+        p.setBrush (Qt::NoBrush);
+        if (r.has_margin)
+          {
+            // only between the first and last steps measured
+            auto const from = r.levels.front ().db;
+            auto const to = r.levels.back ().db;
+            QPolygonF curve;
+            for (int i = 0; i <= 200; ++i)
+              {
+                auto const db = from + (to - from) * i / 200.;
+                curve << QPointF {x (db), y (DecodeMargin::fitted (db, r.margin, r.width))};
+              }
+            p.drawPolyline (curve);
+          }
+        else
+          {
+            p.drawPolyline (line);    // nothing fitted yet
+          }
         if (r.has_margin)
           {
             p.setPen (QPen {colour, 1, Qt::DashLine});

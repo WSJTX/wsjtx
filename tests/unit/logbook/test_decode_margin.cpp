@@ -128,7 +128,10 @@ private Q_SLOTS:
   {
     std::vector<Level> levels {{0, 20, 20, 0}, {1, 19, 20, 0}, {2, 10, 20, 0}, {3, 1, 20, 0}, {4, 0, 20, 0}};
     double db {0.}, low {0.}, high {0.};
-    QVERIFY (fit_half (levels, &db));
+    double width {0.};
+    QVERIFY (fit_half (levels, &db, &width));
+    QVERIFY (width > 0.);
+    QCOMPARE (fitted (db, db, width), 0.5);
     QVERIFY2 (std::abs (db - 2.) < 0.2, qPrintable (QString::number (db)));
     QVERIFY (half_range (levels, &low, &high));
     QVERIFY (low <= db && db <= high && high - low < 1.);
@@ -292,13 +295,14 @@ private Q_SLOTS:
   }
 
   //! Optional: a real sweep. DECODE_MARGIN_CODEC, DECODE_MARGIN_WAV (";"
-  //! separated), _SUBMODE, _RX, _TRIALS, _MY, _DX, _DXGRID, _PICTURE.
+  //! separated), _PERIOD, _SUBMODE, _RX, _TRIALS, _MY, _DX, _DXGRID, _PICTURE.
   void real_sweep ()
   {
     auto const codec = qEnvironmentVariable ("DECODE_MARGIN_CODEC");
     if (codec.isEmpty ()) QSKIP ("set DECODE_MARGIN_CODEC and DECODE_MARGIN_WAV");
     Settings s;
     s.codec = codec;
+    if (qEnvironmentVariableIsSet ("DECODE_MARGIN_PERIOD")) s.period = qEnvironmentVariableIntValue ("DECODE_MARGIN_PERIOD");
     s.submode = qEnvironmentVariableIntValue ("DECODE_MARGIN_SUBMODE");
     s.rx = qEnvironmentVariableIntValue ("DECODE_MARGIN_RX");
     s.trials = qEnvironmentVariableIntValue ("DECODE_MARGIN_TRIALS");

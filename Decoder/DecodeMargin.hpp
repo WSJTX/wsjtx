@@ -73,6 +73,7 @@ namespace DecodeMargin
     std::vector<Level> levels;
     bool has_margin {false};
     double margin {0.};
+    double width {0.};          //!< of the fitted curve, dB
     bool has_range {false};
     double low {0.};
     double high {0.};
@@ -97,7 +98,9 @@ namespace DecodeMargin
   bool parse_decode (QJsonObject const&, Decode&);
 
   //! Maximum-likelihood logistic fit; false if the levels do not straddle 50 %.
-  bool fit_half (std::vector<Level> const&, double * db);
+  bool fit_half (std::vector<Level> const&, double * db, double * width = nullptr);
+  //! The fitted chance of decoding with `db` of noise added.
+  double fitted (double db, double half, double width);
   //! 95 % range of that point from the counting statistics alone.
   bool half_range (std::vector<Level> const&, double * low, double * high);
   //! Where to add levels half a step apart: a curve with no more than one

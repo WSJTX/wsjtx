@@ -266,7 +266,12 @@ namespace DecodeMargin
     return true;
   }
 
-  bool fit_half (std::vector<Level> const& levels, double * db)
+  double fitted (double db, double half, double width)
+  {
+    return 1. / (1. + std::exp ((db - half) / width));
+  }
+
+  bool fit_half (std::vector<Level> const& levels, double * db, double * fitted_width)
   {
     if (levels.size () < 2) return false;
     double low {levels.front ().db}, high {levels.front ().db};
@@ -292,7 +297,7 @@ namespace DecodeMargin
           double sum {0.};
           for (auto const& l : levels)
             {
-              auto const p = qBound (1e-9, 1. / (1. + std::exp ((l.db - mid) / width)), 1. - 1e-9);
+              auto const p = qBound (1e-9, fitted (l.db, mid, width), 1. - 1e-9);
               sum += l.hits * std::log (p) + (l.trials - l.hits) * std::log (1. - p);
             }
           return sum;
@@ -312,6 +317,7 @@ namespace DecodeMargin
               {
                 best = value;
                 if (db) *db = low + 0.02 * step;
+                if (fitted_width) *fitted_width = width;
               }
           }
       }
@@ -360,7 +366,7 @@ namespace DecodeMargin
 
   void conclude (Result& result)
   {
-    result.has_margin = fit_half (result.levels, &result.margin);
+    result.has_margin = fit_half (result.levels, &result.margin, &result.width);
     result.has_range = result.has_margin && half_range (result.levels, &result.low, &result.high);
   }
 

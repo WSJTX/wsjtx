@@ -475,8 +475,9 @@ dB, at which half of the trials decode. The *95% range* shows how far that
 figure could move by chance with the number of trials used.
 
 The example below compares three Q65-60E recordings of one station, one curve
-each. The dashed lines mark the margins, listed with their 95% ranges above the
-plot.
+each. The dots are the measured steps and the curve is the one fitted to them.
+The dashed lines mark the margins, where the curves cross 50%, listed with
+their 95% ranges above the plot.
 
 .Decoding margins of three Q65-60E recordings
 image::decode-margin.png[align="center",alt="Q65 decoding margin window"]
@@ -499,8 +500,9 @@ used is shown in the list. Type a value to choose it yourself.
 
 Noise is added until a step gives no decodes. *Stop* ends the run sooner; if the
 steps already completed span 50%, the margin from them is shown. When no more
-than one step falls between all the trials decoding and none, steps half as far
-apart are added there. The settings cannot be changed during a run.
+than one step falls between all the trials decoding and none, the tool
+automatically adds steps half as far apart there, so that the 95% range can be
+relied on. The settings cannot be changed during a run.
 
 Set *Max Drift* for recordings that need it, as in the main window.
 
