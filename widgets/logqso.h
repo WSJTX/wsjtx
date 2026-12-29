@@ -29,6 +29,7 @@ public:
   explicit LogQSO(QString const& programTitle, QSettings *, Configuration const *, LogBook *, QWidget *parent = 0);
   ~LogQSO();
   void initLogQSO(QsoLogData const&);
+  void storeSettings () const;
 
 public slots:
   void accept();
@@ -51,7 +52,6 @@ protected:
 private:
   void loadSettings ();
   void loadComments ();
-  void storeSettings () const;
   void propModeChanged ();
   void commentsChanged(const QString& text);
   void on_addButton_clicked ();

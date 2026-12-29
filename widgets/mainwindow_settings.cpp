@@ -2,8 +2,11 @@
 #include "models/CallRosterModel.hpp"
 #include "DecodeRuleSettings.hpp"
 #include "RoundRobinSelection.hpp"
+#include "widgets/CentralLayout.hpp"
 #include "ui_mainwindow.h"
 #include "widegraph.h"
+#include "DockWorkspace.hpp"
+#include "DockWidget.h"
 #include "commons.h"
 #include "MessageBox.hpp"
 #include "widgets/messageaveraging.h"
@@ -41,46 +44,28 @@ namespace {
 
 void MainWindow::writeSettings()
 {
+  m_astroController.write_settings ();
+  if (m_astroWidget && m_astroWidget->isVisible ()) m_astroWidget->save_position ();
   m_settings->beginGroup("MainWindow");
-  if (ui->actionSWL_Mode->isChecked ())
-    {
-      m_settings->setValue ("SWLView", true);
-      m_settings->setValue ("ShowMenus", ui->cbMenus->isChecked ());
-      m_settings->setValue ("geometry", geometries ()[0]);
-      m_settings->setValue ("SWLModeGeometry", saveGeometry ());
-      m_settings->setValue ("geometryNoControls", geometries ()[2]);
-    }
-  else
-    {
-      if (ui->cbMenus->isChecked())
-        {
-          m_settings->setValue ("SWLView", ui->actionSWL_Mode->isChecked ());
-          m_settings->setValue ("ShowMenus", true);
-          m_settings->setValue ("geometry", saveGeometry ());
-          m_settings->setValue ("SWLModeGeometry", geometries ()[1]);
-          m_settings->setValue ("geometryNoControls", geometries ()[2]);
-        }
-      else
-        {
-          m_settings->setValue ("SWLView", ui->actionSWL_Mode->isChecked ());
-          m_settings->setValue ("ShowMenus", false);
-          m_settings->setValue ("geometry", geometries ()[0]);
-          m_settings->setValue ("SWLModeGeometry", geometries ()[1]);
-          m_settings->setValue ("geometryNoControls", saveGeometry ());
-        }
-    }
+  auto const views = geometries ();
+  m_settings->setValue ("SWLView", ui->actionSWL_Mode->isChecked ());
+  m_settings->setValue ("ShowMenus", ui->cbMenus->isChecked ());
+  m_settings->setValue ("geometry", views[0]);
+  m_settings->setValue ("SWLModeGeometry", views[1]);
+  m_settings->setValue ("geometryNoControls", views[2]);
+  m_settings->setValue ("CarriedGeometry", carriesGeometry () ? saveGeometry () : QByteArray {});
   m_settings->setValue ("state", saveState ());
   m_settings->setValue("MRUdir", m_path);
   m_settings->setValue("TxFirst",m_txFirst);
   m_settings->setValue("DXcall",ui->dxCallEntry->text());
   m_settings->setValue("DXgrid",ui->dxGridEntry->text());
-  m_settings->setValue("AstroDisplayed", m_astroWidget && m_astroWidget->isVisible());
+  m_settings->setValue("AstroDisplayed", ui->actionAstronomical_data->isChecked ());
   m_settings->setValue("MsgAvgDisplayed", m_msgAvgWidget && m_msgAvgWidget->isVisible ());
   m_settings->setValue("FoxLogDisplayed", m_foxLogWindow && m_foxLogWindow->isVisible ());
   m_settings->setValue("ContestLogDisplayed", m_contestLogWindow && m_contestLogWindow->isVisible ());
-  m_settings->setValue("ActiveStationsDisplayed", m_ActiveStationsWidget && m_ActiveStationsWidget->isVisible ());
-  m_settings->setValue("HeardByDisplayed", m_heardByWindow && m_heardByWindow->isVisible ());
-  m_settings->setValue("LiveCQViewDisplayed", m_liveCQViewWindow && m_liveCQViewWindow->isVisible ());
+  m_settings->setValue("ActiveStationsDisplayed", !m_activeStationsDock->isClosed ());
+  m_settings->setValue("HeardByDisplayed", !m_heardByDock->isClosed ());
+  m_settings->setValue("LiveCQViewDisplayed", !m_liveCQViewDock->isClosed ());
   m_settings->setValue("QSYMessageCreatorDisplayed", m_QSYMessageCreatorWidget && m_QSYMessageCreatorWidget->isVisible ());
   m_settings->setValue("ShowQSYMessages", ui->actionEnable_QSY_Popups->isChecked());
   m_settings->setValue("QSYMonitorDisplayed", m_qsymonitorWidget && m_qsymonitorWidget->isVisible ());
@@ -109,6 +94,8 @@ void MainWindow::writeSettings()
   m_settings->setValue("JTTY_LowerCase",ui->cbLowerCase->isChecked());
   m_settings->remove ("JTTY_IncludeTime");
   m_settings->endGroup();
+  m_dockWorkspace->saveLayout (*m_settings);
+  m_dockWorkspace->savePanelSettings ();
 
   // do this in the General group because we save the parameters from various places
   if(m_mode=="JT9") {
@@ -168,7 +155,7 @@ void MainWindow::writeSettings()
   } else {
     m_settings->setValue ("DialFreq", QVariant::fromValue(m_operatingFrequency.remembered ()));
   }
-  m_settings->setValue("SkedFreq",m_skedFreq);
+  m_settings->setValue ("SkedFreq", m_astroController.sked_frequency ());
   m_settings->setValue("OutAttenuation", ui->outAttenuation->value ());
   m_settings->setValue("NoSuffix",m_noSuffix);
   m_settings->setValue("GUItab",ui->tabWidget->currentIndex());
@@ -196,7 +183,7 @@ void MainWindow::writeSettings()
   m_settings->setValue ("JT65AP", ui->actionEnable_AP_JT65->isChecked ());
   m_settings->setValue ("AutoClearAvg", ui->actionAuto_Clear_Avg->isChecked ());
   m_settings->setValue ("DisableClicksOnWaterfall", ui->actionDisable_clicks_on_waterfall->isChecked ());
-  m_settings->setValue("SplitterState",ui->decodes_splitter->saveState());
+  m_centralLayout->saveSplitter (*m_settings);
   m_settings->setValue("Blanker",ui->sbNB->value());
   m_settings->setValue("Score",m_score);
   m_settings->setValue("EchoAvg",ui->sbEchoAvg->value());
@@ -300,6 +287,32 @@ void MainWindow::updateDecodeRuleActions ()
   refreshCallRosterPresentation ();
 }
 
+void MainWindow::readViewSettings ()
+{
+  m_settings->beginGroup("MainWindow");
+  std::array<QByteArray, 3> the_geometries;
+  the_geometries[0] = m_settings->value ("geometry", saveGeometry ()).toByteArray ();
+  the_geometries[1] = m_settings->value ("SWLModeGeometry").toByteArray ();
+  the_geometries[2] = m_settings->value ("geometryNoControls").toByteArray ();
+  auto SWL_mode = m_settings->value ("SWLView", false).toBool ();
+  auto show_menus = m_settings->value ("ShowMenus", true).toBool ();
+  auto current_view_mode = SWL_mode ? 1 : show_menus ? 0 : 2;
+  // Legacy profiles initialized both unused views alike, but always saved the active window.
+  if (!m_settings->contains ("CarriedGeometry") && the_geometries[1] == the_geometries[2])
+    {
+      if (current_view_mode != 1) the_geometries[1].clear ();
+      if (current_view_mode != 2) the_geometries[2].clear ();
+    }
+  ui->actionSWL_Mode->setChecked (SWL_mode);
+  {
+    QSignalBlocker const blocker {ui->cbMenus};
+    ui->cbMenus->setChecked (show_menus);
+  }
+  change_layout (current_view_mode);
+  geometries (current_view_mode, the_geometries, m_settings->value ("CarriedGeometry").toByteArray ());
+  m_settings->endGroup ();
+}
+
 void MainWindow::readSettings()
 {
   m_callRosterModel->setMaxAgeSeconds (m_settings->value (QStringLiteral ("ActiveStations/CallRoster/MaxAgeSeconds"),
@@ -308,20 +321,13 @@ void MainWindow::readSettings()
   ui->cbAutoSeq->setVisible(false);
   ui->respondComboBox->setVisible(false);
 
+  readViewSettings ();
   m_settings->beginGroup("MainWindow");
-  std::array<QByteArray, 3> the_geometries;
-  the_geometries[0] = m_settings->value ("geometry", saveGeometry ()).toByteArray ();
-  the_geometries[1] = m_settings->value ("SWLModeGeometry", saveGeometry ()).toByteArray ();
-  the_geometries[2] = m_settings->value ("geometryNoControls", saveGeometry ()).toByteArray ();
-  auto SWL_mode = m_settings->value ("SWLView", false).toBool ();
-  auto show_menus = m_settings->value ("ShowMenus", true).toBool ();
-  ui->actionSWL_Mode->setChecked (SWL_mode);
-  ui->cbMenus->setChecked (show_menus);
   ui->cbLowerCase->setChecked(m_settings->value("JTTY_LowerCase",false).toBool());
-  auto current_view_mode = SWL_mode ? 1 : show_menus ? 0 : 2;
-  change_layout (current_view_mode);
-  geometries (current_view_mode, the_geometries);
   restoreState (m_settings->value ("state", saveState ()).toByteArray ());
+  m_settings->endGroup ();
+  m_dockWorkspace->restoreLayout (*m_settings);
+  m_settings->beginGroup ("MainWindow");
   setDXInfo(m_settings->value ("DXcall", QString {}).toString (),
            m_settings->value ("DXgrid", QString {}).toString ());
   m_path = m_settings->value("MRUdir", m_config.save_directory ().absolutePath ()).toString ();
@@ -364,7 +370,9 @@ void MainWindow::readSettings()
   m_mode=m_settings->value("Mode","FT8").toString();
   m_settings->endGroup();
 
-  // do this outside of settings group because it uses groups internally
+  // Older profiles can have tracking checked after View turned corrections off.
+  // Never resume rig control on startup with its controls hidden.
+  if (!displayAstro) m_astroController.set_tracking_selected (false);
   ui->actionAstronomical_data->setChecked (displayAstro);
   ui->actionEnable_QSY_Popups->setChecked (enableQSYpopups);
 
@@ -497,8 +505,7 @@ void MainWindow::readSettings()
   ui->sbTR_FST4W->setValue (m_settings->value ("TRPeriod_FST4W", 15).toInt());
   m_operatingFrequency.loadRemembered (m_settings->value ("DialFreq",
     QVariant::fromValue<Frequency> (default_frequency)).value<Frequency> ());
-  m_skedFreq=m_settings->value("SkedFreq",1296.065).toDouble();
-  QTimer::singleShot (1000, [=] {if (m_astroWidget) m_astroWidget->setSkedFreq(m_skedFreq);});
+  m_astroController.set_sked_frequency (m_settings->value ("SkedFreq", 1296.065).toDouble ());
   if(m_mode=="MSK144") m_msk144basefreq = m_operatingFrequency.remembered ();  // MSK144 QSY
   ui->WSPRfreqSpinBox->setValue(0); // ensure a change is signaled
   ui->WSPRfreqSpinBox->setValue(m_settings->value("WSPRfreq",1500).toInt());
@@ -601,7 +608,7 @@ void MainWindow::readSettings()
   ui->actionEnable_AP_JT65->setChecked (m_settings->value ("JT65AP", false).toBool());
   ui->actionAuto_Clear_Avg->setChecked (m_settings->value ("AutoClearAvg", false).toBool());
   ui->actionDisable_clicks_on_waterfall->setChecked (m_settings->value ("DisableClicksOnWaterfall", false).toBool());
-  ui->decodes_splitter->restoreState(m_settings->value("SplitterState").toByteArray());
+  m_centralLayout->restoreSplitter (*m_settings);
   ui->sbNB->setValue(m_settings->value("Blanker",0).toInt());
   ui->sbEchoAvg->setValue(m_settings->value("EchoAvg",10).toInt());
   {
@@ -626,9 +633,12 @@ void MainWindow::readSettings()
   if (displayMsgAvg) on_actionMessage_averaging_triggered();
   if (displayFoxLog) on_fox_log_action_triggered ();
   if (displayContestLog) on_contest_log_action_triggered ();
-  if (displayActiveStations) on_actionActiveStations_triggered();
-  if (displayHeardBy) on_actionHeard_by_triggered (true);
-  if (displayLiveCQView) on_actionLiveCQView_triggered (true);
+  if (displayActiveStations) setCompanionOpen (m_activeStationsDock, true, false);
+  if (displayHeardBy) setCompanionOpen (m_heardByDock, true, false);
+  if (displayLiveCQView) setCompanionOpen (m_liveCQViewDock, true, false);
+  m_dockWorkspace->restoreTabSelection ();
+  m_arrangingCompanions = false;
+  updateCompanionActivity ();
   if (displayQSYMessageCreator) on_actionQSYMessage_Creator_triggered();
   if (displayQSYMonitor) on_actionQSY_Monitor_triggered();
 

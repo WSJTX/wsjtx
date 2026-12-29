@@ -175,6 +175,7 @@ void TransceiverBase::set (TransceiverState const& s,
   try
     {
       last_sequence_number_ = sequence_number;
+      if (!s.ptt ()) ptt_refused_ = false;
       may_update u {this, true};
       bool was_online {requested_.online ()};
       if (!s.online () && was_online)
@@ -204,6 +205,31 @@ void TransceiverBase::set (TransceiverState const& s,
             do_blocksize (s.blocksize());
             audio_cmd = true;
             requested_.blocksize (s.blocksize ());
+          }
+          if (requested_.rx_antenna() != s.rx_antenna()) {
+            do_rx_antenna (s.rx_antenna());
+            audio_cmd = true;
+            requested_.rx_antenna (s.rx_antenna ());
+          }
+          if (requested_.iq_center() != s.iq_center()) {
+            // A center that the radio refuses is sent again with the next state, and it is an audio
+            // command only once accepted: while it is refused, every later state would otherwise
+            // skip its PTT and frequency changes. The state that finally takes it may also key or
+            // unkey, and neither is held behind it.
+            if (do_iq_center (s.iq_center())) {
+              requested_.iq_center (s.iq_center ());
+              if (requested_.ptt () == s.ptt ()) audio_cmd = true;
+            }
+          }
+          if (requested_.iq_attenuation() != s.iq_attenuation()) {
+            do_iq_attenuation (s.iq_attenuation());
+            audio_cmd = true;
+            requested_.iq_attenuation (s.iq_attenuation ());
+          }
+          if (requested_.tx_antenna() != s.tx_antenna()) {
+            do_tx_antenna (s.tx_antenna());
+            audio_cmd = true;
+            requested_.tx_antenna (s.tx_antenna ());
           }
           if (!period_applied_ || applied_period_ != s.period()) {
             bool const had_applied_period {period_applied_};
@@ -259,7 +285,10 @@ void TransceiverBase::set (TransceiverState const& s,
             };
             bool ptt_on {false};
             bool ptt_off {false};
-            if (s.ptt () != requested_.ptt ())
+            // A refused key-down is not repeated by a later send of the same
+            // state (Enable Tx, a Tx frequency change); the next PTT-on after a
+            // PTT-off tries again.
+            if (s.ptt () != requested_.ptt () && !(s.ptt () && ptt_refused_))
               {
                 ptt_on = s.ptt ();
                 ptt_off = !s.ptt ();
@@ -505,6 +534,7 @@ void TransceiverBase::set (TransceiverState const& s,
                 ? result.start_serial : std::nullopt;
               result = {request, RigFrequency::Outcome::Failed, RigFrequency::Basis::Retained,
                 path == RigFrequency::Path::Tx ? actual_.tx_frequency () : actual_.frequency (), start_serial};
+              result.failure_reason = message;
               Q_EMIT frequency_result (result);
             }
         }
@@ -517,6 +547,8 @@ void TransceiverBase::startup ()
   CAT_TRACE ("startup\n");
   failure_reported_ = false;
   for (auto& basis : frequency_basis_) basis = RigFrequency::Basis::Retained;
+  for (auto& serial : frequency_readback_serial_) serial = 0;
+  polled_split_.reset ();
   for (auto& result : frequency_results_) result = RigFrequency::Result {};
   QString message;
   try
@@ -563,6 +595,7 @@ void TransceiverBase::shutdown ()
       try
         {
           // try and ensure PTT isn't left set
+          do_cancel_key_down ();
           do_ptt (false);
           do_post_ptt (false);
           if (requested_.split () || partial_split_)
@@ -584,6 +617,7 @@ void TransceiverBase::shutdown ()
   actual_ = TransceiverState {};
   requested_ = TransceiverState {};
   partial_split_ = false;
+  ptt_refused_ = false;
   period_applied_ = false;
   applied_period_ = 0.0;
 }
@@ -670,8 +704,17 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
       return;
     }
   Q_EMIT frequency_result (result);
+  if (index) polled_split_.reset ();
   auto const previous = active_frequency_[index];
   auto const previous_result = active_frequency_result_[index];
+  auto const report_failure = [&] (QString const& reason) {
+    active_frequency_[index] = previous;
+    active_frequency_result_[index] = previous_result;
+    result = {request, Outcome::Failed, Basis::Retained, current, result.start_serial};
+    result.failure_reason = reason;
+    if (same_operation (frequency_results_[index].request, request)) frequency_results_[index] = result;
+    Q_EMIT frequency_result (result);
+  };
   active_frequency_[index] = request;
   active_frequency_result_[index] = &result;
   try
@@ -693,13 +736,14 @@ void TransceiverBase::apply_frequency (TransceiverState const& s, RigFrequency::
           if (result.outcome != Outcome::Deferred) do_post_frequency (value, s.mode ());
         }
     }
+  catch (std::exception const& e)
+    {
+      report_failure (QString::fromUtf8 (e.what ()));
+      throw;
+    }
   catch (...)
     {
-      active_frequency_[index] = previous;
-      active_frequency_result_[index] = previous_result;
-      result = {request, Outcome::Failed, Basis::Retained, current, result.start_serial};
-      if (same_operation (frequency_results_[index].request, request)) frequency_results_[index] = result;
-      Q_EMIT frequency_result (result);
+      report_failure (unexpected);
       throw;
     }
   active_frequency_[index] = previous;
@@ -712,6 +756,16 @@ void TransceiverBase::defer_frequency (RigFrequency::Path path)
 {
   auto result = active_frequency_result_[path == RigFrequency::Path::Tx];
   if (result) result->outcome = RigFrequency::Outcome::Deferred;
+}
+
+bool TransceiverBase::refuse_frequency (RigFrequency::Path path)
+{
+  auto result = active_frequency_result_[path == RigFrequency::Path::Tx];
+  // A key-down must not go ahead on another frequency than the one requested.
+  if (!result || requested_.ptt ()) return false;
+  result->outcome = RigFrequency::Outcome::Deferred;
+  result->refused = true;
+  return true;
 }
 
 void TransceiverBase::fail_pending_frequencies ()
@@ -736,6 +790,20 @@ void TransceiverBase::frequency_poll_complete ()
           && frequency_polls_remaining_[index] && !--frequency_polls_remaining_[index])
         {
           result.outcome = Outcome::Failed;
+          auto const observed = index ? actual_.tx_frequency () : actual_.frequency ();
+          bool const fresh_readback = frequency_basis_[index] == Basis::Readback
+            && observed != 0
+            && (!result.start_serial || frequency_readback_serial_[index] > *result.start_serial);
+          if (fresh_readback)
+            {
+              result.applied = observed;
+              result.basis = Basis::Readback;
+            }
+          else
+            {
+              result.basis = Basis::Retained;
+            }
+          if (index) result.observed_split = polled_split_;
           Q_EMIT frequency_result (result);
         }
     }
@@ -756,7 +824,9 @@ void TransceiverBase::frequency_evidence (RigFrequency::Path path, Frequency val
     (result.outcome == Outcome::Pending ? result.request : Request {});
   if (pending && basis == Basis::BackendOperation
       && frequency_readback_expected (path, pending.target)) return;
-  Q_EMIT frequency_observation (Evidence {pending ? pending.generation : frequency_generation_, ++frequency_serial_,
+  auto const serial = ++frequency_serial_;
+  if (basis == Basis::Readback) frequency_readback_serial_[index] = serial;
+  Q_EMIT frequency_observation (Evidence {pending ? pending.generation : frequency_generation_, serial,
     pending ? pending.path : path, value, basis, pending});
   if (pending && same_operation (result.request, pending)
       && within_resolution (value, pending.target, frequency_resolution_))
@@ -788,10 +858,21 @@ void TransceiverBase::update_other_frequency (Frequency tx, RigFrequency::Basis 
   frequency_evidence (RigFrequency::Path::Tx, tx, basis);
 }
 
+void TransceiverBase::invalidate_frequency_readback (RigFrequency::Path path)
+{
+  // Keep the displayed dial, but neither a new request nor a replay can rely on it.
+  auto const index = path == RigFrequency::Path::Tx;
+  frequency_basis_[index] = RigFrequency::Basis::Retained;
+  auto& cached = frequency_results_[index];
+  if (cached.outcome == RigFrequency::Outcome::Established) cached = {};
+}
+
 void TransceiverBase::update_split (bool state)
 {
   CAT_TRACE ("state: " << state);
   actual_.split (state);
+  if (!active_frequency_[1] && !frequency_setter_depth_[1])
+    polled_split_ = state;
   if (!state) partial_split_ = false;
 }
 

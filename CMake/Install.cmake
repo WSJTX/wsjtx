@@ -134,6 +134,7 @@ install (FILES
 install (FILES
   COPYING
   doc/BOOST-LICENSE.txt
+  doc/QT-ADS-LICENSE.txt
   AUTHORS
   THANKS
   NEWS

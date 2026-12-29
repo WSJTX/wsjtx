@@ -158,6 +158,15 @@ private:
   Qt::MouseButton pressed_button_;
   ClickState click_state_;
 
+  struct DecodedPayloadSpan
+  {
+    int start {0};
+    int end {0};
+  };
+
+  void insertRow (QString const&, Theme::TextStyle const&, std::optional<DecodedPayloadSpan>,
+                  QString const& call1 = {}, QString const& call2 = {},
+                  QTextCursor::MoveOperation = QTextCursor::End);
   void highlightDisplayedText (QString const&, Theme::TextStyle const&, bool last_period_only);
   void highlightCall (QString const&, Theme::TextStyle const&, bool last_period_only);
   QVector<int> decoded_message_positions (QString const&) const;
@@ -172,10 +181,7 @@ private:
   long long modified_vertical_scrollbar_max_;
   QToolButton * return_to_live_button_;
   int live_scroll_position_;
-  QTextCursor last_insert_cursor_;
   QTextCursor last_decoded_cursor_;
-  int last_decoded_payload_start_ {};
-  int last_decoded_payload_end_ {};
 };
 
 #endif // DISPLAYTEXT_H

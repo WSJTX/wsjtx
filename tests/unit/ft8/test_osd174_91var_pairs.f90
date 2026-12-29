@@ -162,12 +162,24 @@ program test_osd174_91var_pairs
   enddo
 
   allocate(ws)
+  if(.not.tiesonly.and.(curated.or.nargs.lt.3)) then
+    ! A masked pair must stop its chain. Skipping the pair exposes an
+    ! older candidate at distance 1192 instead of the legal winner at 1240.
+    apmask=0
+    apmask(1:8)=1
+    do i=1,N
+      llr(i)=merge(1.,-1.,modulo(i*176,179).lt.89)*real(N+1-modulo((i-1)*16,N))
+    enddo
+    nd=3
+    call osd174_91var_core(llr,apmask,nd,m1,cw1,nh1,dmin1,1,0,.true.,pu1,ws)
+    call osd174_91var(llr,apmask,nd,m2,cw2,nh2,dmin2,1,0,ws)
+    if(any(cw1.ne.cw2).or.any(m1.ne.m2).or.nh1.ne.nh2.or.transfer(dmin1,1).ne.transfer(dmin2,1)) &
+      error stop 'masked pair did not stop its chain'
+  endif
+
   ws%ckey=-1
-  ws%pkey=-1
-  ws%head=size(ws%nxt)+1
+  ws%head=-1
   ws%nxt=-1
-  ws%pi1=-1
-  ws%pi2=-1
   nfail=0; nimproved=0; nok=0; nrun=0; nseen=0
   do ic=1,ncases
     if(.not.selected(ic)) cycle

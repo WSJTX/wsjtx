@@ -192,6 +192,8 @@ namespace DecodeOutputPlan
 
   SelectionExclusions selectionExclusions (QString const& sender, bool workedOnBand,
                                            SelectionFilterContext const& context);
+  bool shouldMuteAlerts (SelectionExclusions const& exclusions, bool selecting,
+                         bool bypass, bool ignoreListed);
 
   struct ExperimentalFilterContext
   {
@@ -220,7 +222,7 @@ namespace DecodeOutputPlan
     int wideGraphRxFrequency {0};
     int q65Tolerance {10};
     bool enableVhfFeatures {false};
-    bool includeAveragingVisible {false};
+    bool averagingAvailable {false};
     bool includeAveraging {false};
     bool blockRightDisplay {false};
   };

@@ -1,6 +1,8 @@
 #include "plotter.h"
+#include "PlotterHiDpi.hpp"
 #include <math.h>
 #include <QAction>
+#include <QEvent>
 #include <QMenu>
 #include <QPainter>
 #include <QDateTime>
@@ -21,6 +23,7 @@ namespace
 {
   // Matches WideGraph's m_swide capacity and dialog width limit.
   constexpr int kWaterfallStorageWidth = 2048;
+  constexpr int kScaleHeight = 30;
 
   int drawablePixel(int x, int extent)
   {
@@ -75,22 +78,44 @@ extern "C" {
   void plotsave_(float swide[], int* m_w , int* m_h1, int* irow);
 }
 
+static void flattenWaterfallRow (float * samples, int begin, int end, int flatten)
+{
+  int count = end - begin;
+  if (count <= 0) return;
+  // flat4 divides npts by nseg (10); avoid zero-length segments on tiny slices.
+  int mode = count >= 10 ? flatten : 0;
+  flat4_ (samples + begin, &count, &mode);
+}
+
 extern dec_data_t& dec_data;
 
 CPlotter::CPlotter(QWidget *parent) :                  //CPlotter Constructor
   QFrame {parent},
 //  m_set_freq_action {new QAction {tr ("&Set Rx && Tx Offset"), this}},
   m_bScaleOK {false},
+  m_bCurrent {false},
+  m_bCumulative {true},
+  m_bLinearAvg {false},
   m_bReference {false},
   m_bReference0 {false},
+  m_bQ65_Sync {false},
+  m_bResized {false},
+  m_bars {true},
   m_plotZero {0},
   m_plotGain {0},
   m_plot2dGain {0},
   m_plot2dZero {0},
+  m_waterfallAvg {2},
+  m_Flatten {1},
   m_nSubMode {0},
+  m_nfa {600},
+  m_nfb {1400},
+  m_nUTC {-1},
+  m_timestamp {1},
   m_Running {false},
   m_paintEventBusy {false},
   m_dialFreq {0.},
+  m_TRperiod {0.},
   m_sum {},
   m_dBStepSize {10},
   m_line {0},
@@ -100,9 +125,9 @@ CPlotter::CPlotter(QWidget *parent) :                  //CPlotter Constructor
   m_Percent2DScreen0 {0},
   m_rxFreq {1020},
   m_txFreq {0},
+  m_tol {100},
   m_lastMouseX {-1},
   m_lastPaintedX {-1}
-//  m_tol {100}
 {
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   setFocusPolicy(Qt::ClickFocus);
@@ -139,56 +164,106 @@ QSize CPlotter::sizeHint() const
   return QSize(180, 180);
 }
 
+void CPlotter::ensureBackingPixmaps (bool forceRedraw, bool triggerUpdate)
+{
+  if (!size ().isValid () || size ().isEmpty ()) return;
+  auto const dpr = PlotterHiDpi::effectiveDpr (*this);
+  bool const sizeChanged = (m_Size != size () || (m_bReference != m_bReference0)
+                            || m_Percent2DScreen != m_Percent2DScreen0);
+  bool const dprChanged = !qFuzzyCompare (m_dpr, dpr);
+  if (!sizeChanged && !dprChanged && !forceRedraw) return;
+
+  if (sizeChanged || dprChanged) {
+    m_dpr = dpr;
+    if (sizeChanged) {
+      m_Size = size ();
+      m_scale.setWidth (m_Size.width ());
+      updateAutoBins ();
+      m_h = m_Size.height ();
+      m_h2 = m_Percent2DScreen * m_h / 100.0;
+      if (m_h2 > m_h - kScaleHeight) m_h2 = m_h - kScaleHeight;
+      if (m_bReference) m_h2 = m_h - kScaleHeight;
+      if (m_h2 < 1) m_h2 = 1;
+      m_h1 = m_h - m_h2;
+      m_WaterfallPixmap = QPixmap (kWaterfallStorageWidth, m_h1);
+      m_WaterfallPixmap.fill (plotBackground (Qt::black));
+      auto const waterfallHeight = static_cast<std::size_t> (std::max (0, m_h1));
+      if (m_waterfallRows.size () > waterfallHeight) m_waterfallRows.resize (waterfallHeight);
+      m_Percent2DScreen0 = m_Percent2DScreen;
+      m_bReference0 = m_bReference;
+      m_bResized = true;
+      m_vpixperdiv = float (m_h2) / float (VERT_DIVS);
+      m_x = 0;
+    }
+    m_DialOverlayPixmap = PlotterHiDpi::makePixmap ({m_Size.width (), m_h}, m_dpr);
+    m_DialOverlayPixmap.fill (Qt::transparent);
+    m_HoverOverlayPixmap = PlotterHiDpi::makePixmap ({m_Size.width (), m_h}, m_dpr);
+    m_HoverOverlayPixmap.fill (Qt::transparent);
+    m_2DPixmap = PlotterHiDpi::makePixmap ({m_Size.width (), m_h2}, m_dpr);
+    m_2DPixmap.fill (plotBackground (Qt::black));
+    m_OverlayPixmap = PlotterHiDpi::makePixmap ({m_Size.width (), m_h2}, m_dpr);
+    m_OverlayPixmap.fill (plotBackground (Qt::black));
+    m_ScalePixmap = PlotterHiDpi::makePixmap ({m_scale.width (), kScaleHeight}, m_dpr);
+    m_ScalePixmap.fill (plotBackground (Qt::white));
+    if (m_WaterfallPixmap.isNull ()) {
+      m_WaterfallPixmap = QPixmap (kWaterfallStorageWidth, m_h1);
+      m_WaterfallPixmap.fill (plotBackground (Qt::black));
+    }
+  }
+  DrawOverlay ();
+  if (m_bScaleOK) {
+    if (sizeChanged || forceRedraw) {
+      drawSavedWaterfall ();
+    } else {
+      int waterfallWidth = m_WaterfallPixmap.width ();
+      if (!m_waterfallRows.empty () && waterfallWidth > 0) {
+        QScopedValueRollback<bool> const repainting {m_bReplot, true};
+        m_bFirst = true;
+        draw (nullptr, false, m_mode == "Q65" && m_bQ65_Sync);
+      } else {
+        m_2DPixmap = m_OverlayPixmap;
+      }
+    }
+  } else if (m_plotTheme == Theme::Id::Dark || colorblindPlot () || monochromePlot ()) {
+    m_2DPixmap = m_OverlayPixmap;
+  }
+  if (triggerUpdate) update ();
+}
+
 void CPlotter::resizeEvent(QResizeEvent* )                    //resizeEvent()
 {
-  if(!size().isValid()) return;
-  if( m_Size != size() or (m_bReference != m_bReference0) or
-      m_Percent2DScreen != m_Percent2DScreen0) {
-    m_Size = size();
-    m_scale.setWidth(m_Size.width());
-    m_h = m_Size.height();
-    m_h2 = m_Percent2DScreen*m_h/100.0;
-    if(m_h2>m_h-30) m_h2=m_h-30;
-    if(m_bReference) m_h2=m_h-30;
-    if(m_h2<1) m_h2=1;
-    m_h1=m_h-m_h2;
-//    m_line=0;
-    m_DialOverlayPixmap = QPixmap(m_Size.width(), m_h);
-    m_DialOverlayPixmap.fill(Qt::transparent);
-    m_HoverOverlayPixmap = QPixmap(m_Size.width(), m_h);
-    m_HoverOverlayPixmap.fill(Qt::transparent);
-    m_2DPixmap = QPixmap(m_Size.width(), m_h2);
-    m_2DPixmap.fill (plotBackground (Qt::black));
-    m_WaterfallPixmap = QPixmap(kWaterfallStorageWidth, m_h1);
-    m_WaterfallPixmap.fill (plotBackground (Qt::black));
-    auto const waterfallHeight = static_cast<std::size_t> (std::max (0, m_h1));
-    if (m_waterfallRows.size () > waterfallHeight) m_waterfallRows.resize (waterfallHeight);
-    m_OverlayPixmap = QPixmap(m_Size.width(), m_h2);
-    m_OverlayPixmap.fill (plotBackground (Qt::black));
-    m_ScalePixmap = QPixmap(m_scale.width(),30);
-    m_ScalePixmap.fill (plotBackground (Qt::white));
-    m_Percent2DScreen0 = m_Percent2DScreen;
-    m_bResized = true;
-    m_vpixperdiv = float(m_h2)/float(VERT_DIVS);
-    m_x=0;
+  ensureBackingPixmaps (true, false);
+}
+
+void CPlotter::changeEvent (QEvent * event)
+{
+  QFrame::changeEvent (event);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+  if (event->type () == QEvent::DevicePixelRatioChange) {
+    ensureBackingPixmaps (false, true);
   }
-  DrawOverlay();
-  if(m_bScaleOK) drawSavedWaterfall();
-  else if (m_plotTheme == Theme::Id::Dark || colorblindPlot () || monochromePlot ()) m_2DPixmap = m_OverlayPixmap;
+#endif
 }
 
 void CPlotter::paintEvent(QPaintEvent *)                                // paintEvent()
 {
   if(m_paintEventBusy) return;
   m_paintEventBusy=true;
+  if (!qFuzzyCompare (m_dpr, PlotterHiDpi::effectiveDpr (*this))) {
+    ensureBackingPixmaps (false, false);
+  }
   QPainter painter(this);
   painter.drawPixmap(0,0,m_ScalePixmap);
-  painter.drawPixmap(0,waterfallTop(),m_WaterfallPixmap,0,0,m_scale.width(),m_h1);
+  int const waterfallWidth = std::min (m_scale.width (), m_WaterfallPixmap.width ());
+  if (waterfallWidth > 0 && m_h1 > 0) {
+    painter.drawPixmap (0, waterfallTop (), m_WaterfallPixmap, 0, 0, waterfallWidth, m_h1);
+  }
+  drawWaterfallLabels (painter);
   if (hasCallStrip ()) drawCallStrip (painter);
   painter.drawPixmap(0,m_h1,m_2DPixmap);
   int x = XfromFreq(m_rxFreq);
   if (m_bars) {
-    painter.drawPixmap(0,30,m_DialOverlayPixmap);
+    painter.drawPixmap(0,kScaleHeight,m_DialOverlayPixmap);
     if(m_lastMouseX >= 0 && m_lastMouseX != x){
       painter.drawPixmap(m_lastMouseX, 0, m_HoverOverlayPixmap);
     }
@@ -206,7 +281,6 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
   double gain2d = pow(10.0,0.02*(m_plot2dGain));
 
   if (!m_bReplot && m_bReference != m_bReference0) {
-    m_bReference0=m_bReference;
     resizeEvent(NULL);
   }
 
@@ -216,7 +290,7 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
   if(bScroll and !m_bReplot) {
     m_WaterfallPixmap.scroll(0,1,0,0,waterfallWidth,m_h1);
     m_waterfallRows.push_front ({m_pendingJttyRow,
-        m_pendingJttyRow.reception && m_jttyRowsSinceTimestamp >= fontMetrics ().height (), {}});
+        m_pendingJttyRow.reception && m_jttyRowsSinceTimestamp >= fontMetrics ().height (), {}, m_scale});
     if (m_waterfallRows.front ().timestamp) m_jttyRowsSinceTimestamp = 0;
     ++m_jttyRowsSinceTimestamp;
     if (m_waterfallRows.size () > static_cast<std::size_t> (m_h1)) m_waterfallRows.pop_back ();
@@ -225,7 +299,7 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
   QPainter painter1(&m_WaterfallPixmap);
   if(m_bFirst or bRed or !m_bQ65_Sync or m_mode!=m_mode0
      or m_bResized or m_rxFreq!=m_rxFreq0) {
-    m_2DPixmap = m_OverlayPixmap.copy(0,0,m_scale.width(),m_h2);
+    m_2DPixmap = m_OverlayPixmap;
     m_bFirst=false;
     m_bResized=false;
     m_rxFreq0=m_rxFreq;
@@ -263,11 +337,21 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
     plotsave_(swide,&waterfallWidth,&m_h1,&irow);
   }
 
+  int validBegin = 0;
+  int validEnd = izVisible;
+  if (!bScroll && !m_waterfallRows.empty ()) {
+    auto const& saved = m_waterfallRows.front ().scale;
+    if (!swide || saved.startHz () != m_scale.startHz () || saved.hzPerPixel () != m_scale.hzPerPixel ()) {
+      std::tie (validBegin, validEnd) = loadWaterfallRow (0, izVisible);
+      swide = m_replotRow.data ();
+    }
+  }
+  if (!swide) return;
   m_swideDisplay.resize(waterfallWidth);
   std::copy(swide, swide + waterfallWidth, m_swideDisplay.data());
   float *swidePlot = m_swideDisplay.data();
-  if(swidePlot[0]<1.e29 and izVisible>0) {
-    flat4_(swidePlot,&izVisible,&m_Flatten);
+  if (swidePlot[0] < 1.e29 && validEnd > validBegin) {
+    flattenWaterfallRow (swidePlot, validBegin, validEnd, m_Flatten);
   }
 
   if(bScroll and !m_bReplot) {
@@ -289,6 +373,8 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
     ++m_line;
   }
 
+  auto const& saved = m_waterfallRows.empty () ? m_scale : m_waterfallRows.front ().scale;
+  int const averageOffset = j0 - int (saved.startHz () / saved.fftBinWidthHz () + 0.5);
   float y2min=1.e30;
   float y2max=-1.e30;
   for(int i=0; i<izVisible; i++) {
@@ -296,11 +382,11 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
     y2=0;
     if(m_bCurrent) y2 = gain2d*y + m_plot2dZero;            //Current
 
-    if(bScroll) {
+    if (bScroll || m_bReplot) {
       float sum=0.0;
-      int j=m_scale.binsPerPixel()*i;
-      for(int k=0; k<m_scale.binsPerPixel() && j<m_savgDisplay.size(); k++) {
-        sum+=m_savgDisplay[j++];
+      int j = averageOffset + m_scale.binsPerPixel () * i;
+      for(int k=0; k<m_scale.binsPerPixel() && j<m_savgDisplay.size(); ++k, ++j) {
+        if (j >= 0 && saved.fftBinWidthHz () == m_scale.fftBinWidthHz ()) sum += m_savgDisplay[j];
       }
       m_sum[i]=sum;
     }
@@ -326,9 +412,10 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
 
     }
 
-    if(i==izVisible-1 and !m_bQ65_Sync and !m_bTotalPower) {
+    if(i==izVisible-1 and !m_bQ65_Sync and !m_bTotalPower and (!m_bCurrent || j > 0)) {
       painter2D.drawPolyline(LineBuf,j);
     }
+    if (m_bCurrent && (i < validBegin || i >= validEnd)) continue;
     LineBuf[j].setX(i);
     LineBuf[j].setY(int(0.9*m_h2-y2*m_h2/70.0));
     if(y2<y2min) y2min=y2;
@@ -343,8 +430,7 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
   }
 
   if (drawWaterfall && (swidePlot[0] > 1.0e29 || (m_mode == "FT4" && m_line == 34))) m_line = 0;
-  if (drawWaterfall && m_mode == "JTTY") drawJttyLabels (painter1, true);
-  if (drawWaterfall && m_mode != "JTTY" && m_line == painter1.fontMetrics ().height () && m_timestamp) {
+  if (drawWaterfall && m_mode != "JTTY" && m_line == fontMetrics ().height () && m_timestamp) {
     QString t;
     if(m_nUTC<0) {
       auto start = qt_truncate_date_time_to (QDateTime::currentDateTimeUtc(), m_TRperiod * 1e3)
@@ -357,7 +443,6 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
       t = QString {"%1    %2"}.arg (start).arg (m_rxBand);
     }
     if (!m_waterfallRows.empty ()) m_waterfallRows.front ().intervalLabel = t;
-    drawWaterfallLabel (painter1, 0, t);
   }
 
   if(m_mode=="JT4" or (m_mode=="Q65" and m_nSubMode>=3)) {
@@ -385,8 +470,7 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
     if(f) {
       int x,y;
       float freq,xdt,smin,smax,sync_avg,sync_current;
-      f >> xdt >> smin >> smax;
-      if(f) {
+      if(f >> xdt >> smin >> smax) {
         for(int i=0; i<99999; i++) {
           f >> freq >> sync_avg >> sync_current;
           if(!f or f.eof() or k>=MAX_SCREENSIZE or k2>=MAX_SCREENSIZE) break;
@@ -403,23 +487,22 @@ void CPlotter::draw(float swide[], bool bScroll, bool bRed)
           LineBuf3[k].setY(y);
           k++;
         }
+        QPen pen0 (plotForeground (colors.transmit), 2);
+        painter2D.setPen(pen0);
+        if(smin!=0.0 or smax != 0.0) {
+          painter2D.drawPolyline(LineBuf2,k2);
+        }
+        pen0.setColor (plotForeground (QColor {"orange"}));
+        if (monochromePlot () || colorblindPlot ()) pen0.setStyle (Qt::DashLine);
+        painter2D.setPen(pen0);
+        painter2D.drawPolyline(LineBuf3,k);
+        QString t;
+        t = t.asprintf("DT = %6.2f",xdt);
+        painter2D.setPen (plotForeground (Qt::white));
+        Font.setWeight(QFont::Bold);
+        painter2D.setFont(Font);
+        painter2D.drawText(m_scale.width()-100,m_h2/2,t);
       }
-      f.close();
-      QPen pen0 (plotForeground (colors.transmit), 2);
-      painter2D.setPen(pen0);
-      if(smin!=0.0 or smax != 0.0) {
-        painter2D.drawPolyline(LineBuf2,k2);
-      }
-      pen0.setColor (plotForeground (QColor {"orange"}));
-      if (monochromePlot () || colorblindPlot ()) pen0.setStyle (Qt::DashLine);
-      painter2D.setPen(pen0);
-      painter2D.drawPolyline(LineBuf3,k);
-      QString t;
-      t = t.asprintf("DT = %6.2f",xdt);
-      painter2D.setPen (plotForeground (Qt::white));
-      Font.setWeight(QFont::Bold);
-      painter2D.setFont(Font);
-      painter2D.drawText(m_scale.width()-100,m_h2/2,t);
     }
   }
 
@@ -461,14 +544,14 @@ double CPlotter::waterfallGain () const
   return std::sqrt (m_scale.binsPerPixel () * m_waterfallAvg / 15.0) * std::pow (10.0, 0.015 * m_plotGain);
 }
 
-void CPlotter::drawWaterfallRow (QPainter& painter, float const * samples, int row, int visible)
+void CPlotter::drawWaterfallRow (QPainter& painter, float const * samples, int row, int visible, int start)
 {
   auto const& plot = plotColors (m_plotTheme);
   if (visible > 0 && samples[0] > 1.4e30 && colorblindPlot ()) {
     // The saved row marks a TX period. Clear the gaps even when the pixmap scrolled.
-    painter.fillRect (0, row, visible, 1, Qt::black);
+    painter.fillRect (start, row, visible, 1, Qt::black);
     painter.setPen (QPen {plot.transmitBoundary, 1, Qt::DashLine});
-    painter.drawLine (0, row, visible - 1, row);
+    painter.drawLine (start, row, start + visible - 1, row);
     return;
   }
   painter.setPen (plotBackground (Qt::black));
@@ -484,20 +567,87 @@ void CPlotter::drawWaterfallRow (QPainter& painter, float const * samples, int r
     float const scaled = 10.0 * gain * level + m_plotZero;
     auto const colorIndex = static_cast<int> (std::clamp (scaled, 0.f, 254.f));
     if (sample < 1.e29) painter.setPen (colors[colorIndex]);
-    painter.drawPoint (i, row);
+    painter.drawPoint (start + i, row);
   }
 }
 
-void CPlotter::drawWaterfallLabel (QPainter& painter, int row, QString const& label)
+void CPlotter::drawWaterfallLabel (QPainter& painter, int y, QString const& label)
 {
   painter.setPen (plotForeground (Qt::white));
-  QRect const rect {5, row, m_scale.width () - 10, painter.fontMetrics ().height ()};
+  QRect const rect {5, y, m_scale.width () - 10, painter.fontMetrics ().height ()};
   auto const alignment = (m_timestamp == 2 ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignTop;
   if (monochromePlot ()) {
     auto const box = painter.fontMetrics ().boundingRect (rect, alignment, label).adjusted (-1, 0, 1, 0);
     painter.fillRect (box, plotBackground (Qt::black));
   }
   painter.drawText (rect, alignment, label);
+}
+
+void CPlotter::drawWaterfallLabels (QPainter& painter)
+{
+  if (!m_timestamp || m_waterfallRows.empty ()) return;
+  int const visibleHeight = std::max (0, m_h1 - waterfallTop ());
+  if (visibleHeight <= 0 || m_scale.width () <= 10) return;
+  painter.save ();
+  painter.setClipRect (0, waterfallTop (), m_scale.width (), visibleHeight);
+  int const rowCount = std::min (static_cast<int> (m_waterfallRows.size ()), visibleHeight);
+  if (m_mode == "JTTY") {
+    for (int row = 0; row < rowCount; ++row) {
+      auto const& saved = m_waterfallRows[row];
+      if (!saved.audio.reception || (!saved.timestamp && !saved.audio.gap)) continue;
+      QString label = QDateTime::fromMSecsSinceEpoch (saved.audio.utcEndMs, Qt::UTC).toString ("hh:mm:ss");
+      if (saved.audio.gap && !saved.audio.endOfFile) label += "  " + tr ("Input interrupted");
+      drawWaterfallLabel (painter, waterfallTop () + row, label);
+    }
+  } else {
+    for (int row = 0; row < rowCount; ++row) {
+      auto const& label = m_waterfallRows[row].intervalLabel;
+      if (!label.isEmpty ()) drawWaterfallLabel (painter, waterfallTop () + row, label);
+    }
+  }
+  painter.restore ();
+}
+
+std::pair<int, int> CPlotter::loadWaterfallRow (int row, int visible)
+{
+  int width = m_WaterfallPixmap.width ();
+  m_replotRow.resize (width);
+  plotsave_ (m_replotRow.data (), &width, &m_h1, &row);
+  if (visible <= 0 || m_replotRow[0] > 1.e29) return {0, 0};
+
+  auto const& saved = m_waterfallRows[row].scale;
+  double const hzPerPixel = saved.hzPerPixel ();
+  int const srcBegin = saved.startHz () < 0
+    ? std::clamp (int (std::ceil (-saved.startHz () / hzPerPixel)), 0, width)
+    : 0;
+  double const maxSrcHz = (NSMAX - 1) * saved.fftBinWidthHz ();
+  int const srcEnd = std::clamp (
+    int (std::floor ((maxSrcHz - saved.startHz ()) / hzPerPixel)), 0, width);
+  if (saved.startHz () == m_scale.startHz () && hzPerPixel == m_scale.hzPerPixel ()) {
+    return {std::min (srcBegin, visible), std::min (srcEnd, visible)};
+  }
+
+  // Always sample the original row so repeated resizing cannot blur a trace.
+  // Keep narrow peaks when several saved pixels fall in one display pixel.
+  m_swideDisplay.fill (0.f, width);
+  double const offset = (m_scale.startHz () - saved.startHz ()) / hzPerPixel;
+  double const step = m_scale.hzPerPixel () / hzPerPixel;
+  int validBegin = visible;
+  int validEnd = 0;
+  for (int x = 0; x < visible; ++x) {
+    int const rawFirst = qRound (offset + x * step);
+    int const rawLast = std::max (rawFirst + 1, qRound (offset + (x + 1) * step));
+    int const first = std::max (srcBegin, rawFirst);
+    int const last = std::min (srcEnd, rawLast);
+    if (first >= last) continue;
+    float peak = m_replotRow[first];
+    for (int i = first + 1; i < last; ++i) peak = std::max (peak, m_replotRow[i]);
+    m_swideDisplay[x] = peak;
+    validBegin = std::min (validBegin, x);
+    validEnd = x + 1;
+  }
+  m_replotRow.swap (m_swideDisplay);
+  return validBegin < validEnd ? std::pair {validBegin, validEnd} : std::pair {0, 0};
 }
 
 void CPlotter::drawSavedWaterfall()
@@ -512,27 +662,22 @@ void CPlotter::drawSavedWaterfall()
     update ();
     return;
   }
-  m_replotRow.resize (waterfallWidth);
   int const rowCount = static_cast<int> (m_waterfallRows.size ());
   {
     QPainter painter (&m_WaterfallPixmap);
     for (int row = 0; row < rowCount; ++row) {
-      plotsave_ (m_replotRow.data (), &waterfallWidth, &m_h1, &row);
-      if (m_replotRow[0] < 1.e29 && visible > 0) flat4_ (m_replotRow.data (), &visible, &m_Flatten);
-      drawWaterfallRow (painter, m_replotRow.constData (), row, visible);
-    }
-    if (m_mode == "JTTY") drawJttyLabels (painter, false);
-    else if (m_timestamp) {
-      for (int row = 0; row < rowCount; ++row) {
-        auto const& label = m_waterfallRows[row].intervalLabel;
-        if (!label.isEmpty ()) drawWaterfallLabel (painter, row, label);
+      auto const [validBegin, validEnd] = loadWaterfallRow (row, visible);
+      if (m_replotRow[0] > 1.e29) {
+        drawWaterfallRow (painter, m_replotRow.constData (), row, visible);
+      } else if (validEnd > validBegin) {
+        flattenWaterfallRow (m_replotRow.data (), validBegin, validEnd, m_Flatten);
+        drawWaterfallRow (painter, m_replotRow.constData () + validBegin, row,
+                          validEnd - validBegin, validBegin);
       }
     }
   }
-  int newest = 0;
-  plotsave_ (m_replotRow.data (), &waterfallWidth, &m_h1, &newest);
   m_bFirst = true;
-  draw (m_replotRow.data (), false, m_mode == "Q65" && m_bQ65_Sync);
+  draw (nullptr, false, m_mode == "Q65" && m_bQ65_Sync);
   update ();
 }
 
@@ -544,20 +689,6 @@ void CPlotter::setJttySpectrum (
   m_jttyLinearAverage = linearAverage;
 }
 
-void CPlotter::drawJttyLabels (QPainter& painter, bool newestOnly)
-{
-  if (!m_timestamp) return;
-  int const rowCount = static_cast<int> (m_waterfallRows.size ());
-  int const count = newestOnly ? std::min (1, rowCount) : rowCount;
-  for (int row = 0; row < count; ++row) {
-    auto const& saved = m_waterfallRows[row];
-    if (!saved.audio.reception || (!saved.timestamp && !saved.audio.gap)) continue;
-    QString label = QDateTime::fromMSecsSinceEpoch (saved.audio.utcEndMs, Qt::UTC).toString ("hh:mm:ss");
-    if (saved.audio.gap && !saved.audio.endOfFile) label += "  " + tr ("Input interrupted");
-    drawWaterfallLabel (painter, row, label);
-  }
-}
-
 int CPlotter::waterfallTop () const
 {
   return 30;
@@ -565,7 +696,7 @@ int CPlotter::waterfallTop () const
 
 int CPlotter::callStripTop () const
 {
-  return std::max (30, m_h1 - callStripHeight);     // m_h1: where the spectrum starts
+  return std::max (waterfallTop (), m_h1 - callStripHeight);
 }
 
 void CPlotter::setCallsEnabled (bool enabled)
@@ -604,19 +735,22 @@ QVector<CPlotter::PlacedCall> CPlotter::layoutCallLabels () const
   if (!hasCallStrip ()) return {};
   int const width = m_scale.width ();
   if (width <= 0 || !(m_scale.hzPerPixel () > 0.0)) return {};
-  QFontMetrics const fm {callLabelFont ()};
   int const rowHeight = callStripHeight / 2;
+  int const top = callStripTop ();
+  int const rows = (m_h1 - top) / rowHeight;
+  if (rows <= 0) return {};
+  QFontMetrics const fm {callLabelFont ()};
   auto const placed = WaterfallCalls::place (
       m_callLabels,
       [this] (double f) {return m_scale.unclampedXFromFreqHz (f);},
       [&fm] (QString const& call) {return double (fm.horizontalAdvance (call));},
-      width);
+      width, rows);
   QVector<PlacedCall> out;
   for (auto const& p : placed) {
     auto const& label = m_callLabels[p.index];
     int const w = fm.horizontalAdvance (label.call);
     int const x = int (p.xCentre) - w / 2;
-    out.append ({label, QRect (x, callStripTop () + p.row * rowHeight, w, rowHeight)});
+    out.append ({label, QRect (x, top + p.row * rowHeight, w, rowHeight)});
   }
   return out;
 }
@@ -630,7 +764,7 @@ QStringList CPlotter::shownCallLabels () const
 
 QRect CPlotter::callLabelBox (QRect const& textRect)
 {
-  return textRect.adjusted (-3, 0, 3, 0);       // the text plus a little room, under the 4 px gap
+  return textRect.adjusted (-3, 0, 3, 0);
 }
 
 bool CPlotter::isOnCallLabel (QPoint const& pos) const
@@ -664,10 +798,11 @@ void CPlotter::drawCallStrip (QPainter& painter)
     case WaterfallCalls::Kind::Cq: colour = colors.cqCall; break;
     case WaterfallCalls::Kind::Other: break;
     }
-    // Only the label has a dark background; the waterfall shows between labels.
-    painter.fillRect (callLabelBox (p.rect), plotBackground (background));
+    // Glyphs can extend past their advance width into the box padding.
+    auto const box = callLabelBox (p.rect);
+    painter.fillRect (box, plotBackground (background));
     painter.setPen (plotForeground (colour));
-    painter.drawText (p.rect, Qt::AlignCenter, p.label.call);
+    painter.drawText (box, Qt::AlignCenter, p.label.call);
   }
   painter.restore ();
 }
@@ -687,8 +822,10 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
   auto const gridColor = nightPlot () ? QColor {0x74, 0, 0} : plotForeground (colors.grid);
   QPainter painter(&m_OverlayPixmap);
   painter.setBackground (palette ().brush (backgroundRole ()));
-  int const overlayRight = drawablePixel(m_OverlayPixmap.width(), m_OverlayPixmap.width());
-  int const overlayBottom = drawablePixel(m_OverlayPixmap.height(), m_OverlayPixmap.height());
+  int const overlayWidth = m_Size.width ();
+  int const overlayHeight = m_h2;
+  int const overlayRight = drawablePixel (overlayWidth, overlayWidth);
+  int const overlayBottom = drawablePixel (overlayHeight, overlayHeight);
   QLinearGradient gradient(0, 0, 0 ,m_h2);     //fill background with gradient
   gradient.setColorAt (1, plotBackground (colors.spectrumBottom));
   gradient.setColorAt (0, plotBackground (colors.spectrumTop));
@@ -702,7 +839,7 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       x = int(i*grid.pixelsPerDivision) - grid.verticalGridOffsetPixels;
       if(x >= 0 and x<=m_scale.width()) {
         painter.setPen(QPen (gridColor, 1, Qt::DotLine));
-        x = drawablePixel(x, m_OverlayPixmap.width());
+        x = drawablePixel (x, overlayWidth);
         painter.drawLine(x, 0, x , overlayBottom);
       }
     }
@@ -741,8 +878,9 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
   m_ScalePixmap.fill (plotBackground (light ? Qt::white : Qt::black));
   QPainter painter0(&m_ScalePixmap);
   painter0.setBackground (palette ().brush (backgroundRole ()));
-  int const scaleRight = drawablePixel(m_scale.width(), m_ScalePixmap.width());
-  int const scaleBottom = drawablePixel(m_ScalePixmap.height(), m_ScalePixmap.height());
+  int const scaleWidth = m_scale.width ();
+  int const scaleRight = drawablePixel (scaleWidth, scaleWidth);
+  int const scaleBottom = drawablePixel (kScaleHeight, kScaleHeight);
 
   //create Font to use for scales
   QFont Font("Arial");
@@ -754,13 +892,13 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
 //draw tick marks on upper scale
   for( int i=0; i<grid.scaleDivisionCount; i++) {    //major ticks
     x = (int)((grid.firstMajorDivisionOffset+i)*grid.pixelsPerDivision);
-    painter0.drawLine(drawablePixel(x, m_ScalePixmap.width()), 18,
-                      drawablePixel(x, m_ScalePixmap.width()), scaleBottom);
+    painter0.drawLine(drawablePixel(x, scaleWidth), 18,
+                      drawablePixel(x, scaleWidth), scaleBottom);
   }
   for( int i=1; i<grid.minorDivisionCount*grid.scaleDivisionCount; i++) { //minor ticks
     x = i*grid.pixelsPerDivision/grid.minorDivisionCount;
-    painter0.drawLine(drawablePixel(x, m_ScalePixmap.width()), 24,
-                      drawablePixel(x, m_ScalePixmap.width()), scaleBottom);
+    painter0.drawLine(drawablePixel(x, scaleWidth), 24,
+                      drawablePixel(x, scaleWidth), scaleBottom);
   }
 
   //draw frequency values
@@ -773,101 +911,51 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
     }
   }
 
-  float bw=9.0*12000.0/m_nsps;               //JT9
-  if(m_mode=="FT4") bw=3*12000.0/576.0;      //FT4  ### (3x, or 4x???) ###
-  if(m_mode=="FT8") bw=7*12000.0/1920.0;     //FT8
-  if(m_mode=="JTTY") bw=3*12000.0/384.0;     //JTTY
-  if(m_mode.startsWith("FST4")) {
-    int h=int(pow(2.0,m_nSubMode));
-    int nsps=800;
-    if(m_TRperiod==30) nsps=1680;
-    if(m_TRperiod==60) nsps=4000;
-    if(m_TRperiod==120) nsps=8400;
-    if(m_TRperiod==300) nsps=21504;
-    if(m_TRperiod==900) nsps=66560;
-    if(m_TRperiod==1800) nsps=134400;
-    float baud=12000.0/nsps;
-    bw=3.0*h*baud;
-  }
+  float bw=signalBandwidth();
   if(m_mode=="JT4") {                        //JT4
-    bw=3*11025.0/2520.0;                     //Max tone spacing (3/4 of actual BW)
-    if(m_nSubMode==1) bw=2*bw;
-    if(m_nSubMode==2) bw=4*bw;
-    if(m_nSubMode==3) bw=9*bw;
-    if(m_nSubMode==4) bw=18*bw;
-    if(m_nSubMode==5) bw=36*bw;
-    if(m_nSubMode==6) bw=72*bw;
-
     painter0.setPen(receivePen);
     x1=XfromFreq(m_rxFreq-m_tol);
     x2=XfromFreq(m_rxFreq+m_tol);
-    painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), scaleBottom,
-                      drawablePixel(x2, m_ScalePixmap.width()), scaleBottom);
+    painter0.drawLine(drawablePixel(x1, scaleWidth), scaleBottom,
+                      drawablePixel(x2, scaleWidth), scaleBottom);
     for(int i=0; i<4; i++) {
       x1=XfromFreq(m_rxFreq+bw*i/3.0);
       int j=24;
       if(i==0) j=18;
-      painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), j,
-                        drawablePixel(x1, m_ScalePixmap.width()), scaleBottom);
+      painter0.drawLine(drawablePixel(x1, scaleWidth), j,
+                        drawablePixel(x1, scaleWidth), scaleBottom);
     }
     painter0.setPen(transmitPen);
     for(int i=0; i<4; i++) {
       x1=XfromFreq(m_txFreq+bw*i/3.0);
-      painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), 12,
-                        drawablePixel(x1, m_ScalePixmap.width()), 18);
+      painter0.drawLine(drawablePixel(x1, scaleWidth), 12,
+                        drawablePixel(x1, scaleWidth), 18);
     }
-  }
-
-  if(m_mode=="JT9" and m_nSubMode>0) {     //JT9
-    bw=8.0*12000.0/m_nsps;
-    if(m_nSubMode==1) bw=2*bw;   //B
-    if(m_nSubMode==2) bw=4*bw;   //C
-    if(m_nSubMode==3) bw=8*bw;   //D
-    if(m_nSubMode==4) bw=16*bw;  //E
-    if(m_nSubMode==5) bw=32*bw;  //F
-    if(m_nSubMode==6) bw=64*bw;  //G
-    if(m_nSubMode==7) bw=128*bw; //H
-  }
-
-  if(m_mode=="Q65") {                      //Q65
-    int h=int(pow(2.0,m_nSubMode));
-    int nsps=1800;
-    if(m_TRperiod==30) nsps=3600;
-    if(m_TRperiod==60) nsps=7200;
-    if(m_TRperiod==120) nsps=16000;
-    if(m_TRperiod==300) nsps=41472;
-    float baud=12000.0/nsps;
-    bw=65.0*h*baud;
-  }
-  if(m_mode=="JT65") {                     //JT65
-    bw=65.0*11025.0/4096.0;
-    if(m_nSubMode==1) bw=2*bw;   //B
-    if(m_nSubMode==2) bw=4*bw;   //C
   }
 
   painter0.setPen(receivePen);
   if(m_mode=="WSPR") {
     x1=XfromFreq(1400);
     x2=XfromFreq(1600);
-    painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), 26,
-                      drawablePixel(x2, m_ScalePixmap.width()), 26);
+    painter0.drawLine(drawablePixel(x1, scaleWidth), 26,
+                      drawablePixel(x2, scaleWidth), 26);
   }
 
   if(m_mode=="FST4W") {
     x1=XfromFreq(m_rxFreq-m_tol);
     x2=XfromFreq(m_rxFreq+m_tol);
-    painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), 26,
-                      drawablePixel(x2, m_ScalePixmap.width()), 26);
+    painter0.drawLine(drawablePixel(x1, scaleWidth), 26,
+                      drawablePixel(x2, scaleWidth), 26);
   }
 
   if(m_mode=="FreqCal") {                   //FreqCal
     x1=XfromFreq(m_rxFreq-m_tol);
     x2=XfromFreq(m_rxFreq+m_tol);
-    painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), scaleBottom,
-                      drawablePixel(x2, m_ScalePixmap.width()), scaleBottom);
+    painter0.drawLine(drawablePixel(x1, scaleWidth), scaleBottom,
+                      drawablePixel(x2, scaleWidth), scaleBottom);
     x1=XfromFreq(m_rxFreq);
-    painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), 24,
-                      drawablePixel(x1, m_ScalePixmap.width()), scaleBottom);
+    painter0.drawLine(drawablePixel(x1, scaleWidth), 24,
+                      drawablePixel(x1, scaleWidth), scaleBottom);
   }
 
   int yh=5;
@@ -879,14 +967,14 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
     if(m_mode=="FST4" and !m_bSingleDecode) {
       x1=XfromFreq(m_nfa);
       x2=XfromFreq(m_nfb);
-      painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), 25,
-                        drawablePixel(x1 + 5, m_ScalePixmap.width()), scaleBottom);
-      painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), 25,
-                        drawablePixel(x1 + 5, m_ScalePixmap.width()), 20);
-      painter0.drawLine(drawablePixel(x2, m_ScalePixmap.width()), 25,
-                        drawablePixel(x2 - 5, m_ScalePixmap.width()), scaleBottom);
-      painter0.drawLine(drawablePixel(x2, m_ScalePixmap.width()), 25,
-                        drawablePixel(x2 - 5, m_ScalePixmap.width()), 20);
+      painter0.drawLine(drawablePixel(x1, scaleWidth), 25,
+                        drawablePixel(x1 + 5, scaleWidth), scaleBottom);
+      painter0.drawLine(drawablePixel(x1, scaleWidth), 25,
+                        drawablePixel(x1 + 5, scaleWidth), 20);
+      painter0.drawLine(drawablePixel(x2, scaleWidth), 25,
+                        drawablePixel(x2 - 5, scaleWidth), scaleBottom);
+      painter0.drawLine(drawablePixel(x2, scaleWidth), 25,
+                        drawablePixel(x2 - 5, scaleWidth), 20);
     }
 
     if(m_mode=="Q65" or m_mode=="JTTY" or (m_mode=="JT65" and m_bVHF) or
@@ -894,46 +982,46 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       painter0.setPen(receivePen);
       x1=XfromFreq(m_rxFreq-m_tol);
       x2=XfromFreq(m_rxFreq+m_tol);
-      painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), 26,
-                        drawablePixel(x2, m_ScalePixmap.width()), 26);
+      painter0.drawLine(drawablePixel(x1, scaleWidth), 26,
+                        drawablePixel(x2, scaleWidth), 26);
       x1=XfromFreq(m_rxFreq);
-      painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), 20,
-                        drawablePixel(x1, m_ScalePixmap.width()), 26);
+      painter0.drawLine(drawablePixel(x1, scaleWidth), 20,
+                        drawablePixel(x1, scaleWidth), 26);
 
       if(m_mode=="JT65") {
         painter0.setPen(penOrange);
         x3=XfromFreq(m_rxFreq+20.0*bw/65.0);    //RO
-        painter0.drawLine(drawablePixel(x3, m_ScalePixmap.width()), 20,
-                          drawablePixel(x3, m_ScalePixmap.width()), 26);
+        painter0.drawLine(drawablePixel(x3, scaleWidth), 20,
+                          drawablePixel(x3, scaleWidth), 26);
         x4=XfromFreq(m_rxFreq+30.0*bw/65.0);    //RRR
-        painter0.drawLine(drawablePixel(x4, m_ScalePixmap.width()), 20,
-                          drawablePixel(x4, m_ScalePixmap.width()), 26);
+        painter0.drawLine(drawablePixel(x4, scaleWidth), 20,
+                          drawablePixel(x4, scaleWidth), 26);
         x5=XfromFreq(m_rxFreq+40.0*bw/65.0);    //73
-        painter0.drawLine(drawablePixel(x5, m_ScalePixmap.width()), 20,
-                          drawablePixel(x5, m_ScalePixmap.width()), 26);
+        painter0.drawLine(drawablePixel(x5, scaleWidth), 20,
+                          drawablePixel(x5, scaleWidth), 26);
       }
       painter0.setPen(receivePen);
       x6=XfromFreq(m_rxFreq+bw);             //Highest tone
       if(m_mode=="FT8" and m_bSuperHound) x6=XfromFreq(m_rxFreq+1500.0);
-      painter0.drawLine(drawablePixel(x6, m_ScalePixmap.width()), 20,
-                        drawablePixel(x6, m_ScalePixmap.width()), 26);
+      painter0.drawLine(drawablePixel(x6, scaleWidth), 20,
+                        drawablePixel(x6, scaleWidth), 26);
 
     } else {
       // RX goalpost opens upward.
       painter0.setPen(receivePen);
       x1=XfromFreq(m_rxFreq);
       x2=XfromFreq(m_rxFreq+bw);
-      painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), yRxBottom-yh,
-                        drawablePixel(x1, m_ScalePixmap.width()), yRxBottom);
-      painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), yRxBottom,
-                        drawablePixel(x2, m_ScalePixmap.width()), yRxBottom);
-      painter0.drawLine(drawablePixel(x2, m_ScalePixmap.width()), yRxBottom-yh,
-                        drawablePixel(x2, m_ScalePixmap.width()), yRxBottom);
+      painter0.drawLine(drawablePixel(x1, scaleWidth), yRxBottom-yh,
+                        drawablePixel(x1, scaleWidth), yRxBottom);
+      painter0.drawLine(drawablePixel(x1, scaleWidth), yRxBottom,
+                        drawablePixel(x2, scaleWidth), yRxBottom);
+      painter0.drawLine(drawablePixel(x2, scaleWidth), yRxBottom-yh,
+                        drawablePixel(x2, scaleWidth), yRxBottom);
       if(m_mode.startsWith("FST4")) {
         x1=XfromFreq(m_rxFreq-m_tol);
         x2=XfromFreq(m_rxFreq+m_tol);
-        painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), 26,
-                          drawablePixel(x2, m_ScalePixmap.width()), 26);
+        painter0.drawLine(drawablePixel(x1, scaleWidth), 26,
+                          drawablePixel(x2, scaleWidth), 26);
       }
     }
   }
@@ -946,12 +1034,12 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
   }
 
   auto const drawPassband = [&] (int left, int right, QColor color, bool transmit) {
-    int const bottom = drawablePixel (m_h, m_DialOverlayPixmap.height ());
+    int const bottom = drawablePixel (m_h, m_h);
     QLine const edges[] {
-      {drawablePixel (left, m_DialOverlayPixmap.width ()), 0,
-       drawablePixel (left, m_DialOverlayPixmap.width ()), bottom},
-      {drawablePixel (right, m_DialOverlayPixmap.width ()), 0,
-       drawablePixel (right, m_DialOverlayPixmap.width ()), bottom}
+      {drawablePixel (left, m_Size.width ()), 0,
+       drawablePixel (left, m_Size.width ()), bottom},
+      {drawablePixel (right, m_Size.width ()), 0,
+       drawablePixel (right, m_Size.width ()), bottom}
     };
     auto const dashed = transmit && (colorblindPlot () || monochromePlot ());
     QPen pen {plotForeground (color), 1, dashed ? Qt::DashLine : Qt::SolidLine};
@@ -1012,8 +1100,8 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       x1=XfromFreq(m_txFreq-0.5*bw);
       x2=XfromFreq(m_txFreq+0.5*bw);
     }
-    x1 = drawablePixel(x1, m_ScalePixmap.width());
-    x2 = drawablePixel(x2, m_ScalePixmap.width());
+    x1 = drawablePixel(x1, scaleWidth);
+    x2 = drawablePixel(x2, scaleWidth);
     painter0.drawLine(x1,yTxTop,x1,yTxTop+yh);
     painter0.drawLine(x1,yTxTop,x2,yTxTop);
     painter0.drawLine(x2,yTxTop,x2,yTxTop+yh);
@@ -1023,14 +1111,16 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
   if (m_bars) {
     if (!hoverPainter.isActive()) hoverPainter.begin(this);
 //    if(m_mode=="FT8" and m_bSuperHound) bw=1500;  // not useful for the white bars
-    int fwidth=XfromFreq(m_rxFreq+bw)-XfromFreq(m_rxFreq);;
+    int const fwidth = (m_scale.hzPerPixel () > 0.0 && bw > 0.0f)
+      ? qRound (bw / m_scale.hzPerPixel ()) : 0;
     hoverPainter.setCompositionMode(QPainter::CompositionMode_Source);
     hoverPainter.fillRect(0, 0, m_Size.width(), m_h, Qt::transparent);
     hoverPainter.setPen (plotForeground (Qt::white));
-    int const hoverBottom = drawablePixel(m_h, m_HoverOverlayPixmap.height());
-    hoverPainter.drawLine(0, 30, 0, hoverBottom);              // first slot, left line hover
-    hoverPainter.drawLine(drawablePixel(fwidth, m_HoverOverlayPixmap.width()), 30,
-                          drawablePixel(fwidth, m_HoverOverlayPixmap.width()), hoverBottom);
+    int const hoverBottom = drawablePixel (m_h, m_h);
+    hoverPainter.drawLine(0, kScaleHeight, 0, hoverBottom);              // first slot, left line hover
+    if (fwidth > 0 && fwidth < m_Size.width ()) {
+      hoverPainter.drawLine(fwidth, kScaleHeight, fwidth, hoverBottom);
+    }
   }
 
   if(m_dialFreq>10.13 and m_dialFreq< 10.15 and m_mode.mid(0,4)!="WSPR" and m_mode!="FST4W") {
@@ -1040,8 +1130,8 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
     x2=XfromFreq(f2);
     if(x1<=m_scale.width() and x2>=0) {
       painter0.setPen(penOrange);               //Mark WSPR sub-band orange
-      painter0.drawLine(drawablePixel(x1, m_ScalePixmap.width()), 9,
-                        drawablePixel(x2, m_ScalePixmap.width()), 9);
+      painter0.drawLine(drawablePixel(x1, scaleWidth), 9,
+                        drawablePixel(x2, scaleWidth), 9);
     }
   }
 }
@@ -1105,6 +1195,7 @@ void CPlotter::setPlot2dZero(int plot2dZero)              //setPlot2dZero
 void CPlotter::setStartFreq(int f)                    //SetStartFreq()
 {
   m_scale.setStartHz(f);
+  updateAutoBins ();
   resizeEvent(NULL);
   DrawOverlay();
   update();
@@ -1119,9 +1210,31 @@ int CPlotter::plotWidth(){return m_scale.width();}                //plotWidth
 void CPlotter::UpdateOverlay() {DrawOverlay();}                  //UpdateOverlay
 void CPlotter::setDataFromDisk(bool b) {m_dataFromDisk=b;}       //setDataFromDisk
 
+void CPlotter::updateAutoBins ()
+{
+  int const bins = m_autoEndHz ? m_scale.binsToCover (m_autoEndHz, m_maxBins) : m_manualBins;
+  if (bins == m_scale.binsPerPixel ()) return;
+  m_scale.setBinsPerPixel (bins);
+  emit autoBinsChanged (bins);
+}
+
+void CPlotter::setAutoBins (int endHz, int maximum)
+{
+  m_autoEndHz = endHz;
+  m_maxBins = maximum;
+  updateAutoBins ();
+  ensureBackingPixmaps (true, true);
+}
+
 void CPlotter::setBinsPerPixel(int n)                         //setBinsPerPixel
 {
+  m_manualBins = n;
+  if (m_autoEndHz) return;
   m_scale.setBinsPerPixel(n);
+  if (!m_waterfallRows.empty ()) {
+    ensureBackingPixmaps (true, true);
+    return;
+  }
   DrawOverlay();                         //Redraw scales and ticks
   update();                              //trigger a new paintEvent}
 }
@@ -1274,6 +1387,88 @@ void CPlotter::mouseDoubleClickEvent (QMouseEvent * event)
   }
 }
 
+float CPlotter::signalBandwidth (QString const& mode, int nSubMode, double TRperiod, int jt9_nsps)
+{
+  float bw=9.0*12000.0/jt9_nsps;               //JT9
+  if(mode=="FT4") bw=3*12000.0/576.0;      //FT4  ### (3x, or 4x???) ###
+  if(mode=="FT8") bw=7*12000.0/1920.0;     //FT8
+  if(mode=="JTTY") bw=3*12000.0/384.0;     //JTTY
+  if(mode.startsWith("FST4")) {
+    int h=int(pow(2.0,nSubMode));
+    int nsps=800;
+    if(TRperiod==30) nsps=1680;
+    if(TRperiod==60) nsps=4000;
+    if(TRperiod==120) nsps=8400;
+    if(TRperiod==300) nsps=21504;
+    if(TRperiod==900) nsps=66560;
+    if(TRperiod==1800) nsps=134400;
+    float baud=12000.0/nsps;
+    bw=3.0*h*baud;
+  }
+  if(mode=="JT4") {                        //JT4
+    bw=3*11025.0/2520.0;                     //Max tone spacing (3/4 of actual BW)
+    if(nSubMode==1) bw=2*bw;
+    if(nSubMode==2) bw=4*bw;
+    if(nSubMode==3) bw=9*bw;
+    if(nSubMode==4) bw=18*bw;
+    if(nSubMode==5) bw=36*bw;
+    if(nSubMode==6) bw=72*bw;
+  }
+  if(mode=="JT9" and nSubMode>0) {     //JT9
+    bw=8.0*12000.0/jt9_nsps;
+    if(nSubMode==1) bw=2*bw;   //B
+    if(nSubMode==2) bw=4*bw;   //C
+    if(nSubMode==3) bw=8*bw;   //D
+    if(nSubMode==4) bw=16*bw;  //E
+    if(nSubMode==5) bw=32*bw;  //F
+    if(nSubMode==6) bw=64*bw;  //G
+    if(nSubMode==7) bw=128*bw; //H
+  }
+  if(mode=="Q65") {                      //Q65
+    int h=int(pow(2.0,nSubMode));
+    int nsps=1800;
+    if(TRperiod==30) nsps=3600;
+    if(TRperiod==60) nsps=7200;
+    if(TRperiod==120) nsps=16000;
+    if(TRperiod==300) nsps=41472;
+    float baud=12000.0/nsps;
+    bw=65.0*h*baud;
+  }
+  if(mode=="JT65") {                     //JT65
+    bw=65.0*11025.0/4096.0;
+    if(nSubMode==1) bw=2*bw;   //B
+    if(nSubMode==2) bw=4*bw;   //C
+  }
+  return bw;
+}
+
+float CPlotter::signalBandwidth () const
+{
+  return signalBandwidth (m_mode, m_nSubMode, m_TRperiod, m_nsps);
+}
+
+CPlotter::AudioBars CPlotter::audioBars () const
+{
+  // the same modes and widths as the Rx and Tx passband bars drawn below
+  AudioBars bars;
+  float const bw = signalBandwidth ();
+  bool const passband = m_mode.startsWith("FT") or m_mode.startsWith("JT") or m_mode=="Q65"
+    or m_mode.startsWith("FST4");
+  if (passband) {
+    bars.rx = true;
+    bars.rx_bandwidth = (m_mode=="FT8" and m_bSuperHound) ? 1500.0f : bw;
+  }
+  if (passband or m_mode.mid(0,4)=="WSPR") {
+    bars.tx = true;
+    bars.tx_bandwidth = (m_mode=="FT8" and m_bSuperFox) ? 1500.0f : bw;
+    if (m_mode=="WSPR") {
+      bars.tx_bandwidth = 4*12000.0f/8192.0f;
+      bars.tx_offset = -0.5f*bars.tx_bandwidth;
+    }
+  }
+  return bars;
+}
+
 void CPlotter::setNsps(double trperiod, int nsps)                    //setNsps
 {
   m_TRperiod=trperiod;
@@ -1284,6 +1479,11 @@ void CPlotter::setNsps(double trperiod, int nsps)                    //setNsps
   if(m_nsps==82944)  fftBinWidth=1500.0/12288.0;
   if(m_nsps==252000) fftBinWidth=1500.0/32768.0;
   m_scale.setFftBinWidthHz(fftBinWidth);
+  if (m_autoEndHz) {
+    updateAutoBins ();
+    ensureBackingPixmaps (true, true);
+    return;
+  }
   DrawOverlay();                         //Redraw scales and ticks
   update();                              //trigger a new paintEvent}
 }
@@ -1297,14 +1497,19 @@ void CPlotter::setTxFreq(int n)                                 //setTxFreq
 
 void CPlotter::setMode(QString mode)                            //setMode
 {
+  if (m_mode == mode) return;
   bool const strip = hasCallStrip ();
   m_mode=mode;
-  if (strip != hasCallStrip ()) update ();      // the waterfall moves up or down
+  DrawOverlay();
+  if (strip != hasCallStrip () || !m_OverlayPixmap.isNull ()) update ();
 }
 
 void CPlotter::setSubMode(int n)                                //setSubMode
 {
+  if (m_nSubMode == n) return;
   m_nSubMode=n;
+  DrawOverlay();
+  update();
 }
 
 int CPlotter::Fmax()
@@ -1333,13 +1538,23 @@ void CPlotter::setFlatten(bool b1, bool b2)
 
 void CPlotter::setSuperFox(bool b)
 {
+  bool const changed = m_bSuperFox != b || (b && m_bSuperHound);
   m_bSuperFox=b;
   if(m_bSuperFox) m_bSuperHound=false;
+  if (changed) {
+    DrawOverlay();
+    update();
+  }
 }
 void CPlotter::setSuperHound(bool b)
 {
+  bool const changed = m_bSuperHound != b || (b && m_bSuperFox);
   m_bSuperHound=b;
   if(m_bSuperHound) m_bSuperFox=false;
+  if (changed) {
+    DrawOverlay();
+    update();
+  }
 }
 
 void CPlotter::setTol(int n)                                 //setTol()
@@ -1375,7 +1590,10 @@ void CPlotter::SetPercent2DScreen(int percent)
 }
 void CPlotter::setVHF(bool bVHF)
 {
+  if (m_bVHF == bVHF) return;
   m_bVHF=bVHF;
+  DrawOverlay();
+  update();
 }
 
 void CPlotter::setRedFile(QString fRed)
@@ -1400,7 +1618,9 @@ void CPlotter::restartTotalPower()
 
 void CPlotter::setTimestamp(int n)
 {
-    m_timestamp=n;
+  if (m_timestamp == n) return;
+  m_timestamp = n;
+  update ();
 }
 
 void CPlotter::setBars(bool b)

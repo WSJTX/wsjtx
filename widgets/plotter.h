@@ -60,6 +60,9 @@ public:
   void UpdateOverlay();
   void setDataFromDisk(bool b);
   void setBinsPerPixel(int n);
+  void setAutoBins (int endHz, int maximum);
+  int manualBins () const {return m_manualBins;}
+  int autoEndHz () const {return m_autoEndHz;}
   int  binsPerPixel();
   void setWaterfallAvg(int n);
   void setRxFreq(int n);
@@ -67,6 +70,26 @@ public:
   int  rxFreq();
   void setFsample(int n);
   void setNsps(double trperiod, int nsps);
+
+  // Width in Hz of a signal of the current mode, from its lowest to its
+  // highest tone (the width of the Rx and Tx passband bars).
+  float signalBandwidth () const;
+
+  // The same for any mode: sub-mode index (A is 0), T/R period in seconds, and the JT9 symbol length.
+  static float signalBandwidth (QString const& mode, int nSubMode, double TRperiod, int jt9_nsps);
+
+  // The Rx and Tx passband bars of the current mode: whether each is drawn,
+  // its width, and where it starts relative to the audio frequency.
+  struct AudioBars
+  {
+    bool rx {false};
+    bool tx {false};
+    float rx_bandwidth {0.0f};
+    float tx_bandwidth {0.0f};
+    float tx_offset {0.0f};
+  };
+  AudioBars audioBars () const;
+
   void setTxFreq(int n);
   void setMode(QString mode);
   void setSubMode(int n);
@@ -125,6 +148,7 @@ public:
   int  callStripTop () const;
 
 signals:
+  void autoBinsChanged (int bins);
   void freezeDecode1(int n);
   void setFreq1(int rxFreq, int txFreq);
   void jttyDecodeAgainAtSample (quint64 reception, qint64 endSample);
@@ -136,6 +160,7 @@ protected:
   //re-implemented widget event handlers
   void paintEvent(QPaintEvent *event) override;
   void resizeEvent(QResizeEvent* event) override;
+  void changeEvent(QEvent *event) override;
   void mouseMoveEvent(QMouseEvent * event) override;
   void mouseReleaseEvent (QMouseEvent * event) override;
   void mouseDoubleClickEvent (QMouseEvent * event) override;
@@ -144,16 +169,19 @@ private:
 
   int XfromFreq(float f);
   float FreqfromX(int x);
+  void ensureBackingPixmaps (bool forceRedraw, bool triggerUpdate);
   void drawSavedWaterfall();
+  std::pair<int, int> loadWaterfallRow (int row, int visible);
+  void updateAutoBins ();
   double waterfallGain () const;
   QColor plotForeground (QColor const& legacy) const;
   QColor plotBackground (QColor const& legacy) const;
   bool nightPlot () const {return m_plotTheme == Theme::Id::NightRed;}
   bool colorblindPlot () const {return m_plotTheme == Theme::Id::ColorblindSafe && !m_systemContrast;}
   bool monochromePlot () const {return nightPlot () || m_systemContrast.has_value ();}
-  void drawWaterfallRow (QPainter&, float const *, int row, int visible);
-  void drawWaterfallLabel (QPainter&, int row, QString const&);
-  void drawJttyLabels (QPainter& painter, bool newestOnly);
+  void drawWaterfallRow (QPainter&, float const *, int row, int visible, int start = 0);
+  void drawWaterfallLabel (QPainter&, int y, QString const&);
+  void drawWaterfallLabels (QPainter& painter);
   bool hasCallStrip () const
   {
     return m_mode == "JTTY" || ((m_mode == "FT8" || m_mode == "FT4") && m_callsEnabled);
@@ -179,8 +207,8 @@ private:
   bool    m_bReference0;
   bool    m_bQ65_Sync;
   bool    m_bTotalPower=false;
-  bool    m_bVHF;
-  bool    m_bSingleDecode;
+  bool    m_bVHF=false;
+  bool    m_bSingleDecode=false;
   bool    m_bFirst=true;
   bool    m_bResized;
   bool    m_bSuperFox=false;
@@ -216,6 +244,7 @@ private:
   QPixmap m_OverlayPixmap;
   QPoint  m_pos;
   QSize   m_Size;
+  qreal   m_dpr {0.0};
   QString m_Str;
   QVector<float> m_swideDisplay;
   QVector<float> m_savgDisplay;
@@ -224,6 +253,7 @@ private:
     JttyWaterfallRow audio;
     bool timestamp = false;
     QString intervalLabel;
+    WaterfallScale scale;
   };
   std::deque<WaterfallRow> m_waterfallRows;
   JttyWaterfallRow m_pendingJttyRow;
@@ -253,7 +283,7 @@ private:
   qint32  m_Percent2DScreen;
   qint32  m_Percent2DScreen0;
   qint32  m_h;
-  qint32  m_h1;
+  qint32  m_h1 {0};
   qint32  m_h2;
   qint32  m_rxFreq;
   qint32  m_rxFreq0=0;
@@ -265,6 +295,9 @@ private:
   char    m_sutc[6];
 
   WaterfallScale m_scale;
+  int m_autoEndHz = 0;
+  int m_manualBins = 1;
+  int m_maxBins = 1;
 
 private slots:
   void leaveEvent(QEvent *event) override;

@@ -7,6 +7,7 @@ readonly SAMPLE_INTERVAL_MSECS=10
 
 diagnostics_dir="${1:?usage: run-wsjtx-startup-macos.sh <diagnostics-dir> <executable> [args...]}"
 shift
+if [ -n "${WSJT_TEST_ID:-}" ]; then diagnostics_dir="$diagnostics_dir/$WSJT_TEST_ID"; fi
 executable="${1:?usage: run-wsjtx-startup-macos.sh <diagnostics-dir> <executable> [args...]}"
 timeout_secs="${WSJTX_STARTUP_SMOKE_TIMEOUT_SECS:-$DEFAULT_TIMEOUT_SECS}"
 

@@ -3,6 +3,7 @@ program test_packjt77sdvar_invariants
   use packjt77
   use packjt77_test_helpers
   use ft8var_codec_context, only: ft8sdvar,ft8svar,tonesdvar
+  use ft8var_work_types, only: ft8_period_report_templates
   use ft8_mod1, only : idtone56_valid,idtone56,itone56,msg,mycall, &
        hiscall,nlasttx,csyncsd_valid,csyncsdcq_valid,seed_ft8_qso_message
   implicit none
@@ -144,11 +145,13 @@ contains
 
   subroutine expect_failed_qso_template_invalidates_sync()
     character(len=37) :: msgd
+    type(ft8_period_report_templates) :: bank
 
     csyncsd_valid=.true.
     msgd='<PJ4/K1ABC> W9XYZ -01'
 
-    call tonesdvar(msgd,flag_false)
+    call tonesdvar(msgd,flag_false,bank)
+    call assert_true('failed QSO template leaves no valid hints',.not.any(bank%valid))
 
     call assert_true('failed QSO template invalidates sync', &
          .not.logical(csyncsd_valid))
@@ -158,11 +161,12 @@ contains
 
   subroutine expect_failed_cq_template_invalidates_sync()
     character(len=37) :: msgd
+    type(ft8_period_report_templates) :: bank
 
     csyncsdcq_valid=.true.
     msgd='CQ PJ4/K1ABC'
 
-    call tonesdvar(msgd,flag_true)
+    call tonesdvar(msgd,flag_true,bank)
 
     call assert_true('failed CQ template invalidates sync', &
          .not.logical(csyncsdcq_valid))

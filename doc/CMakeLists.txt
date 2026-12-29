@@ -44,6 +44,7 @@ set (UG_SRCS
   platform-dependencies.adoc
   protocols.adoc
   qmap.adoc
+  radio-iq.adoc
   settings-advanced.adoc
   settings-alerts.adoc
   settings-audio.adoc

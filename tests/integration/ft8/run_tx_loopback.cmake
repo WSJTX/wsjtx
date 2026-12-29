@@ -4,41 +4,14 @@ foreach (required_variable WSJTX WORK_DIR EXPECTED DATA_DIR)
   endif ()
 endforeach ()
 
-set (ipc_dir "${WORK_DIR}-ipc")
-file (REMOVE_RECURSE "${WORK_DIR}")
-file (MAKE_DIRECTORY
-  "${WORK_DIR}/capture/config"
-  "${WORK_DIR}/capture/data"
-  "${WORK_DIR}/capture/cache"
-  "${WORK_DIR}/replay/config"
-  "${WORK_DIR}/replay/data"
-  "${WORK_DIR}/replay/cache"
-  "${ipc_dir}/capture"
-  "${ipc_dir}/replay")
-
+include ("${CMAKE_CURRENT_LIST_DIR}/../gui_driver.cmake")
 set (capture "${WORK_DIR}/ft8-tx-loopback.wav")
-set (capture_environment
-  "XDG_CONFIG_HOME=${WORK_DIR}/capture/config"
-  "XDG_DATA_HOME=${WORK_DIR}/capture/data"
-  "XDG_CACHE_HOME=${WORK_DIR}/capture/cache"
-  "WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_ft8_tx_loopback")
-set (replay_environment
-  "XDG_CONFIG_HOME=${WORK_DIR}/replay/config"
-  "XDG_DATA_HOME=${WORK_DIR}/replay/data"
-  "XDG_CACHE_HOME=${WORK_DIR}/replay/cache"
-  "WSJT_QMAP_SHARED_MEMORY_KEY=mem_qmap-test_wsjtx_ft8_tx_loopback")
-if (NOT APPLE)
-  list (APPEND capture_environment "TMPDIR=${ipc_dir}/capture")
-  list (APPEND replay_environment "TMPDIR=${ipc_dir}/replay")
-endif ()
 
 execute_process (
-  COMMAND "${CMAKE_COMMAND}" -E env
-    ${capture_environment}
-    "${WSJTX}"
+  COMMAND "${WSJTX}"
     --ft8-tx-loopback-test "${capture}"
     --rig-name CTEST-FT8-TX-CAPTURE
-  WORKING_DIRECTORY "${WORK_DIR}/capture"
+  WORKING_DIRECTORY "${WORK_DIR}"
   RESULT_VARIABLE capture_result
   OUTPUT_VARIABLE capture_stdout
   ERROR_VARIABLE capture_stderr)
@@ -52,6 +25,7 @@ endif ()
 if (NOT EXISTS "${capture}")
   message (FATAL_ERROR "WSJT-X did not create ${capture}")
 endif ()
+file (COPY "${capture}" DESTINATION "${artifact_dir}")
 file (SIZE "${capture}" capture_size)
 if (NOT capture_size EQUAL 1440044)
   message (FATAL_ERROR
@@ -72,7 +46,7 @@ execute_process (
     --live-audio-expected "${EXPECTED}"
     --live-audio-data-dir "${DATA_DIR}"
     --rig-name CTEST-FT8-TX-REPLAY
-  WORKING_DIRECTORY "${WORK_DIR}/replay"
+  WORKING_DIRECTORY "${WORK_DIR}"
   RESULT_VARIABLE replay_result
   OUTPUT_VARIABLE replay_stdout
   ERROR_VARIABLE replay_stderr)

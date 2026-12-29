@@ -25,8 +25,11 @@ class TestActiveStations : public QObject
 
 private slots:
   void transitions();
+  void narrowQ65Filters_data ();
+  void narrowQ65Filters ();
   void keyboardNavigation();
   void clickRouting();
+  void hoverMarksTheRowAClickWouldCall();
   void fullPileupSelection();
   void filterToggleRequestsOneRedraw();
   void wantedDaysCanBeSetFromOutside();
@@ -69,6 +72,49 @@ void TestActiveStations::transitions()
       QCOMPARE(header->text().contains("Message"), fox);
     }
   }
+}
+
+void TestActiveStations::narrowQ65Filters_data ()
+{
+  QTest::addColumn<bool> ("pageMargins");
+  QTest::newRow ("default-margins") << false;
+  QTest::newRow ("page-margins") << true;
+}
+
+void TestActiveStations::narrowQ65Filters ()
+{
+  QFETCH (bool, pageMargins);
+  QTemporaryDir directory;
+  QVERIFY (directory.isValid ());
+  QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
+  QWidget host;
+  host.setAttribute (Qt::WA_DontShowOnScreen);
+  ActiveStations widget {&settings, QFont {}, &host};
+  host.show ();
+  widget.setupUi (ActiveStations::DisplayMode::Q65);
+  auto * wanted = widget.findChild<QCheckBox *> ("cbWantedOnly");
+  auto * ready = widget.findChild<QCheckBox *> ("cbReadyOnly");
+  QVERIFY (wanted && ready);
+  auto * page = wanted->parentWidget ();
+  auto * list = page->findChild<QPlainTextEdit *> ();
+  QVERIFY (list);
+  if (pageMargins) page->setContentsMargins (3, 5, 7, 11);
+  int const minimum = widget.layout ()->minimumHeightForWidth (300);
+  QVERIFY (minimum > 0);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  QCOMPARE (minimum, page->layout ()->totalMinimumHeightForWidth (300));
+#endif
+  widget.resize (300, minimum);
+  for (auto name : {"sbMaxAge", "cbWantedOnly", "cbReadyOnly", "cbWantedDays", "pbWantedDays"})
+    {
+      auto * control = page->findChild<QWidget *> (name);
+      QVERIFY2 (control && control->isVisible (), name);
+      QVERIFY2 (page->rect ().contains (control->geometry ()) && control->y () > list->geometry ().bottom (), name);
+    }
+  QVERIFY (ready->geometry ().bottom () < page->findChild<QCheckBox *> ("cbWantedDays")->y ());
+  QVERIFY (wanted->width () >= wanted->sizeHint ().width ());
+  QVERIFY (ready->width () >= ready->sizeHint ().width ());
+  QVERIFY (!wanted->geometry ().intersects (ready->geometry ()));
 }
 
 void TestActiveStations::keyboardNavigation()
@@ -168,6 +214,55 @@ void TestActiveStations::clickRouting()
       QCOMPARE(station.last().at(0).toInt(), -2);
     }
   }
+}
+
+// The row a click would call is highlighted, follows redraws, and is not marked
+// while clicks are refused or the pointer is elsewhere.
+void TestActiveStations::hoverMarksTheRowAClickWouldCall()
+{
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+  ActiveStations widget(&settings, QFont{});
+  auto editor = widget.findChild<QPlainTextEdit *>("RecentStationsPlainTextEdit");
+  QVERIFY(editor);
+  widget.setAttribute(Qt::WA_DontShowOnScreen);
+  widget.show();
+  using Mode = ActiveStations::DisplayMode;
+  widget.displayRecentStations(Mode::Q65, " 1. W1XYZ FN20\n 2. K1ABC FN42\n");
+  widget.setClickOK(true);
+  auto const point = editor->cursorRect(QTextCursor(editor->document()->findBlockByNumber(1))).center();
+  auto const moveTo = [editor](QPoint const& at) {
+    QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(editor->viewport()->mapToGlobal(at)),
+                     Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(editor->viewport(), &move);
+  };
+  auto const markedRow = [editor] {
+    auto const marks = editor->extraSelections();
+    return marks.size() == 1 ? marks.first().cursor.blockNumber() : -1;
+  };
+  // The mark takes the focused window's colour even while the window is not.
+  auto palette = editor->palette();
+  palette.setColor(QPalette::Active, QPalette::Highlight, Qt::blue);
+  palette.setColor(QPalette::Inactive, QPalette::Highlight, Qt::lightGray);
+  editor->setPalette(palette);
+  moveTo(point);
+  QCOMPARE(markedRow(), 1);
+  QCOMPARE(editor->extraSelections().first().format.background().color().rgb(), QColor{Qt::blue}.rgb());
+  QCOMPARE(editor->viewport()->cursor().shape(), Qt::PointingHandCursor);
+  widget.setClickOK(false);
+  QCOMPARE(markedRow(), -1);
+  widget.setClickOK(true);
+  QCOMPARE(markedRow(), 1);
+  widget.displayRecentStations(Mode::Q65, " 1. W1XYZ FN20\n 2. W9XYZ EN50\n");
+  QCOMPARE(markedRow(), 1);
+  moveTo(QPoint(5, editor->viewport()->height() - 1));
+  QCOMPARE(markedRow(), -1);
+  QCOMPARE(editor->viewport()->cursor().shape(), Qt::IBeamCursor);
+  moveTo(point);
+  QEvent leave(QEvent::Leave);
+  QApplication::sendEvent(editor->viewport(), &leave);
+  QCOMPARE(markedRow(), -1);
 }
 
 void TestActiveStations::fullPileupSelection()
@@ -353,6 +448,20 @@ void TestActiveStations::themeFormattingAndDaysCalendarFollowNightRed()
       QVERIFY2(isRedOnly(px), qPrintable(QString("(%1,%2) %3").arg(x).arg(y).arg(px.name())));
     }
   }
+
+  // The hovered row stays readable and red.
+  widget.setClickOK(true);
+  auto const at = editor->cursorRect(QTextCursor(editor->document()->firstBlock())).center();
+  QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(editor->viewport()->mapToGlobal(at)),
+                   Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+  QApplication::sendEvent(editor->viewport(), &move);
+  auto const marks = editor->extraSelections();
+  QCOMPARE(marks.size(), 1);
+  auto const background = marks.first().format.background().color();
+  auto const foreground = marks.first().format.foreground().color();
+  QVERIFY(isRedOnly(background) && background.alpha() == 255);
+  QVERIFY2(Theme::contrastRatio(background, foreground) >= 4.5,
+           qPrintable(background.name() + " / " + foreground.name()));
 
   auto const today = QDateTime::currentDateTimeUtc().date();
   QSet<QDate> days{today.addDays(-1)};

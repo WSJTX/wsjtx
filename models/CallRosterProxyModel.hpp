@@ -21,17 +21,27 @@ public:
   void setWantedOnly (bool on);
   bool wantedOnly () const { return wantedOnly_; }
 
+  void setHeardMeOnly (bool on);
+  bool heardMeOnly () const { return heardMeOnly_; }
+
   void setSearchText (QString const& text);
   QString searchText () const { return searchText_; }
+
+  // Rows that pass all active filters other than HeardMeOnly.
+  int rowCountWithoutHeardMe () const;
+  // True if any row visible under Decode Rules has a fresh spot.
+  bool anySpotInSource () const;
 
 protected:
   bool filterAcceptsRow (int sourceRow, QModelIndex const& sourceParent) const override;
   bool lessThan (QModelIndex const& sourceLeft, QModelIndex const& sourceRight) const override;
 
 private:
+  bool filterAcceptsRowIgnoringHeardMe (int sourceRow, QModelIndex const& sourceParent) const;
   bool readyOnly_ {false};
   bool hideWorkedOnBand_ {false};
   bool wantedOnly_ {false};
+  bool heardMeOnly_ {false};
   QString searchText_;
 };
 

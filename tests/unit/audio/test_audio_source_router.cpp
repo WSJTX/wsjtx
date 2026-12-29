@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QThread>
 
@@ -81,7 +82,7 @@ namespace
 #if HAVE_HAMLIB_STREAM_API
   struct TxState
   {
-    std::atomic_int writes {0};
+    QSemaphore writes;
     std::atomic_int closes {0};
   };
 
@@ -92,7 +93,7 @@ namespace
     QString open (RIG *, int, int, int, int& conversions, QString& summary) override
     {conversions = 0; summary = QStringLiteral ("offline router fixture"); return {};}
     QString write (QByteArray const& pcm, int offset, int, qint64& written) override
-    {written = pcm.size () - offset; ++state_->writes; return {};}
+    {written = pcm.size () - offset; state_->writes.release (); return {};}
     QString drain (int, bool& drained) override {drained = true; return {};}
     QString close () override {++state_->closes; return {};}
   private:
@@ -364,13 +365,15 @@ private:
     router.resume ();
     router.selectSource (AudioSourceRouter::Source::Device);
     QCOMPARE (session->writeAudioTx (generation, QByteArray (1920, 't')), qint64 {1920});
-    QTRY_COMPARE (state->writes.load (), 1);
+    // A polling interval can consume the next block's entire pacing budget.
+    QVERIFY (state->writes.tryAcquire (1, 5000));
     router.stop ();
     QCOMPARE (session->writeAudioTx (generation, QByteArray (1920, 't')), qint64 {1920});
-    QTRY_COMPARE (state->writes.load (), 2);
+    QVERIFY (state->writes.tryAcquire (1, 5000));
     QCOMPARE (state->closes.load (), 0);
     QVERIFY (session->closeAudioTx (generation).isEmpty ());
     QCOMPARE (state->closes.load (), 1);
+    QCOMPARE (state->writes.available (), 0);
 #else
     QSKIP ("Shared TX requires the Hamlib streaming API.");
 #endif
@@ -446,6 +449,6 @@ private:
   }
 };
 
-QTEST_MAIN (TestAudioSourceRouter)
+QTEST_GUILESS_MAIN (TestAudioSourceRouter)
 
 #include "test_audio_source_router.moc"

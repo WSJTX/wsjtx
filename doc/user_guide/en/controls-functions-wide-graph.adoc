@@ -5,7 +5,12 @@ Decoding occurs only in the displayed frequency range; otherwise,
 controls on the Wide Graph window have no effect on the decoding
 process.
 
-image::wide-graph-controls.png[align="center",alt="Wide Graph Controls"]
+image::wide-graph-controls.png[align="center",alt="Wide Graph controls with Auto unchecked beside Bins/Pixel"]
+
+In narrow windows, some labels are shorter and the sliders take up
+less space. *Bins/Pixel* appears as *Bins*, and *Palette…* opens the
+palette editor. If the controls still do not fit, the spectrum controls
+move below the waterfall controls.
 
 - Check *Bars* to display vertical lines showing the frequency ranges
 corresponding to your transmitted signal, the selected receive
@@ -18,6 +23,17 @@ pointer.
 value to 1 for the highest possible resolution, or to higher numbers
 to compress the spectral display. Normal operation with a convenient
 window size works well at 2 to 8 bins per pixel.
+
+- Adjust *Bins/Pixel* until the graph shows the frequency range you
+want, then check *Auto*. Wide Graph remembers the upper frequency
+and keeps it in view when you resize or dock the graph or change
+*Start*. Hover over *Auto* to see the remembered frequency. The graph
+may extend a little farther because the scale uses whole bins per pixel.
++
+To choose a different upper frequency, uncheck *Auto* to restore your
+manual setting, adjust *Bins/Pixel*, then check *Auto* again. *Auto*
+is off by default. If you leave it on, Wide Graph remembers the target
+when you restart the program.
 
 - *Time stamp* lets you control the location and status of a UTC label
 optionally inserted on the waterfall.
@@ -64,7 +80,7 @@ tip reminding you of its function.
 - The *Spec nn%* control is used to set the fractional height of
 the spectrum plotted below the waterfall.
 
-- *Smooth* is active only when *Linear Average* is selected.
+- *Smooth* appears only when *Linear Avg* is selected.
 Smoothing the displayed spectrum over more than one bin can enhance
 your ability to detect weak EME signals with Doppler spread more than
 a few Hz.
@@ -113,3 +129,22 @@ space you can make the Main Window and Wide Graph smaller by hiding
 some controls and labels.  To enable this feature uncheck the box
 labeled *Controls* at top left of the *Wide Graph* window, or the box 
 *Menus* to the right of the *Tune* button on the Main Window.
+
+*Wide Graph*, *Fast Graph*, and *Echo Graph* start as separate floating
+windows.  Drag a graph's title bar over the Main Window until the drop
+arrows appear, then release on the top or bottom arrow.  Drag the
+divider to adjust the graph's height.
+Drag the docked title bar back out, double-click it, or click its
+undock button to float it again, or choose *View -> Reset Window
+Layout* to restore the floating graphs for the current mode.  In Echo
+mode this reopens both graphs.  Pressing *Esc* closes
+a floating graph and passes through to the Main Window when docked.
+
+_WSJT-X_ remembers each graph's position when you switch modes.
+MSK144 shows *Fast Graph* in place of *Wide Graph*.  Echo shows both
+*Wide Graph* and *Echo Graph*.  On a short screen, hide the *Wide Graph*
+controls to make room for both plots.
+
+Because decoding occurs only within the displayed frequency range,
+narrowing a docked *Wide Graph* can reduce the
+decoded bandwidth unless you adjust *Bins/Pixel* or enable *Auto* first.

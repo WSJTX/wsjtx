@@ -1,4 +1,6 @@
 #include "HeardByWindow.hpp"
+#include "PanelControlRow.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include <algorithm>
 #include <QApplication>
@@ -129,21 +131,29 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
   for (QWidget * w : {static_cast<QWidget *> (tls_box_), static_cast<QWidget *> (source_box_)})
     w->setMinimumWidth (1);
   livecq_status_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
-  auto * top = new QHBoxLayout;
+  livecq_status_->setWordWrap (true);
+  auto * top = new PanelControlRow;
   top_ = top;
-  top->addWidget (tls_box_);
+  top->addControl (tls_box_);
   auto * source_label = new QLabel {tr ("Source:")};
   source_label->setBuddy (source_box_);
-  top->addWidget (source_label);
-  top->addWidget (source_box_);
-  top->addStretch (1);
-  auto * second = new QHBoxLayout;             // what the main window uses
+  auto * source = new QHBoxLayout;
+  source->addWidget (source_label);
+  source->addWidget (source_box_);
+  top->addLayout (source);
+  if (isWindow ()) top->addStretch (1);
+  auto * second = isWindow () ? new QHBoxLayout : top;
   second_ = second;
   second->addWidget (in_use_);
   second->addStretch (1);
   auto * layout = new QVBoxLayout {this};
+  if (!isWindow ())
+    {
+      layout->setContentsMargins (4, 4, 4, 4);
+      layout->setSpacing (2);
+    }
   layout->addLayout (top);
-  layout->addLayout (second);
+  if (second != top) layout->addLayout (second);
   layout->addWidget (banner_);
   layout->addWidget (table_);
   layout->addLayout (bottom);
@@ -188,7 +198,7 @@ HeardByWindow::HeardByWindow (QSettings * settings, QFont const& font,
         {
           stop_feed ();                  // a new connection, the other way
           last_check_ms_ = -1;
-          if (isVisible ()) tick ();
+          if (timer_.isActive ()) tick ();
         }
     });
   reconnect_timer_.setSingleShot (true);
@@ -253,7 +263,7 @@ void HeardByWindow::reconnect_if_still_silent ()
     }
   last_reconnect_ms_ = clock_.elapsed ();
   reconnected_ = true;
-  mqtt_.stop ();                              // started again by the next tick, perhaps on the other server
+  mqtt_.reconnect (timing_.reconnect_every_ms);
 }
 
 // One line of text a row.  The style sheet's font is in the table's metrics only once the
@@ -272,7 +282,7 @@ void HeardByWindow::set_source (Source s)
   source_box_->setCurrentIndex (source_box_->findData (int (s)));
   livecq_text_.clear ();
   apply_choices ();
-  if (isVisible ()) tick ();
+  if (timer_.isActive ()) tick ();
 }
 
 void HeardByWindow::apply_choices ()
@@ -380,12 +390,14 @@ void HeardByWindow::change_font (QFont const& font)
 void HeardByWindow::read_settings ()
 {
   SettingsGroup g {settings_, "HeardBy"};
-  move (settings_->value ("window/pos", pos ()).toPoint ());
-  // restoreGeometry () is limited by the maximum width, which fit_width () has already set
-  // from the columns of a list that is still empty
-  setMaximumWidth (QWIDGETSIZE_MAX);
-  restoreGeometry (settings_->value ("geometry").toByteArray ());
-  if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
+  if (isWindow ())
+    {
+      // The empty table's width cap would otherwise limit geometry restoration.
+      setMaximumWidth (QWIDGETSIZE_MAX);
+      if (!WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ()))
+        WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
+      if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
+    }
   tls_ = settings_->value ("tls", true).toBool ();
   auto const source = settings_->value ("source", int (Source::Both)).toInt ();
   source_ = source >= 0 && source <= int (Source::PskReporter) ? Source (source) : Source::Both;
@@ -394,22 +406,47 @@ void HeardByWindow::read_settings ()
 void HeardByWindow::write_settings ()
 {
   SettingsGroup g {settings_, "HeardBy"};
-  settings_->setValue ("window/pos", pos ());
-  settings_->setValue ("geometry", saveGeometry ());
-  settings_->setValue ("userWidth", qMax (user_width_, width ()));    // the window may be capped narrow now
+  if (isWindow ())
+    {
+      settings_->setValue ("window/pos", pos ());
+      settings_->setValue ("geometry", saveGeometry ());
+      settings_->setValue ("userWidth", qMax (user_width_, width ()));
+    }
   settings_->setValue ("tls", tls_);
   settings_->setValue ("source", int (source_));
+}
+
+void HeardByWindow::setWorkspaceActive (bool active)
+{
+  workspace_managed_ = true;
+  set_monitoring (active);
+}
+
+void HeardByWindow::set_monitoring (bool active)
+{
+  if (timer_.isActive () == active) return;
+  if (active)
+    {
+      own_ref_ms_ = clock_.elapsed ();
+      timer_.start ();
+      tick ();
+    }
+  else
+    {
+      timer_.stop ();
+      stop_feed ();
+      livecq_.abort ();
+      livecq_asked_ms_ = -1;
+    }
 }
 
 void HeardByWindow::showEvent (QShowEvent * e)
 {
   QWidget::showEvent (e);
   if (e->spontaneous ()) return;               // restored from minimized: nothing was let go
-  own_ref_ms_ = clock_.elapsed ();
   fit_row_height ();
   if (!user_width_) user_width_ = width ();
-  timer_.start ();
-  tick ();
+  if (!workspace_managed_) set_monitoring (true);
   Q_EMIT visibility_changed (true);
 }
 
@@ -420,20 +457,14 @@ void HeardByWindow::hideEvent (QHideEvent * e)
       QWidget::hideEvent (e);                  // minimized, or on another desktop: still listening
       return;
     }
-  timer_.stop ();
-  stop_feed ();                 // nothing is asked while the window is closed
-  livecq_.abort ();
-  livecq_asked_ms_ = -1;
+  if (!workspace_managed_) set_monitoring (false);
   QWidget::hideEvent (e);
   Q_EMIT visibility_changed (false);
 }
 
 void HeardByWindow::closeEvent (QCloseEvent * e)
 {
-  timer_.stop ();
-  stop_feed ();
-  livecq_.abort ();
-  livecq_asked_ms_ = -1;
+  set_monitoring (false);
   write_settings ();
   e->accept ();
 }
@@ -474,7 +505,7 @@ void HeardByWindow::tick ()
                           c.band.isEmpty () ? tr ("no band") : c.band));
   model_.tick ();                               // rebuilds only when spots came, changed or expired
   fit_width ();
-  if (isVisible () && !c.call.trimmed ().isEmpty ())
+  if (timer_.isActive () && !c.call.trimmed ().isEmpty ())
     {
       if (!valid_call (c.call))
         {
@@ -532,7 +563,7 @@ void HeardByWindow::tick ()
 // Wider than the columns need is only empty space: cap the window there.
 void HeardByWindow::fit_width ()
 {
-  if (!layout ()) return;
+  if (!isWindow () || !layout ()) return;
   auto const margins = layout ()->contentsMargins ();
   auto const table = table_->horizontalHeader ()->length () + 2 * table_->frameWidth ()
     + style ()->pixelMetric (QStyle::PM_ScrollBarExtent);        // room for the vertical bar
@@ -554,7 +585,7 @@ void HeardByWindow::fit_width ()
 void HeardByWindow::resizeEvent (QResizeEvent * e)
 {
   QWidget::resizeEvent (e);
-  if (!fitting_ && isVisible () && e->size ().width () != e->oldSize ().width ()) user_width_ = width ();
+  if (isWindow () && !fitting_ && isVisible () && e->size ().width () != e->oldSize ().width ()) user_width_ = width ();
 }
 
 QString HeardByWindow::status_text () const

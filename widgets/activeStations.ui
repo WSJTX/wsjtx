@@ -44,7 +44,7 @@
          </property>
         </widget>
        </item>
-       <item row="0" column="5">
+       <item row="2" column="4" colspan="2">
         <widget class="QLineEdit" name="rate">
          <property name="maximumSize">
           <size>
@@ -66,7 +66,7 @@
          </property>
         </widget>
        </item>
-       <item row="0" column="3">
+       <item row="0" column="3" colspan="3">
         <widget class="QCheckBox" name="cbReadyOnly">
          <property name="toolTip">
           <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Check this box to show only stations ready to be called.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
@@ -96,7 +96,7 @@
          </property>
         </widget>
        </item>
-       <item row="0" column="4">
+       <item row="2" column="3">
         <widget class="QLabel" name="label">
          <property name="text">
           <string>Rate:</string>
@@ -193,7 +193,7 @@
          </property>
         </widget>
        </item>
-       <item row="1" column="4" colspan="2">
+       <item row="2" column="0" colspan="3">
         <layout class="QHBoxLayout" name="wantedDaysLayout">
          <item>
           <widget class="QCheckBox" name="cbWantedDays">
@@ -233,10 +233,8 @@
       </widget>
      </item>
      <item row="0" column="0">
-      <widget class="QLabel" name="header_label2">
-       <property name="text">
-        <string/>
-       </property>
+      <widget class="QWidget" name="headerViewport" native="true">
+       <widget class="QLabel" name="header_label2"/>
       </widget>
      </item>
     </layout>

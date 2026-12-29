@@ -44,7 +44,8 @@ public:
                            , bool asynchronous = false
                            , bool has_network_credentials = false
                            , bool may_have_hamlib_audio_rx = false
-                           , bool may_have_hamlib_audio_tx = false)
+                           , bool may_have_hamlib_audio_tx = false
+                           , bool may_have_radio_iq = false)
       : model_number_ {model_number}
       , port_type_ {port_type}
       , has_CAT_PTT_ {has_CAT_PTT}
@@ -54,6 +55,7 @@ public:
       , has_network_credentials_ {has_network_credentials}
       , may_have_hamlib_audio_rx_ {may_have_hamlib_audio_rx}
       , may_have_hamlib_audio_tx_ {may_have_hamlib_audio_tx}
+      , may_have_radio_iq_ {may_have_radio_iq}
     {
     }
 
@@ -67,6 +69,7 @@ public:
     bool has_network_credentials_;
     bool may_have_hamlib_audio_rx_;
     bool may_have_hamlib_audio_tx_;
+    bool may_have_radio_iq_;
   };
 
   //
@@ -103,6 +106,7 @@ public:
   #define tci__audio 0x100000
   #define tci__agcc 0x200000
   #define ptt__share 0x400000
+  #define iq__audio 0x800000
 
   TransceiverFactory ();
   ~TransceiverFactory ();
@@ -124,6 +128,7 @@ public:
   bool has_network_credentials (QString const& name) const;
   bool may_have_hamlib_audio_rx (QString const& name) const;
   bool may_have_hamlib_audio_tx (QString const& name) const;
+  bool may_have_radio_iq (QString const& name) const;
 
   struct ParameterPack
   {
@@ -192,7 +197,8 @@ public:
   //
   std::unique_ptr<Transceiver> create (
     ParameterPack const&, QThread * target_thread = nullptr,
-    std::shared_ptr<HamlibStreamSession> * stream_session = nullptr);
+    std::shared_ptr<HamlibStreamSession> * stream_session = nullptr,
+    double tci_period = 15.0);
   
   Transceiver::logger_type& logger () { return logger_; }
   

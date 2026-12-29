@@ -10,10 +10,59 @@
 #include <QSslCertificate>
 #include <QString>
 
+#include <map>
+
 #include "Network/HeardByReport.hpp"
 
+class HeardByMqtt;
 class QTcpSocket;
 class QTimer;
+
+//
+// HeardByMqttShare - HeardByMqtt objects given the same share reuse one
+// underlying MQTT connection when they subscribe to the same broker, TLS
+// setting, status topic, and spot topic (for example, HeardByWindow and
+// Active Stations Call Roster watching the same broker and local callsign).
+// Closing one consumer keeps the shared connection alive for any remaining
+// consumers; the connection closes when the last consumer stops.
+//
+// Health checks (check_feed / cancel_check) are tracked per subscriber so one
+// consumer cancelling a check does not abort another consumer's pending check.
+// Calling reconnect() on any subscriber reconnects the shared transport for
+// all subscribers on that channel.
+//
+class HeardByMqttShare final
+  : public QObject
+{
+  Q_OBJECT
+
+public:
+  explicit HeardByMqttShare (QObject * parent = nullptr);
+  ~HeardByMqttShare () override;
+
+  int active_connections () const {return static_cast<int> (channels_.size ());}
+
+private:
+  friend class HeardByMqtt;
+  struct Channel
+  {
+    QPointer<HeardByMqtt> client;
+    QList<QPointer<HeardByMqtt>> subscribers;
+    QList<QPointer<HeardByMqtt>> checkers;
+    qint64 last_reconnect_ms {-1};
+  };
+  HeardByMqtt * attach (HeardByMqtt * subscriber, QString const& key,
+                        QString const& topic, QString const& call);
+  void detach (HeardByMqtt * subscriber, HeardByMqtt * client);
+  void reconnect_channel (HeardByMqtt * client, int min_gap_ms);
+  void begin_check (HeardByMqtt * subscriber, HeardByMqtt * client, int window_ms);
+  void end_check (HeardByMqtt * subscriber, HeardByMqtt * client);
+  void on_channel_feed_checked (HeardByMqtt * client, bool delivering);
+  void on_channel_status_changed (HeardByMqtt * client);
+
+  QElapsedTimer clock_;
+  std::map<QString, Channel> channels_;
+};
 
 //
 // HeardByMqtt - PSK Reporter's live spot feed (mqtt.pskreporter.info),
@@ -65,8 +114,9 @@ public:
   struct Options
   {
     QString host {"mqtt.pskreporter.info"};
-    quint16 port {1883};                // with tls: 1883 means "the TLS port" (1884)
+    quint16 port {1883};                // with tls && !explicit_port: 1883 means "the TLS port" (1884)
     bool tls {false};
+    bool explicit_port {false};         // when true, keep port verbatim even if tls && port == 1883
     QString tls_name;                   // name the certificate must carry; empty = host
     QList<QSslCertificate> extra_cas;   // trusted besides the system's (tests)
     QString client_prefix {"WSJT-X"};
@@ -81,8 +131,8 @@ public:
     int first_retry_max_ms {60000};     // first retry after such a one: backoff_min .. this
     QString status_topic {"pskr2mqtt/stats/last_spot_published_to_broker"};
 
-    // 1883 is plain MQTT, 1884 the same over TLS
-    quint16 port_in_use () const {return tls && 1883 == port ? quint16 {1884} : port;}
+    // 1883 is plain MQTT, 1884 the same over TLS unless an explicit port was set
+    quint16 port_in_use () const {return (!explicit_port && tls && 1883 == port) ? quint16 {1884} : port;}
   };
 
   struct Stats
@@ -102,22 +152,29 @@ public:
 
   void set_options (Options const& o) {options_ = o;}
   Options const& options () const {return options_;}
+  void set_share (HeardByMqttShare * share);
 
   // Start (or restart) watching topic; call goes into the client id.
   void start (QString const& topic, QString const& call = {});
   void stop ();
-  bool running () const {return state_ != State::Idle;}
-  bool subscribed () const {return state_ == State::Subscribed;}
+  // Reconnect the current subscription. When attached to a HeardByMqttShare,
+  // reconnects the shared transport for all subscribers on that channel.
+  // If min_gap_ms > 0 on a shared channel that already reconnected within
+  // min_gap_ms, the duplicate reconnect is skipped.
+  void reconnect (int min_gap_ms = 0);
+  bool running () const;
+  bool subscribed () const;
+  bool in_backoff () const;
   bool encrypted () const;                      // subscribed over TLS
   QString topic () const {return topic_;}
-  QString status () const {return status_;}
+  QString status () const;
 
   // Watch status_topic for window_ms at most; feed_checked says whether
   // its value changed.  Does nothing unless subscribed.
   void check_feed (int window_ms);
   void cancel_check ();                         // no feed_checked follows
   bool checking () const {return checking_;}
-  Stats const& stats () const {return stats_;}
+  Stats const& stats () const;
 
   // A callsign as a topic level: "/" becomes ".".
   static QString call_in_topic (QString const& call);
@@ -149,12 +206,15 @@ public:
   Q_SIGNAL void feed_checked (bool delivering);
 
 private:
+  friend class HeardByMqttShare;
   enum class State {Idle, Connecting, WaitConnAck, WaitSubAck, Subscribed, Backoff};
 
   void start_connection ();
   void teardown ();
   void fail (QString const& reason);
   void set_status (QString const&);
+  void extend_check (int window_ms);
+  void finish_shared_check (bool emit_result, bool delivering = false);
   void on_connected ();
   void on_ready_read ();
   void process_packets ();
@@ -184,6 +244,8 @@ private:
   qint64 subscribed_at_ {0};
   int delay_ms_ {0};
   bool stopping_ {false};
+  QPointer<HeardByMqttShare> share_;
+  QPointer<HeardByMqtt> shared_channel_;
 };
 
 #endif

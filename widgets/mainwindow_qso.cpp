@@ -154,7 +154,7 @@ void MainWindow::endQsoRepeat (QsoRepeatEnd reason, std::shared_ptr<QsoCompletio
     return;
   }
   if (context->confirmedAt.isValid () && reason != QsoRepeatEnd::OperatorStop
-      && ui->cbAutoSeq->isVisible () && ui->cbAutoSeq->isEnabled () && ui->cbAutoSeq->isChecked ()) {
+      && autoSequenceActive ()) {
     m_ntx = 6;
     ui->txrb6->setChecked (true);
     m_QSOProgress = CALLING;
@@ -277,7 +277,7 @@ void MainWindow::applyLogCompletionEffects (QsoLogRequest const& request)
         });
     }
     m_inQSOwith.clear ();
-    if (ui->respondComboBox->isVisible () && autoRespondPolicy () != AutoRespondPolicy::None)
+    if (respondActive () && autoRespondPolicy () != AutoRespondPolicy::None)
       m_autoRespondScores.reset ();
     invalidateWaitRetries ();
   }

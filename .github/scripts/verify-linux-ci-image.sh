@@ -85,12 +85,10 @@ case "$expected_flavor" in
     esac
     if [ "$profile" = normal-jammy ]; then
       . "$config_dir/qt5-source-config.sh"
-      stream_config=$config_dir/hamlib-streaming-config.sh
-      if [ ! -f "$stream_config" ]; then
-        stream_config="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hamlib-streaming-config.sh"
-      fi
+      # A promoted image may still carry the previous streaming pin.
+      # Use the pin shipped alongside the verifier being run.
       # shellcheck source=.github/scripts/hamlib-streaming-config.sh
-      . "$stream_config"
+      . "$(dirname "${BASH_SOURCE[0]}")/hamlib-streaming-config.sh"
       HAMLIB_STREAM_PREFIX=$image_prefix/hamlib-stream
       require_equal image_profile normal-jammy "${image_profile:-}"
       require_equal os_id ubuntu "${os_id:-}"
@@ -201,7 +199,7 @@ if [ "$profile" = normal-jammy ]; then
       "$HAMLIB_STREAM_PREFIX" "$HAMLIB_STREAM_COMMIT"
     hamlib_stream_available=true
   else
-    echo "::warning::The fallback image predates the prepared Hamlib streaming dependency" >&2
+    echo "::warning::The fallback image lacks the requested Hamlib streaming revision" >&2
   fi
 fi
 require_equal compiler "$expected_compiler" "${compiler:-}"

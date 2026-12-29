@@ -1,4 +1,6 @@
 #include "LiveCQViewWindow.hpp"
+#include "PanelControlRow.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include <functional>
 
@@ -165,17 +167,18 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   for (QWidget * w : {static_cast<QWidget *> (my_call_box_), static_cast<QWidget *> (wanted_box_),
                       static_cast<QWidget *> (hide_mine_box_), static_cast<QWidget *> (latest_box_)})
     w->setMinimumWidth (1);
-  auto * second = new QHBoxLayout;             // what the main window uses, and the first two choices
+  livecq_status_->setWordWrap (true);
+  auto * second = new PanelControlRow;
   second_ = second;
   second->addWidget (in_use_);
-  second->addWidget (my_call_box_);
-  second->addWidget (wanted_box_);
-  second->addStretch (1);
-  auto * third = new QHBoxLayout;              // the other choices
+  second->addControl (my_call_box_);
+  second->addControl (wanted_box_);
+  if (isWindow ()) second->addStretch (1);
+  auto * third = isWindow () ? new PanelControlRow : second;
   third_ = third;
   third->addWidget (days_box_);
-  third->addWidget (hide_mine_box_);
-  third->addWidget (latest_box_);
+  third->addControl (hide_mine_box_);
+  third->addControl (latest_box_);
   third->addStretch (1);
   clear_button_->setObjectName ("clear");
   clear_button_->setFocusPolicy (Qt::StrongFocus);
@@ -196,8 +199,13 @@ LiveCQViewWindow::LiveCQViewWindow (QSettings * settings, QFont const& font,
   bottom->addWidget (clear_button_);
   bottom->addWidget (status_, 1);
   auto * layout = new QVBoxLayout {this};
+  if (!isWindow ())
+    {
+      layout->setContentsMargins (4, 4, 4, 4);
+      layout->setSpacing (2);
+    }
   layout->addLayout (second);
-  layout->addLayout (third);
+  if (third != second) layout->addLayout (third);
   layout->addWidget (table_);
   layout->addLayout (bottom);
   layout->addWidget (livecq_status_);
@@ -351,7 +359,7 @@ void LiveCQViewWindow::set_only_my_call (bool on)
   livecq_key_.clear ();                         // asked again, after the minimum gap
   livecq_text_.clear ();
   apply_choices ();
-  if (isVisible ()) tick ();
+  if (timer_.isActive ()) tick ();
 }
 
 void LiveCQViewWindow::set_only_wanted (bool on)
@@ -404,11 +412,27 @@ void LiveCQViewWindow::apply_choices ()
   table_->setColumnHidden (HeardByModel::SenderGrid, only_my_call_);
 }
 
-void LiveCQViewWindow::stop_asking ()
+void LiveCQViewWindow::setWorkspaceActive (bool active)
 {
-  livecq_.abort ();
-  livecq_key_.clear ();
-  livecq_asked_ms_ = -1;
+  workspace_managed_ = true;
+  set_monitoring (active);
+}
+
+void LiveCQViewWindow::set_monitoring (bool active)
+{
+  if (timer_.isActive () == active) return;
+  if (active)
+    {
+      timer_.start ();
+      tick ();
+    }
+  else
+    {
+      timer_.stop ();
+      livecq_.abort ();
+      livecq_key_.clear ();
+      livecq_asked_ms_ = -1;
+    }
 }
 
 void LiveCQViewWindow::ask_livecq (Context const& c)
@@ -454,12 +478,14 @@ void LiveCQViewWindow::change_font (QFont const& font)
 void LiveCQViewWindow::read_settings ()
 {
   SettingsGroup g {settings_, "LiveCQView"};
-  move (settings_->value ("window/pos", pos ()).toPoint ());
-  // restoreGeometry () is limited by the maximum width, which fit_width () may already have set
-  // from the columns of a list that is still empty
-  setMaximumWidth (QWIDGETSIZE_MAX);
-  restoreGeometry (settings_->value ("geometry").toByteArray ());
-  if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
+  if (isWindow ())
+    {
+      // The empty table's width cap would otherwise limit geometry restoration.
+      setMaximumWidth (QWIDGETSIZE_MAX);
+      if (!WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ()))
+        WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
+      if (settings_->contains ("geometry")) user_width_ = qMax (width (), settings_->value ("userWidth").toInt ());
+    }
   only_my_call_ = settings_->value ("onlyMyCall", true).toBool ();
   only_wanted_ = settings_->value ("onlyWanted", false).toBool ();
   hide_my_call_ = settings_->value ("hideMyCall", false).toBool ();
@@ -469,9 +495,12 @@ void LiveCQViewWindow::read_settings ()
 void LiveCQViewWindow::write_settings ()
 {
   SettingsGroup g {settings_, "LiveCQView"};
-  settings_->setValue ("window/pos", pos ());
-  settings_->setValue ("geometry", saveGeometry ());
-  settings_->setValue ("userWidth", qMax (user_width_, width ()));    // the window may be capped narrow now
+  if (isWindow ())
+    {
+      settings_->setValue ("window/pos", pos ());
+      settings_->setValue ("geometry", saveGeometry ());
+      settings_->setValue ("userWidth", qMax (user_width_, width ()));
+    }
   settings_->setValue ("onlyMyCall", only_my_call_);
   settings_->setValue ("onlyWanted", only_wanted_);
   settings_->setValue ("hideMyCall", hide_my_call_);
@@ -526,8 +555,7 @@ void LiveCQViewWindow::showEvent (QShowEvent * e)
   if (e->spontaneous ()) return;               // restored from minimized: nothing was let go
   fit_row_height ();
   if (!user_width_) user_width_ = width ();
-  timer_.start ();
-  tick ();
+  if (!workspace_managed_) set_monitoring (true);
   Q_EMIT visibility_changed (true);
 }
 
@@ -538,16 +566,14 @@ void LiveCQViewWindow::hideEvent (QHideEvent * e)
       QWidget::hideEvent (e);                  // minimized, or on another desktop: still listening
       return;
     }
-  timer_.stop ();
-  stop_asking ();                              // nothing is asked while the window is closed
+  if (!workspace_managed_) set_monitoring (false);
   QWidget::hideEvent (e);
   Q_EMIT visibility_changed (false);
 }
 
 void LiveCQViewWindow::closeEvent (QCloseEvent * e)
 {
-  timer_.stop ();
-  stop_asking ();
+  set_monitoring (false);
   write_settings ();
   e->accept ();
 }
@@ -586,7 +612,7 @@ void LiveCQViewWindow::tick ()
       model_.refresh ();
     }
   fit_width ();
-  if (isVisible () && (!only_my_call_ || !c.call.trimmed ().isEmpty ()))
+  if (timer_.isActive () && (!only_my_call_ || !c.call.trimmed ().isEmpty ()))
     {
       if (only_my_call_ && !valid_call (c.call))
         {
@@ -605,7 +631,7 @@ void LiveCQViewWindow::tick ()
 // Wider than the columns need is only empty space: cap the window there.
 void LiveCQViewWindow::fit_width ()
 {
-  if (!layout ()) return;
+  if (!isWindow () || !layout ()) return;
   auto const margins = layout ()->contentsMargins ();
   auto const table = table_->horizontalHeader ()->length () + 2 * table_->frameWidth ()
     + style ()->pixelMetric (QStyle::PM_ScrollBarExtent);        // room for the vertical bar
@@ -629,7 +655,7 @@ void LiveCQViewWindow::fit_width ()
 void LiveCQViewWindow::resizeEvent (QResizeEvent * e)
 {
   QWidget::resizeEvent (e);
-  if (!fitting_ && isVisible () && e->size ().width () != e->oldSize ().width ()) user_width_ = width ();
+  if (isWindow () && !fitting_ && isVisible () && e->size ().width () != e->oldSize ().width ()) user_width_ = width ();
 }
 
 QString LiveCQViewWindow::status_text () const

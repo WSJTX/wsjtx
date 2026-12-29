@@ -138,6 +138,12 @@
             <layout class="QVBoxLayout" name="verticalLayout_4">
              <item>
               <widget class="QLabel" name="label_9">
+               <property name="toolTip">
+                <string>Frequency correction in Hz, subtracted from the
+frequencies QMAP reports. It is a fixed offset, not
+parts per million: if a signal of known frequency
+reads 300 Hz high, enter 300.</string>
+               </property>
                <property name="minimumSize">
                 <size>
                  <width>0</width>
@@ -151,6 +157,13 @@
              </item>
              <item>
               <widget class="QLabel" name="label_11">
+               <property name="toolTip">
+                <string>MHz added to the center frequency received from
+the SDR program, for example a transverter offset
+when the SDR reports the intermediate frequency.
+Enter a positive number if the transverter LO is
+below the RF frequency.</string>
+               </property>
                <property name="minimumSize">
                 <size>
                  <width>0</width>
@@ -184,6 +197,12 @@
             <layout class="QVBoxLayout" name="verticalLayout_5">
              <item>
               <widget class="QSpinBox" name="fCalSpinBox">
+               <property name="toolTip">
+                <string>Frequency correction in Hz, subtracted from the
+frequencies QMAP reports. It is a fixed offset, not
+parts per million: if a signal of known frequency
+reads 300 Hz high, enter 300.</string>
+               </property>
                <property name="minimum">
                 <number>-50000</number>
                </property>
@@ -194,6 +213,13 @@
              </item>
              <item>
               <widget class="QLineEdit" name="faddEntry">
+               <property name="toolTip">
+                <string>MHz added to the center frequency received from
+the SDR program, for example a transverter offset
+when the SDR reports the intermediate frequency.
+Enter a positive number if the transverter LO is
+below the RF frequency.</string>
+               </property>
                <property name="text">
                 <string>0.0</string>
                </property>

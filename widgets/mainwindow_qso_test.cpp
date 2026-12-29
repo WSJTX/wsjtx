@@ -586,7 +586,7 @@ QString MainWindow::checkQsoCompletionTest (QString const& requestedProfile)
     auto * dialogMode = m_logDlg->findChild<QLineEdit *> ("mode");
     if (!dialogMode) return "The log dialog mode editor was not found.";
     dialogMode->setText ("RTTY");
-    on_actionActiveStations_triggered ();
+    setCompanionOpen (m_activeStationsDock, true);
     auto const recordsBeforeEdited = adifRecords ();
     m_logDlg->accept ();
     if (!settleLogs ()) return "Queued QSO logging did not settle.";

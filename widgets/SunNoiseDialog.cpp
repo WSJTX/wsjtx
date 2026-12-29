@@ -1,4 +1,5 @@
 #include "SunNoiseDialog.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include <utility>
 
@@ -167,8 +168,8 @@ SunNoiseDialog::SunNoiseDialog (QSettings * settings, MoonNowFunction moon_now, 
   info_label_->setMinimumWidth (300);
   info_label_->setTextInteractionFlags (Qt::TextSelectableByMouse);
   warning_label_ = new QLabel;
+  warning_label_->setObjectName (QStringLiteral ("sunNoiseWarning"));
   warning_label_->setWordWrap (true);
-  warning_label_->setStyleSheet (QStringLiteral ("color: #b00000;"));
   details_label_ = new QLabel;
   details_label_->setTextFormat (Qt::RichText);
   details_label_->setAlignment (Qt::AlignTop | Qt::AlignLeft);
@@ -337,7 +338,7 @@ SunNoiseDialog::~SunNoiseDialog ()
 void SunNoiseDialog::read_settings ()
 {
   SettingsGroup group {settings_, "SunNoise"};
-  if (isWindow ()) restoreGeometry (settings_->value ("window/geometryTabs").toByteArray ());
+  WindowGeometryGuard::restore (*this, settings_->value ("window/geometryTabs").toByteArray ());
   auto const saved_freq = settings_->value ("FreqMhz", SunNoise::default_freq_mhz).toDouble ();
   freq_->setCurrentText (QString::number (saved_freq >= min_freq_mhz ? saved_freq : SunNoise::default_freq_mhz, 'g', 8));
   loss_->setValue (settings_->value ("LossDb", loss_->value ()).toDouble ());

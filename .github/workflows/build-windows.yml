@@ -97,7 +97,7 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 210
+    timeout-minutes: 270
     outputs:
       installer-artifact-id: ${{ steps.upload_installer.outputs.artifact-id }}
     env:
@@ -236,11 +236,12 @@ jobs:
           BOOST_PREFIX=$(cygpath -am "${{ steps.windows-deps.outputs.boost_prefix }}")
           HAMLIB_PREFIX=$(cygpath -am "${{ steps.windows-deps.outputs.hamlib_prefix }}")
           FFTW_PREFIX=$(cygpath -am "${{ steps.windows-deps.outputs.fftw_prefix }}")
+          QT_ADS_PREFIX=$(cygpath -am "${{ steps.windows-deps.outputs.qt_ads_prefix }}")
           . .github/scripts/fftw-version.sh
           cmake -G "MSYS Makefiles" -S . -B wsjtx-build \
             -DWSJTX_QT_MAJOR=6 \
             -DQt6_DIR="$QT_NATIVE_PREFIX/lib/cmake/Qt6" \
-            -DCMAKE_PREFIX_PATH="$QT_NATIVE_PREFIX;${BOOST_PREFIX};${HAMLIB_PREFIX}" \
+            -DCMAKE_PREFIX_PATH="$QT_NATIVE_PREFIX;${QT_ADS_PREFIX};${BOOST_PREFIX};${HAMLIB_PREFIX}" \
             -DWSJTX_QT_RELEASE_METADATA_DIR="$(cygpath -am qt-release-metadata)" \
             -DFFTW3_ROOT_DIR="${FFTW_PREFIX}" \
             -DFFTW3_INCLUDE_DIR="${FFTW_PREFIX}/include" \

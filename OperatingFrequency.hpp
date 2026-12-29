@@ -55,6 +55,9 @@ public:
     bool restoreReachable = true;
     bool inputAvailable = true;
     bool dummyRig = false;
+    // The rig gives every connection a slice of its own at a default frequency, so the
+    // first one found has nothing to follow: the saved dial is sent to it.
+    bool newSlice = false;
 
     bool canMonitor () const { return monitorAllowed && inputAvailable; }
   };
@@ -100,6 +103,11 @@ public:
   Transition reconcile (Observation const& previous, Observation const& current,
                         Context const&, Dispatch const&, bool dispatchToRig = true);
   Transition handleResult (RigFrequency::Result const&);
+  // The dial to go back to after a result, already handled, said that the radio
+  // refused the dial: where the radio is or, on a new connection that has not
+  // accepted a frequency yet, the last dial accepted before. Zero when the
+  // result is not about the dial in use.
+  Frequency dialAfterRefusal (RigFrequency::Result const&) const;
   Transition observe (RigFrequency::Evidence const&, Context const&);
   void setConnectionGeneration (quint64, bool online = true);
   void disconnect ();

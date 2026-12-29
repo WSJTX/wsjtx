@@ -76,6 +76,43 @@ private Q_SLOTS:
     qRegisterMetaType<LiveCQViewWindow::Selection> ("Selection");     // as the signal names it
   }
 
+  void window_geometry ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("settings.ini"), QSettings::IniFormat};
+    ToolWindowTestHost::checkGeometry (settings, "LiveCQView/geometry", [&] (QWidget * parent) {
+      return std::make_unique<W> (&settings, QFont {}, [] {return W::Context {};}, band_of, parent);
+    }, false, Qt::Window, {"LiveCQView/window/pos", "LiveCQView/userWidth"});
+  }
+
+  void wrapped_filters_fit_above_the_table ()
+  {
+    QTemporaryDir dir;
+    QVERIFY (dir.isValid ());
+    QSettings settings {dir.filePath ("view.ini"), QSettings::IniFormat};
+    ToolWindowTestHost host;
+    W w {&settings, QFont {}, [] {return W::Context {"", "FT8", "20m", 14074000};}, band_of, &host};
+    w.set_only_my_call (false);
+    host.activate ();
+    auto * row = w.layout ()->itemAt (0)->layout ();
+    QVERIFY (row);
+    int const width = 300;
+    int const inner = width - w.layout ()->contentsMargins ().left () - w.layout ()->contentsMargins ().right ();
+    QVERIFY (row->heightForWidth (inner) > row->sizeHint ().height ());
+    QCOMPARE (row->minimumHeightForWidth (inner), row->heightForWidth (inner));
+    w.resize (width, w.layout ()->minimumHeightForWidth (width));
+    auto * table = w.findChild<QTableView *> ();
+    QVERIFY (table);
+    for (auto name : {"mycall", "wanted", "wantedDaysBox", "wantedDaysButton", "hidemine", "latest"})
+      {
+        auto * box = w.findChild<QWidget *> (name);
+        QVERIFY2 (box && box->isVisible (), name);
+        QRect const bounds {box->mapTo (&w, QPoint {}), box->size ()};
+        QVERIFY2 (w.rect ().contains (bounds) && bounds.bottom () < table->y (), name);
+      }
+  }
+
   void keyboard_navigation ()
   {
     LiveCQFakeServer livecq {reply ()};
@@ -577,6 +614,44 @@ private Q_SLOTS:
     QCOMPARE (w.model ()->all_groups (), 2);
     QCOMPARE (w.model ()->rowCount (), 0);
     w.close ();
+  }
+
+  void workspace_polls_in_the_background_and_cancels_on_close ()
+  {
+    LiveCQFakeServer livecq {reply ()};
+    QTemporaryFile ini;
+    QVERIFY (ini.open ());
+    QSettings settings {ini.fileName (), QSettings::IniFormat};
+    ToolWindowTestHost host;
+    auto ctx = context;
+    W w {&settings, QFont {}, [&ctx] {return ctx;}, band_of, &host};
+    W::Timing timing;
+    timing.livecq_min_gap_ms = 0;
+    w.set_timing (timing);
+    QVERIFY (w.livecq ()->set_endpoint (livecq.url ()));
+    w.setWorkspaceActive (false);
+    host.show ();
+    QVERIFY (w.isVisible ());
+    QVERIFY (!w.livecq ()->busy ());
+
+    w.setWorkspaceActive (true);
+    QVERIFY (w.livecq ()->busy ());
+    w.hide ();
+    QVERIFY (w.livecq ()->busy ());
+    QTRY_COMPARE_WITH_TIMEOUT (w.model ()->rowCount (), 1, 5000);
+    ctx.band = "70cm";
+    ctx.dial_hz = 432065000;
+    QTRY_VERIFY_WITH_TIMEOUT (livecq.request ().contains ("bandSum=8") && !w.livecq ()->busy (), 5000);
+    w.show ();
+    w.setWorkspaceActive (true);
+    QVERIFY (!w.livecq ()->busy ());
+
+    w.set_only_my_call (false);
+    QVERIFY (w.livecq ()->busy ());
+    w.setWorkspaceActive (false);
+    QVERIFY (!w.livecq ()->busy ());
+    w.tick ();
+    QVERIFY (!w.livecq ()->busy ());
   }
 
   // minimizing is not closing: LiveCQ is still asked

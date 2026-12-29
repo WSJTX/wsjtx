@@ -9,7 +9,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
 
   use packjt77, only : pack77_state,unpack77_configured_for_state,unpack77_options
   use ft8_codec_context, only: get_ft8_codec_state
-  use ft8var_codec_context, only: ft8sd1var,ft8sdvar,ft8svar,ft8mfcqvar,tonesdvar, &
+  use ft8var_codec_context, only: ft8sd1var,ft8sdvar,ft8svar,ft8mfcqvar,ft8mf1var,tonesdvar, &
        ft8var_tones_from_77bits
   use ft8var_work_types
   use osd174_91var_mod, only: osd174_91var,osd_pair_workspace
@@ -18,6 +18,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
        mtd_refresh_candidate
   use decode_completion_module, only : write_decode_progress
   use ft8_symbol_spectrum, only : ft8_symbol_spectra
+  use ft8var_frequency_rotation, only : apply_fine_frequency_rotation,fine_step_hz
   use ft8_bit_metrics, only : ft8_bit_marginals
   use ft8_fft32, only : fft32_first_eight
   use ft8var_waveform_generator, only : gen_ft8wavevar_samples
@@ -47,7 +48,8 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
        csymb(32),cs(0:7,79),csymbf(0:7),csymbr(0:7),csr(0:7,79),csig(32),z1,    &
        csymb256(256),cstmp2(0:7,79),csold(0:7,79),cscs(0:7,79)
   complex, allocatable :: csig0(:)
-  real a(5),s8(0:7,79),s82(0:7,79),s2(0:511),sp(0:7),s81(0:7),snrsync(21),        &
+  integer :: frequency_step,best_step
+  real s8(0:7,79),s82(0:7,79),s2(0:511),sp(0:7),s81(0:7),snrsync(21),        &
        syncw(7),sumkw(7),scoreratiow(7),s256(0:8),s2563(0:26),                   &
        syncavpart(3)
   real bmeta(174),bmetb(174),bmetc(174),bmetd(174)
@@ -84,6 +86,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
 
   type(ft8_qso_snapshot) :: qso_hint
   type(ft8_period_hint) :: period_hint
+  type(ft8_period_report_templates) :: report_templates
   type(tmpcqdec_struct) tmpcqdec(numdeccq)
   type(tmpcqsig_struct) tmpcqsig(numcqsig) ! 20 sigs 24 threads
   type(tmpmyc_struct) tmpmyc(numdecmyc)
@@ -101,7 +104,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
   max_iterations=30
   nharderrors=-1
   nbadcrc=1
-  delfbest=0.
+  best_step=0
   ibest=0
   dfqso=500.
   rrxdt=0.5
@@ -215,7 +218,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
         cd0=cd3
      endif
      if(iqso.eq.4) then
-        call tonesdvar(msgd,lcq,codec)
+        call tonesdvar(msgd,lcq,report_templates,codec)
         if(.not.ldeepsync) go to 32
         cd0=cd1
      endif
@@ -239,23 +242,21 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
      do ifr=-5,5
         if(iqso.eq.1 .or. iqso.eq.4) then
            ctwk=ctwkw(kstep,:)
-           delf=ifr*0.5 ! Search over +/- 2.5 Hz
+           frequency_step=2*ifr ! Search over +/- 2.5 Hz
         else
            ctwk=ctwkn(kstep,:)
-           delf=ifr*0.25 ! Search over +/- 1.25 Hz
+           frequency_step=ifr ! Search over +/- 1.25 Hz
         endif
         call sync8dvar(cd0,i0,ctwk,1,sync,ipass,lastsync,iqso,lcq,lcallsstd,lcqcand)
         if(sync.gt.smax) then
            smax=sync
-           delfbest=delf
+           best_step=frequency_step
         endif
         kstep=kstep+1
      enddo
-     a=0.0
-     a(1)=-delfbest
-     call twkfreq1var(cd0,-800,3199,4000,fs2,a,cd0)
+     call apply_fine_frequency_rotation(cd0(0:3199),best_step)
      xdt=xdt2
-     f1=f10+delfbest                           !Improved estimate of DF
+     f1=f10+best_step*fine_step_hz             !Improved estimate of DF
      dfqso=abs(nfqso-f1)
      lastsync=.true.
      call sync8dvar(cd0,i0,ctwk,2,sync,ipass,lastsync,iqso,lcq,lcallsstd,lcqcand)
@@ -701,7 +702,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
 
 64      if(iqso.eq.4) then
            if(.not.lcq) then
-              call ft8mf1var(s8,itone,msgd,msg37,lft8sd)
+              call ft8mf1var(s8,itone,msgd,msg37,lft8sd,report_templates)
               if(lft8sd) then
                  call retire_ft8_period_hint(period_hint)
                  i3=1
@@ -1058,7 +1059,7 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
               enddo
            enddo
         endif
-        ! Stage three-symbol sums separately so magnitude calls do not block SIMD.
+        ! Stage sums separately so magnitude calls do not block SIMD.
         do nsym=1,3
            nt=2**(3*nsym)-1
            do ihalf=1,2
@@ -1146,60 +1147,37 @@ subroutine ft8bvar(residual,spectrum,newdat1,nQSOProgress,nfqso,nftx,napwid, &
                        enddo
                     endif
                  elseif(nsym.eq.3) then
+                    ! Each pair of Gray labels shares one sum across all eight final tones.
                     if(isubp1.lt.3) then
-                       do llr_first=0,511,16
-                          do i=llr_first,min(llr_first+15,511)
-                             i1=i/64
-                             i2=iand(i,63)/8
-                             i33=iand(i,7)
-                             llr_lane=i-llr_first
-                             llr_block_a(llr_lane)=llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1) + llr_gray_cs(i33,ks2)
-                          enddo
-                          do llr_lane=0,min(15,511-llr_first)
-                             s2(llr_first+llr_lane)=abs(llr_block_a(llr_lane))
-                          enddo
+                       do llr_first=0,511,8
+                          i1=llr_first/64
+                          i2=iand(llr_first,63)/8
+                          llr_block_a(0:7)=(llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1)) + llr_gray_cs(:,ks2)
+                          s2(llr_first:llr_first+7)=abs(llr_block_a(0:7))
                        enddo
                     elseif(isubp1.eq.3 .or. isubp1.eq.6 .or. isubp1.eq.9) then
-                       do llr_first=0,511,16
-                          do i=llr_first,min(llr_first+15,511)
-                             i1=i/64
-                             i2=iand(i,63)/8
-                             i33=iand(i,7)
-                             llr_lane=i-llr_first
-                             llr_block_a(llr_lane)=llr_gray_cscs(i1,ks) + llr_gray_cscs(i2,ks1)+llr_gray_cscs(i33,ks2)
-                             llr_block_b(llr_lane)=llr_gray_csr(i1,ks)+llr_gray_csr(i2,ks1) + llr_gray_csr(i33,ks2)
-                          enddo
-                          do llr_lane=0,min(15,511-llr_first)
-                             s2(llr_first+llr_lane)=abs(llr_block_a(llr_lane))**2 + abs(llr_block_b(llr_lane))**2
-                          enddo
+                       do llr_first=0,511,8
+                          i1=llr_first/64
+                          i2=iand(llr_first,63)/8
+                          llr_block_a(0:7)=(llr_gray_cscs(i1,ks)+llr_gray_cscs(i2,ks1)) + llr_gray_cscs(:,ks2)
+                          llr_block_b(0:7)=(llr_gray_csr(i1,ks)+llr_gray_csr(i2,ks1)) + llr_gray_csr(:,ks2)
+                          s2(llr_first:llr_first+7)=abs(llr_block_a(0:7))**2 + abs(llr_block_b(0:7))**2
                        enddo
                     elseif(isubp1.eq.4 .or. isubp1.eq.7 .or. isubp1.eq.10) then
-                       do llr_first=0,511,16
-                          do i=llr_first,min(llr_first+15,511)
-                             i1=i/64
-                             i2=iand(i,63)/8
-                             i33=iand(i,7)
-                             llr_lane=i-llr_first
-                             llr_block_a(llr_lane)=llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1) + llr_gray_cs(i33,ks2)
-                             llr_block_b(llr_lane)=llr_gray_csold(i1,ks)+llr_gray_csold(i2,ks1) + llr_gray_csold(i33,ks2)
-                          enddo
-                          do llr_lane=0,min(15,511-llr_first)
-                             s2(llr_first+llr_lane)=abs(llr_block_a(llr_lane))**2 + abs(llr_block_b(llr_lane))**2
-                          enddo
+                       do llr_first=0,511,8
+                          i1=llr_first/64
+                          i2=iand(llr_first,63)/8
+                          llr_block_a(0:7)=(llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1)) + llr_gray_cs(:,ks2)
+                          llr_block_b(0:7)=(llr_gray_csold(i1,ks)+llr_gray_csold(i2,ks1)) + llr_gray_csold(:,ks2)
+                          s2(llr_first:llr_first+7)=abs(llr_block_a(0:7))**2 + abs(llr_block_b(0:7))**2
                        enddo
                     elseif(isubp1.eq.5 .or. isubp1.eq.8 .or. isubp1.eq.11) then
-                       do llr_first=0,511,16
-                          do i=llr_first,min(llr_first+15,511)
-                             i1=i/64
-                             i2=iand(i,63)/8
-                             i33=iand(i,7)
-                             llr_lane=i-llr_first
-                             llr_block_a(llr_lane)=llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1) + llr_gray_cs(i33,ks2)
-                             llr_block_b(llr_lane)=llr_gray_csold(i1,ks)+llr_gray_csold(i2,ks1) + llr_gray_csold(i33,ks2)
-                          enddo
-                          do llr_lane=0,min(15,511-llr_first)
-                             s2(llr_first+llr_lane)=abs(llr_block_a(llr_lane)) + abs(llr_block_b(llr_lane))
-                          enddo
+                       do llr_first=0,511,8
+                          i1=llr_first/64
+                          i2=iand(llr_first,63)/8
+                          llr_block_a(0:7)=(llr_gray_cs(i1,ks)+llr_gray_cs(i2,ks1)) + llr_gray_cs(:,ks2)
+                          llr_block_b(0:7)=(llr_gray_csold(i1,ks)+llr_gray_csold(i2,ks1)) + llr_gray_csold(:,ks2)
+                          s2(llr_first:llr_first+7)=abs(llr_block_a(0:7)) + abs(llr_block_b(0:7))
                        enddo
                     endif
                  endif

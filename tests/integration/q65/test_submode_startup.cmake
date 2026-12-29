@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+if (NOT DEFINED ENV{WSJT_TEST_ROOT} OR NOT "$ENV{HOME}" STREQUAL "$ENV{WSJT_TEST_ROOT}/main")
+  message (FATAL_ERROR "Q65 startup requires a private launcher home")
+endif ()
+set (WORK_DIR "$ENV{HOME}")
 string (MD5 rig_name "${WORK_DIR}")
 set (rig_name "CTEST-Q65-${rig_name}")
 # Automated runs use Qt's test-mode settings directory and application suffix.
@@ -20,7 +24,7 @@ PSKReporter=false
 execute_process (
   COMMAND "${CMAKE_COMMAND}" -E env
     "QT_QPA_PLATFORM=offscreen"
-    "TMPDIR=${WORK_DIR}/tmp"
+    "WSJT_TEST_NATIVE_PROFILE=1"
     "${APPLICATION}" --startup-smoke-test --rig-name "${rig_name}"
   RESULT_VARIABLE result
   OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr

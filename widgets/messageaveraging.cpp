@@ -1,7 +1,10 @@
 #include "messageaveraging.h"
+#include "WindowGeometryGuard.hpp"
 
 #include <QSettings>
 #include <QApplication>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QTextCharFormat>
 
 #include "SettingsGroup.hpp"
@@ -59,14 +62,32 @@ void MessageAveraging::setContentFont(QFont const& font)
 
 void MessageAveraging::read_settings ()
 {
+  if (!isWindow ()) return;
   SettingsGroup group {settings_, "MessageAveraging"};
-  restoreGeometry (settings_->value ("window/geometry").toByteArray ());
+  WindowGeometryGuard::restore (*this, settings_->value ("window/geometry").toByteArray ());
 }
 
 void MessageAveraging::write_settings ()
 {
+  if (!isWindow ()) return;
   SettingsGroup group {settings_, "MessageAveraging"};
   settings_->setValue ("window/geometry", saveGeometry ());
+}
+
+void MessageAveraging::closeEvent (QCloseEvent * event)
+{
+  write_settings ();
+  QWidget::closeEvent (event);
+}
+
+void MessageAveraging::keyPressEvent (QKeyEvent * event)
+{
+  if (isWindow () && event->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
+    }
+  QWidget::keyPressEvent (event);
 }
 
 void MessageAveraging::displayAvg(QString const& t)

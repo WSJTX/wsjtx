@@ -147,5 +147,5 @@ private:
 #endif
 };
 
-QTEST_MAIN (TestHamlibMode)
+QTEST_GUILESS_MAIN (TestHamlibMode)
 #include "test_hamlib_mode.moc"

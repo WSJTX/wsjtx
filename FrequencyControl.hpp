@@ -5,6 +5,7 @@
 #include <vector>
 #include <QtGlobal>
 #include <QMetaType>
+#include <QString>
 #include "Radio.hpp"
 
 namespace RigFrequency
@@ -71,6 +72,12 @@ namespace RigFrequency
     // On a Deferred result: the request is kept and will be retried, so its
     // confirmation is still expected. False for a request that was dropped.
     bool retry = false;
+    // Also on a Deferred result: the radio answered that it does not accept the
+    // frequency and is still on the applied one. Every retry would be refused.
+    bool refused = false;
+    // Polled split state observed after a Tx command was issued, if any.
+    std::optional<bool> observed_split {};
+    QString failure_reason {};
   };
 
   struct Evidence

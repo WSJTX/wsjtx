@@ -101,9 +101,14 @@ bool TransceiverFactory::may_have_hamlib_audio_tx (QString const& name) const
   return supported_transceivers ()[name].may_have_hamlib_audio_tx_;
 }
 
+bool TransceiverFactory::may_have_radio_iq (QString const& name) const
+{
+  return supported_transceivers ()[name].may_have_radio_iq_;
+}
+
 std::unique_ptr<Transceiver> TransceiverFactory::create (
   ParameterPack const& params, QThread * target_thread,
-  std::shared_ptr<HamlibStreamSession> * stream_session)
+  std::shared_ptr<HamlibStreamSession> * stream_session, double tci_period)
 {
   if (stream_session) stream_session->reset ();
   std::unique_ptr<Transceiver> result;
@@ -114,7 +119,8 @@ std::unique_ptr<Transceiver> TransceiverFactory::create (
         std::unique_ptr<TransceiverBase> basic_transceiver;
 
         // wrap the basic Transceiver object instance with a decorator object that talks to TCI Commander
-        result.reset (new TCITransceiver {&logger_, std::move (basic_transceiver), "0", params.tci_port, PTT_method_CAT == params.ptt_type, params.poll_interval});
+        result.reset (new TCITransceiver {&logger_, std::move (basic_transceiver), "0", params.tci_port,
+                                        PTT_method_CAT == params.ptt_type, params.poll_interval, nullptr, {}, tci_period});
         if (target_thread)
           {
             result->moveToThread (target_thread);
@@ -127,7 +133,8 @@ std::unique_ptr<Transceiver> TransceiverFactory::create (
         std::unique_ptr<TransceiverBase> basic_transceiver;
 
         // wrap the basic Transceiver object instance with a decorator object that talks to TCI Commander
-        result.reset (new TCITransceiver {&logger_, std::move (basic_transceiver), "1", params.tci_port, PTT_method_CAT == params.ptt_type, params.poll_interval});
+        result.reset (new TCITransceiver {&logger_, std::move (basic_transceiver), "1", params.tci_port,
+                                        PTT_method_CAT == params.ptt_type, params.poll_interval, nullptr, {}, tci_period});
         if (target_thread)
           {
             result->moveToThread (target_thread);

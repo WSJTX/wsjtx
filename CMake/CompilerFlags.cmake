@@ -272,6 +272,16 @@ endif ()
 
 get_target_property (LCONVERT_EXECUTABLE ${WSJT_QT_PACKAGE}::lconvert LOCATION)
 
+if (NOT CMAKE_CROSSCOMPILING)
+  if (WIN32 AND WSJTX_QT_MAJOR STREQUAL "6")
+    get_target_property (qtpaths_executable_ Qt6::qtpaths LOCATION)
+    set (qt_query_command_ "${qtpaths_executable_}" --query)
+  else ()
+    get_target_property (QMAKE_EXECUTABLE ${WSJT_QT_PACKAGE}::qmake LOCATION)
+    set (qt_query_command_ "${QMAKE_EXECUTABLE}" -query)
+  endif ()
+endif ()
+
 if (WSJTX_QT_MAJOR STREQUAL "6")
   if (CMAKE_CROSSCOMPILING)
     if (NOT WSJT_QT_TARGET_PLUGINS_DIR)
@@ -279,15 +289,17 @@ if (WSJTX_QT_MAJOR STREQUAL "6")
     endif ()
     set (QT_PLUGINS_DIR "${WSJT_QT_TARGET_PLUGINS_DIR}")
   else ()
-    get_target_property (QMAKE_EXECUTABLE Qt6::qmake LOCATION)
     execute_process (
-      COMMAND "${QMAKE_EXECUTABLE}" -query QT_INSTALL_PLUGINS
+      COMMAND ${qt_query_command_} QT_INSTALL_PLUGINS
       RESULT_VARIABLE qt_plugins_query_result_
       OUTPUT_VARIABLE QT_PLUGINS_DIR
       ERROR_VARIABLE qt_plugins_query_error_
       OUTPUT_STRIP_TRAILING_WHITESPACE)
     if (NOT "${qt_plugins_query_result_}" STREQUAL "0" OR NOT QT_PLUGINS_DIR)
       message (FATAL_ERROR "Unable to determine the Qt plugins directory: ${qt_plugins_query_error_}")
+    endif ()
+    if (WIN32)
+      file (TO_CMAKE_PATH "${QT_PLUGINS_DIR}" QT_PLUGINS_DIR)
     endif ()
   endif ()
 else ()
@@ -301,8 +313,7 @@ else ()
 endif ()
 message (STATUS "Qt plugins directory: ${QT_PLUGINS_DIR}")
 
-# A native qmake reports native paths, so the target location is explicit
-# when cross-compiling. Native builds continue querying their own qmake.
+# A host Qt query reports host paths, so cross builds require an explicit target path.
 if (CMAKE_CROSSCOMPILING)
   if (NOT WSJT_QT_TARGET_TRANSLATIONS_DIR)
     message (FATAL_ERROR
@@ -310,9 +321,8 @@ if (CMAKE_CROSSCOMPILING)
   endif ()
   set (QT_TRANSLATIONS_DIR "${WSJT_QT_TARGET_TRANSLATIONS_DIR}")
 else ()
-  get_target_property (QMAKE_EXECUTABLE ${WSJT_QT_PACKAGE}::qmake LOCATION)
   execute_process (
-    COMMAND "${QMAKE_EXECUTABLE}" -query QT_INSTALL_TRANSLATIONS
+    COMMAND ${qt_query_command_} QT_INSTALL_TRANSLATIONS
     RESULT_VARIABLE qt_translations_query_result_
     OUTPUT_VARIABLE QT_TRANSLATIONS_DIR
     ERROR_VARIABLE qt_translations_query_error_

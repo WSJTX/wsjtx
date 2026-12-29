@@ -3,12 +3,18 @@
 #include <QTemporaryDir>
 #include <QSemaphore>
 #include <atomic>
+#include <boost/make_shared.hpp>
 #include <boost/log/core.hpp>
 #include <boost/log/expressions.hpp>
+#include <boost/log/sinks/sync_frontend.hpp>
+#include <boost/log/sinks/text_ostream_backend.hpp>
 #include <boost/log/trivial.hpp>
+#include <sstream>
+#include "WSJTXLogging.hpp"
 #include "OperatingFrequency.hpp"
 #include "TciSimServer.hpp"
 #include "TciSimScript.hpp"
+#include "Transceiver/TCIStream.hpp"
 #include <QThreadPool>
 #include <QScrollBar>
 #include <QSet>
@@ -31,6 +37,7 @@
 // Exercise the private dialog and its auto-connected slots without exposing a test API.
 #include "Configuration.cpp"
 #include "Transceiver/EmulateSplitTransceiver.hpp"
+#include "Transceiver/PollingTransceiver.hpp"
 #include "Transceiver/TransceiverBase.hpp"
 #include "widgets/itoneAndicw.h"
 
@@ -296,6 +303,7 @@ class TestConfigurationRadio final : public QObject
   std::unique_ptr<FrequencySession> session_;
   QString const login_rig_ {"Network login fixture"};
   QString const other_login_rig_ {"Other network login fixture"};
+  QString const radio_iq_rig_ {"Radio IQ fixture"};
 
   void selectNetworkLogin ()
   {
@@ -607,6 +615,12 @@ private slots:
     ui ().rig_combo_box->addItem (other_login_rig_, 99906);
     ui ().rig_combo_box->addItem ("Network without login fixture", 99907);
     ui ().rig_combo_box->addItem ("Receive audio fixture", 99908);
+    // Only a build with radio IQ streaming offers the choice, so only it gets the fixture.
+    if (HamlibIqReceiver::supported ())
+      {
+        rigs.insert (radio_iq_rig_, Caps {99909, Caps::network, true, false, false, false, false, true, true, true});
+        ui ().rig_combo_box->addItem (radio_iq_rig_, 99909);
+      }
     d.rig_params_.rig_name = serial_rig_;
     d.rig_params_.serial_port = "/dev/test-cat";
     d.rig_params_.network_port = "localhost:4532";
@@ -1359,6 +1373,123 @@ private slots:
     QCOMPARE (app.catThread.load (), dialog ().transceiver_thread_);
     QVERIFY (app.catThread.load () != QThread::currentThread ());
     QVERIFY (!app.wrongThread.load ());
+  }
+
+  void tciReconnectRetainsAudioPeriod_data ()
+  {
+    QTest::addColumn<double> ("period");
+    QTest::addColumn<bool> ("dropWhileModulating");
+    QTest::newRow ("FT8-receiving") << 15.0 << false;
+    QTest::newRow ("FT4-transmitting") << 7.5 << true;
+  }
+
+  void tciReconnectRetainsAudioPeriod ()
+  {
+    QFETCH (double, period);
+    QFETCH (bool, dropWhileModulating);
+    session_.reset (new FrequencySession {*configuration_});
+    auto& s = *session_;
+    auto& d = dialog ();
+    QVERIFY (s.server.listen ());
+    connect (&s.server, &TciSimServer::text_received, &s, [&s] (QString const& raw, int) {
+      for (auto const& message : raw.split (';', Qt::SkipEmptyParts))
+        if (message == "audio_start:0" || message == "audio_stop:0")
+          s.server.send_text (message);
+    });
+    ui ().rig_combo_box->setCurrentText ("TCI Client RX1");
+    ui ().CAT_port_combo_box->setEditText (QString {"127.0.0.1:%1"}.arg (s.server.port ()));
+    ui ().PTT_CAT_radio_button->setChecked (true);
+    ui ().split_none_radio_button->setChecked (true);
+    ui ().tci_audio_check_box->setChecked (true);
+    ui ().CAT_poll_interval_spin_box->setValue (1);
+    d.rig_params_ = d.gather_rig_data ();
+    d.rig_is_dummy_ = false;
+    if (!dropWhileModulating) configuration_->transceiver_period (period);
+
+    QList<bool> activity;
+    ReceiveAudio received;
+    QObject observer;
+    connect (configuration_.get (), &Configuration::transceiver_TCImodActive, &observer,
+      [&activity] (bool active) {activity.append (active);});
+    connect (configuration_.get (), &Configuration::transceiverReceiveAudio, &observer,
+      [&received] (ReceiveAudio const& audio) {received = audio;});
+    if (dropWhileModulating)
+      connect (configuration_.get (), &Configuration::transceiver_closing, &observer,
+        [&d] (bool failed) {
+          if (!failed) return;
+          auto * retiring = d.rig_instance_.data ();
+          QVERIFY (retiring);
+          // Queue an activity report while the retiring adapter is still connected to Configuration.
+          QVERIFY (QMetaObject::invokeMethod (retiring, [retiring] {
+            Q_EMIT retiring->tci_mod_active (true);
+          }, Qt::BlockingQueuedConnection));
+        });
+
+    QVERIFY (configuration_->transceiver_online ());
+    QVERIFY (s.server.wait_for ([&] {return s.previous.online || !s.failures.isEmpty ();}, 7000));
+    QVERIFY2 (s.previous.online && s.failures.isEmpty (), qPrintable (s.failures.join ("; ")));
+
+    if (dropWhileModulating)
+      {
+        configuration_->transceiver_period (period);
+        QVERIFY (s.server.wait_for ([&] {return configuration_->radio_mode_ready ();}, 5000));
+        configuration_->transceiver_ptt (true);
+        QVERIFY (s.server.wait_for ([&] {return s.activity.rigPtt || !s.failures.isEmpty ();}, 5000));
+        QVERIFY (s.activity.rigPtt);
+        TxEvidence::TxRequest request;
+        request.mode = "FT4";
+        request.tr_period_s = period;
+        request.symbols_length = 105;
+        request.frames_per_symbol = 576;
+        configuration_->transceiver_modulator_start (request);
+        QVERIFY (s.server.wait_for ([&] {return !activity.isEmpty ();}, 5000));
+        QCOMPARE (activity, (QList<bool> {true}));
+      }
+
+    QByteArray rxPacket;
+    QVERIFY (TciStream::prepare_float_frame (&rxPacket, TciStream::MaxFloatSamples));
+    auto * header = TciStream::header (&rxPacket);
+    header->receiver = 0;
+    header->sampleRate = 48000;
+    header->format = TciStream::Float32Format;
+    header->type = TciStream::RxAudioStream;
+    header->length = TciStream::MaxFloatSamples;
+    header->channels = 2;
+    auto const pullReceiveBlock = [&] {
+      received.reset ();
+      for (int i = 0; i < 8; ++i)
+        if (!s.server.send_binary (rxPacket)) return false;
+      return s.server.wait_for ([&] {return bool (received);}, 5000);
+    };
+
+    if (!dropWhileModulating)
+      {
+        QVERIFY (pullReceiveBlock ());
+        QCOMPARE (received->periodFrames, int (period * RX_SAMPLE_RATE));
+      }
+
+    auto const connection = s.server.connection_generation ();
+    s.server.abort_client ();
+    QVERIFY (s.server.wait_for ([&] {
+      return !s.failures.isEmpty () && !d.rig_teardown_pending_;
+    }, 8000));
+    s.previous.online = false;
+    QVERIFY (configuration_->transceiver_online ());
+    QVERIFY (s.server.wait_for ([&] {
+      return s.server.connection_generation () > connection && s.previous.online;
+    }, 7000));
+    QVERIFY (!s.activity.rigPtt);
+
+    QVERIFY (pullReceiveBlock ());
+    QCOMPARE (received->periodFrames, int (period * RX_SAMPLE_RATE));
+    if (dropWhileModulating) QCOMPARE (activity, (QList<bool> {true, false}));
+
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    configuration_->transceiver_audio (true);
+    QCOMPARE (commands.size (), 1);
+    auto const monitor = commands.constFirst ().constFirst ().value<Transceiver::TransceiverState> ();
+    QVERIFY (monitor.audio ());
+    QCOMPARE (monitor.period (), period);
   }
 
   void reconnectDiscardsPendingFrequencyApplication_data ()
@@ -4278,6 +4409,681 @@ private slots:
     QVERIFY (!ui ().hamlib_audio_tx_check_box->isEnabled ());
   }
 
+  void txAntennaHoldBlocksTransmissionUntilReleased ()
+  {
+    QVERIFY (configuration_->radio_mode_ready ());
+    QVERIFY (!configuration_->tx_antenna_hold ());
+    configuration_->set_tx_antenna_hold (true);
+    QVERIFY (configuration_->tx_antenna_hold ());
+    QVERIFY (!configuration_->radio_mode_ready ());
+    configuration_->set_tx_antenna_hold (false);
+    QVERIFY (configuration_->radio_mode_ready ());
+  }
+
+  void anotherRigIsNotHeldForTheAntennaOfARadioIqRig ()
+  {
+    auto& d = dialog ();
+    configuration_->set_tx_antenna_hold (true);    // judged for a radio IQ rig that was open
+    auto& rigs = const_cast<TransceiverFactory::Transceivers&> (d.transceiver_factory_.supported_transceivers ());
+    selectNetworkLogin ();
+    rigs[login_rig_].model_number_ = RIG_MODEL_DUMMY;      // Hamlib's Dummy opens without a radio
+    d.rig_active_ = false;
+    ui ().test_CAT_push_button->click ();
+    QVERIFY (d.rig_active_);
+    QVERIFY (!configuration_->radio_iq_rig_open ());
+    QVERIFY (!configuration_->tx_antenna_hold ());
+    configuration_->transceiver_offline ();
+  }
+
+  void radioIqIsOfferedByStreamCapability ()
+  {
+    auto const& factory = dialog ().transceiver_factory_;
+    for (auto it = factory.supported_transceivers ().cbegin ();
+         it != factory.supported_transceivers ().cend (); ++it)
+      {
+        bool const offered = factory.may_have_radio_iq (it.key ());
+        // An Icom network rig offers IQ_RX too, but only as CS16 at 48 kHz.
+        QVERIFY2 (!offered || !it.key ().contains ("Icom"), qPrintable (it.key ()));
+#ifdef RIG_MODEL_SMARTSDR_IQ
+        // The other SmartSDR models advertise the stream as well, but use a slice that exists.
+        QVERIFY2 (!offered || it->model_number_ == RIG_MODEL_SMARTSDR_IQ || it.key () == radio_iq_rig_,
+                  qPrintable (it.key ()));
+#endif
+        if (!HamlibIqReceiver::supported () || it->model_number_ == RIG_MODEL_DUMMY
+            || it->model_number_ == RIG_MODEL_NETRIGCTL)
+          QVERIFY2 (!offered, qPrintable (it.key ()));
+      }
+    for (int i = 0; i < ui ().rig_combo_box->count (); ++i)
+      {
+        ui ().rig_combo_box->setCurrentIndex (i);
+        QCOMPARE (!ui ().iq_audio_check_box->isHidden (),
+                  factory.may_have_radio_iq (ui ().rig_combo_box->currentText ()));
+      }
+  }
+
+  void radioIqAndHamlibAudioRxExcludeEachOther ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    // always the fixture: which real rigs offer radio IQ depends on the Hamlib in use
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    ui ().rig_combo_box->setCurrentText (flex);
+    bool const txOffered = HAVE_HAMLIB_STREAM_API
+      && dialog ().transceiver_factory_.may_have_hamlib_audio_tx (flex);
+    ui ().iq_audio_check_box->setChecked (false);
+    ui ().hamlib_audio_rx_check_box->setChecked (false);
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+
+    // Radio IQ replaces Hamlib audio for receiving only.
+    ui ().hamlib_audio_rx_check_box->setChecked (true);
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    ui ().iq_audio_check_box->setChecked (true);
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked ());
+    QVERIFY (ui ().hamlib_audio_tx_check_box->isChecked ());
+    QVERIFY (ui ().iq_audio_check_box->isChecked ());
+
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    QVERIFY (ui ().iq_audio_check_box->isChecked ());
+    // This rig always receives from its IQ stream: a Hamlib audio Rx request is reverted and
+    // leaves radio IQ checked.
+    ui ().hamlib_audio_rx_check_box->setChecked (true);
+    QVERIFY (ui ().iq_audio_check_box->isChecked ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked ());
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+
+    // Whatever the check boxes show, the applied settings never have IQ and Hamlib audio Rx.
+    ui ().iq_audio_check_box->setChecked (false);
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    {
+      // Without the signals the rig's invariants do not run, so both boxes can show a checked state.
+      QSignalBlocker block_iq {ui ().iq_audio_check_box};
+      QSignalBlocker block_rx {ui ().hamlib_audio_rx_check_box};
+      ui ().hamlib_audio_rx_check_box->setChecked (true);
+      ui ().iq_audio_check_box->setChecked (true);
+    }
+    QVERIFY (ui ().hamlib_audio_rx_check_box->isChecked ());
+    QVERIFY (ui ().hamlib_audio_tx_check_box->isChecked ());
+    auto const data = dialog ().gather_rig_data ();
+    QVERIFY (data.poll_interval & iq__audio);
+    QVERIFY (!data.hamlib_audio_rx);
+    QCOMPARE (data.hamlib_audio_tx, txOffered);
+
+    // Changing to a Flex rig clears Hamlib audio Rx that was set for another rig.
+    ui ().iq_audio_check_box->setChecked (false);
+    ui ().hamlib_audio_rx_check_box->setChecked (false);
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+    selectNetworkLogin ();
+    ui ().hamlib_audio_rx_check_box->setChecked (true);
+    ui ().hamlib_audio_tx_check_box->setChecked (true);
+    ui ().iq_audio_check_box->setChecked (true);
+    QVERIFY (ui ().hamlib_audio_rx_check_box->isChecked ());
+    ui ().rig_combo_box->setCurrentText (flex);
+    QVERIFY (ui ().iq_audio_check_box->isChecked ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked ());
+    QCOMPARE (ui ().hamlib_audio_tx_check_box->isChecked (), txOffered);
+  }
+
+  void radioIqRigAlwaysReceivesIqAndTransmitsThroughHamlibAudio ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    // always the fixture: which real rigs offer radio IQ depends on the Hamlib in use
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    // whatever an earlier configuration stored, this rig has no choice
+    settings_->setValue ("Configuration/Rig", flex);
+    settings_->setValue ("Configuration/HamlibAudioRx", true);
+    settings_->setValue ("Configuration/HamlibAudioTx", false);
+    settings_->setValue ("Configuration/IQAudio", false);
+    dialog ().read_settings ();
+    QVERIFY (configuration_->iq_audio ());
+    QVERIFY (!configuration_->hamlib_audio_rx ());
+    QVERIFY (configuration_->hamlib_audio_tx ());
+
+    // the dialog shows the three boxes fixed
+    ui ().rig_combo_box->setCurrentText (flex);
+    QVERIFY (ui ().iq_audio_check_box->isChecked () && !ui ().iq_audio_check_box->isEnabled ());
+    QVERIFY (!ui ().hamlib_audio_rx_check_box->isChecked () && !ui ().hamlib_audio_rx_check_box->isEnabled ());
+    QVERIFY (!ui ().hamlib_audio_tx_check_box->isEnabled ());
+    // choosing another rig gives the choice back
+    selectNetworkLogin ();
+    QVERIFY (ui ().iq_audio_check_box->isEnabled ());
+  }
+
+  void radioIqNeedsNoSoundCardInput ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    QString other;
+    for (int i = 0; i < ui ().rig_combo_box->count () && other.isEmpty (); ++i)
+      {
+        auto const name = ui ().rig_combo_box->itemText (i);
+        if (!dialog ().transceiver_factory_.may_have_radio_iq (name)) other = name;
+      }
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (flex);
+    ui ().hamlib_audio_rx_check_box->setChecked (false);
+    ui ().sound_input_combo_box->clear ();
+    ui ().sound_input_channel_combo_box->clear ();
+    d.next_audio_input_device_ = AudioDeviceInfo {};
+    if (ui ().sound_output_combo_box->currentIndex () < 0)
+      ui ().sound_output_combo_box->addItem ("Test output");
+
+    // the fixture records and dismisses every message box in messages_
+    messages_.clear ();
+
+    // this rig always receives from its IQ stream, whatever the box was set to
+    ui ().iq_audio_check_box->setChecked (false);
+    QVERIFY (d.validate ());
+    QVERIFY2 (messages_.isEmpty (), qPrintable (messages_.join ('|')));
+    QVERIFY (ui ().iq_audio_check_box->isChecked ());
+
+    // no sound card input is used, and the input attenuation applies to the IQ audio
+    QVERIFY (!ui ().sound_input_combo_box->isEnabled ());
+    QVERIFY (!ui ().sound_input_channel_combo_box->isEnabled ());
+    QVERIFY (ui ().hamlib_audio_rx_attenuation_spin_box->isEnabled ());
+
+    // a stale ticked box on a rig that cannot do radio IQ does not excuse the input
+    if (!other.isEmpty ())
+      {
+        messages_.clear ();
+        ui ().rig_combo_box->setCurrentText (other);
+        ui ().iq_audio_check_box->setChecked (true);
+        QVERIFY (!d.validate ());
+        QCOMPARE (messages_, QStringList {Configuration::impl::tr ("Invalid audio input device")});
+        messages_.clear ();             // the fixture fails a test that leaves a message box unaccounted for
+        QVERIFY (ui ().sound_input_combo_box->isEnabled ());
+        QVERIFY (ui ().sound_input_channel_combo_box->isEnabled ());
+      }
+  }
+
+  void radioIqRigConnectionLossReopensTheRigInPlace ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    auto session = std::make_shared<HamlibStreamSession> ();
+    d.hamlib_stream_session_ = session;
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;                // as if the rig were open
+    ui ().rig_combo_box->setCurrentText (flex);
+    QSignalSpy lost {configuration_.get (), &Configuration::radio_connection_lost};
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+
+    // the radio closed the connection: no recovery, no failure dialog, the application is told, and
+    // the rig is opened again once the radio has had time to drop the old client
+    QString const reason {Transceiver::connection_lost_prefix () + ": the radio closed the connection"};
+    d.handle_transceiver_failure (reason);
+    QVERIFY (!configuration_->recovery_active ());
+    QCOMPARE (recoveries.count (), 0);
+    QCOMPARE (failures.count (), 0);
+    QCOMPARE (lost.count (), 1);
+    QCOMPARE (lost.at (0).at (0).toString (), reason);
+    QVERIFY (!d.rig_active_);
+    QCoreApplication::processEvents ();
+    QVERIFY2 (d.pending_rig_open_, "the rig was not scheduled to open again");
+    d.pending_rig_open_ = false;         // do not let the test open a rig
+    d.radio_iq_closed_at_.invalidate ();
+
+    // any other failure of the same rig still takes the usual path
+    lost.clear ();
+    d.handle_transceiver_failure ("connection reset");
+    QCOMPARE (lost.count (), 0);
+    QVERIFY (configuration_->recovery_active () || failures.count () == 1 || recoveries.count () == 1);
+
+    // the rig that is open decides, not the one the dialog shows
+    configuration_->stop_recovery ();
+    selectNetworkLogin ();
+    d.rig_active_ = true;
+    d.handle_transceiver_failure (reason);
+    QCOMPARE (lost.count (), 1);
+    QCoreApplication::processEvents ();
+    d.pending_rig_open_ = false;
+    d.radio_iq_closed_at_.invalidate ();
+
+    // and a rig that is not a radio IQ rig is not closed for the same text
+    lost.clear ();
+    d.opened_rig_params_.rig_name = login_rig_;
+    d.rig_active_ = true;
+    ui ().rig_combo_box->setCurrentText (flex);
+    d.handle_transceiver_failure (reason);
+    QCOMPARE (lost.count (), 0);
+  }
+
+  // The radio can still count the connection just closed when the rig is opened again.
+  void aRadioIqRigIsOpenedAgainAtTheClientLimit ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    auto& d = dialog ();
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = radio_iq_rig_;
+    d.radio_iq_open_retries_ = 0;
+    QSignalSpy failures {configuration_.get (), &Configuration::transceiver_failure};
+
+    // the radio has taken 11 s to let go, with an attempt every 3 s; leave a margin
+    int const limit = d.radio_iq_open_retry_limit;
+    QVERIFY (limit >= 5);
+    for (int i = 1; i <= limit; ++i)
+      {
+        d.rig_active_ = true;            // as if the rig were being opened
+        d.handle_transceiver_failure ("rig_open: SmartSDR err=0xf3000001");
+        QCOMPARE (failures.count (), 0);
+        QCOMPARE (d.radio_iq_open_retries_, i);
+        QVERIFY (!d.rig_active_);
+      }
+
+    // a radio that stays full is reported
+    d.rig_active_ = true;
+    d.handle_transceiver_failure ("rig_open: SmartSDR err=0xf3000001");
+    QCOMPARE (failures.count (), 1);
+    d.close_rig ();                      // drops the attempts still scheduled
+    d.radio_iq_open_retries_ = 0;
+  }
+
+  // The settings are opened while such an attempt is still to come, and cancelled once the rig is open.
+  void aCancelLeavesARadioIqRigThatWasOpenedAgainAlone ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    auto& d = dialog ();
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = radio_iq_rig_;
+    d.rig_active_ = false;
+    d.have_rig_ = false;                 // as exec () finds it
+    d.rig_changed_ = false;
+    d.recovery_manual_replacement_ = false;
+    d.radio_iq_closed_at_.start ();      // so that the open is put off and no rig is opened here
+
+    QVERIFY (d.open_rig (true, &d.opened_rig_params_));
+    QVERIFY (d.pending_rig_open_);
+    d.pending_rig_open_ = false;
+    d.rig_active_ = true;                // as if it had been opened
+    d.reject ();
+    QVERIFY (d.rig_active_);
+
+    d.radio_iq_closed_at_.invalidate ();
+    d.close_rig ();
+  }
+
+  void aRecoveryThatClosesARadioIqRigIsAnnouncedAtEveryClose ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;                // as if the rig were open
+    ui ().rig_combo_box->setCurrentText (flex);
+    QSignalSpy closed {configuration_.get (), &Configuration::radio_closed_for_recovery};
+    QSignalSpy lost {configuration_.get (), &Configuration::radio_connection_lost};
+    QSignalSpy recoveries {configuration_.get (), &Configuration::recovery_started};
+
+    // a failure other than a lost connection is recovered: the rig is closed and opened again, so
+    // the application is told when the rig is closed
+    d.handle_transceiver_failure ("connection reset");
+    QVERIFY (configuration_->recovery_active ());
+    QCOMPARE (recoveries.count (), 1);
+    QCOMPARE (closed.count (), 1);
+    QCOMPARE (lost.count (), 0);
+    QVERIFY (!d.rig_active_);
+
+    // a failure while the same recovery goes on (it ends only after the connection has been healthy
+    // for a while) closes the rig again, and the new connection needs its own restore
+    d.rig_active_ = true;
+    d.handle_transceiver_failure ("connection reset");
+    QCOMPARE (recoveries.count (), 1);
+    QCOMPARE (closed.count (), 2);
+
+    // also while the dialog shows another rig that is not accepted
+    selectNetworkLogin ();
+    d.rig_active_ = true;
+    d.handle_transceiver_failure ("connection reset");
+    QCOMPARE (closed.count (), 3);
+    configuration_->stop_recovery ();
+
+    // a rig that is not a radio IQ rig has no new slice to restore
+    d.opened_rig_params_.rig_name = login_rig_;
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    closed.clear ();
+    recoveries.clear ();
+    d.handle_transceiver_failure ("connection reset");
+    QCOMPARE (recoveries.count (), 1);   // recovered, as for any rig
+    QCOMPARE (closed.count (), 0);
+    configuration_->stop_recovery ();
+  }
+
+  void aLostRadioIqConnectionIsReopenedWithTheAcceptedSettings ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.rig_params_.split_mode = TransceiverFactory::split_mode_none;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;                // as if the rig were open
+    ui ().rig_combo_box->setCurrentText (flex);
+    ui ().split_rig_radio_button->setChecked (true);   // changed in the dialog, not accepted
+
+    d.handle_transceiver_failure (Transceiver::connection_lost_prefix () + ": the radio closed the connection");
+    QCoreApplication::processEvents ();
+    QVERIFY2 (d.pending_rig_open_, "the rig was not scheduled to open again");
+    // the rig that was lost is opened again as it was, not with what the dialog shows now
+    QCOMPARE (d.pending_rig_parameters_.split_mode, TransceiverFactory::split_mode_none);
+    d.pending_rig_open_ = false;         // do not let the test open a rig
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void aLostRadioIqConnectionIsNotReopenedWhenTheApplicationCloses ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    d.hamlib_stream_session_ = std::make_shared<HamlibStreamSession> ();
+    d.recovery_established_ = true;
+    d.rig_params_.hamlib_audio_tx = true;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;                // as if the rig were open
+    ui ().rig_combo_box->setCurrentText (flex);
+
+    d.handle_transceiver_failure (Transceiver::connection_lost_prefix () + ": the radio closed the connection");
+    // the application closes before the reopen timer fires
+    configuration_->transceiver_offline ();
+    QCoreApplication::processEvents ();
+    QVERIFY2 (!d.pending_rig_open_, "a rig was opened after the application went offline");
+    QVERIFY (!d.rig_active_);
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void radioIqRigIsNotReopenedForChangesNotYetAccepted ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    d.rig_params_.split_mode = TransceiverFactory::split_mode_none;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;                // as if the rig were open
+    ui ().rig_combo_box->setCurrentText (flex);
+    ui ().split_rig_radio_button->setChecked (true);   // a change that needs a new connection, not accepted yet
+    d.radio_iq_closed_at_.start ();      // an open would wait instead of reaching a rig
+    auto const generation = d.rig_generation_;
+
+    // Anything that prepares the radio mode (a transmission starting, Tune) asks for the rig; the rig
+    // that is open serves it, the change waits for OK
+    QVERIFY (d.have_rig ());
+    QVERIFY (d.rig_active_);
+    QCOMPARE (d.rig_generation_, generation);
+    QVERIFY (!d.pending_rig_open_);
+    d.pending_rig_open_ = false;
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void radioIqRestoreHoldRefusesTransmissionUntilReleased ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (flex);
+    QVERIFY (d.radio_iq_rig_);
+    QVERIFY (configuration_->radio_mode_ready ());
+
+    // while a reopened radio IQ rig is not restored, no transmission may start
+    configuration_->set_rig_restore_hold (true);
+    QVERIFY (configuration_->rig_restore_hold ());
+    QVERIFY (!configuration_->radio_mode_ready ());
+
+    configuration_->set_rig_restore_hold (false);
+    QVERIFY (!configuration_->rig_restore_hold ());
+    QVERIFY (configuration_->radio_mode_ready ());
+
+    // looking at another rig in the dialog does not drop the hold; opening one does, without
+    // anyone releasing it
+    configuration_->set_rig_restore_hold (true);
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;
+    selectNetworkLogin ();
+    QVERIFY (!d.radio_iq_rig_);
+    QVERIFY (configuration_->rig_restore_hold ());
+    d.opened_rig_params_.rig_name = login_rig_;
+    QVERIFY (!configuration_->rig_restore_hold ());
+    QVERIFY (configuration_->radio_mode_ready ());
+  }
+
+  void radioIqRestoreHoldDoesNotBlockPreparingTheMode ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (flex);
+    QVERIFY (d.radio_iq_rig_);
+    // a mode to prepare and an open rig with a dial, so that prepare_radio_mode () gets past its early
+    // returns to the point where it sends the mode
+    d.data_mode_ = Configuration::data_mode_data;
+    d.opened_rig_parameters_ = d.rig_params_;
+    d.opened_rig_params_ = d.rig_params_;
+    d.opened_rig_params_.rig_name = flex;
+    d.rig_active_ = true;
+    d.cached_rig_state_.frequency (14074000);
+    QSignalSpy sent {&d, &Configuration::impl::set_transceiver};
+
+    // the restore of the dial is a user request that needs the mode: the hold must not refuse it
+    configuration_->set_rig_restore_hold (true);
+    QVERIFY (!configuration_->radio_mode_ready ());
+    QVERIFY (configuration_->prepare_radio_mode ());
+    QCOMPARE (sent.count (), 1);
+  }
+
+  void radioIqRigAppliesTheInputAttenuationAtOnce ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    QVERIFY2 (dialog ().transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto& d = dialog ();
+    ui ().rig_combo_box->setCurrentText (flex);
+    acceptWithoutOpeningRig ();
+    QVERIFY (configuration_->iq_audio ());
+
+    // moving the control changes the attenuation of the IQ audio at once, with no restart
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (20);
+    QVERIFY (!commands.isEmpty ());
+    QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).iq_attenuation (), 20);
+    commands.clear ();
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (0);
+    QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).iq_attenuation (), 0);
+
+    // Cancel puts back the value Settings was opened with, on the radio as well as in the box
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (30);
+    QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).iq_attenuation (), 30);
+    d.reject ();
+    QCOMPARE (ui ().hamlib_audio_rx_attenuation_spin_box->value (), 0);
+    QCOMPARE (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).iq_attenuation (), 0);
+    QCOMPARE (configuration_->hamlib_audio_rx_attenuation_db (), 0);
+
+    // another rig has no IQ audio to attenuate
+    selectNetworkLogin ();
+    commands.clear ();
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (10);
+    QVERIFY (commands.isEmpty ());
+  }
+
+  void testCatOpensTheRadioIqRigWithTheAttenuationShown ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    auto& d = dialog ();
+    QVERIFY2 (d.transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    // Hamlib's Dummy opens without a radio; only the state the application sends it is checked
+    auto& rigs = const_cast<TransceiverFactory::Transceivers&> (d.transceiver_factory_.supported_transceivers ());
+    rigs[flex].model_number_ = RIG_MODEL_DUMMY;
+    selectNetworkLogin ();
+    acceptWithoutOpeningRig ();
+    QVERIFY (!configuration_->iq_audio ());        // the accepted rig has no IQ audio
+
+    d.rig_active_ = false;
+    ui ().rig_combo_box->setCurrentText (flex);
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (20);
+    d.radio_iq_closed_at_.invalidate ();
+    QSignalSpy replaced {configuration_.get (), &Configuration::radio_iq_rig_replaced};
+    ui ().test_CAT_push_button->click ();
+    QVERIFY (d.rig_active_);
+    QVERIFY (configuration_->radio_iq_rig_open ());
+    QCOMPARE (replaced.count (), 0);               // no radio IQ rig was open before
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 20);
+    // it cannot be keyed before the application has judged its transmit antenna
+    QVERIFY (configuration_->tx_antenna_hold ());
+    QVERIFY (!configuration_->radio_mode_ready ());
+
+    // the control acts on the rig Test CAT opened, and Cancel puts the accepted value back on it
+    // whatever rig the dialog shows by then
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (10);
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 10);
+    selectNetworkLogin ();
+    d.rig_changed_ = false;                        // the reopening of the accepted rig is not under test
+    d.recovery_manual_replacement_ = false;
+    d.reject ();
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 0);
+    configuration_->transceiver_offline ();
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void replacingAnOpenRadioIqRigIsAnnouncedBeforeItIsClosed ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    auto& d = dialog ();
+    QVERIFY2 (d.transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    ui ().rig_combo_box->setCurrentText (flex);
+    acceptWithoutOpeningRig ();                    // leaves the rig marked open
+    QVERIFY (configuration_->radio_iq_rig_open ());
+    bool open_when_told = false;
+    int told = 0;
+    connect (configuration_.get (), &Configuration::radio_iq_rig_replaced, this, [&] {
+        ++told;
+        open_when_told = d.rig_active_;
+      });
+    ui ().test_CAT_push_button->click ();
+    QCOMPARE (told, 1);
+    QVERIFY (open_when_told);
+    QVERIFY (!d.rig_active_);                      // closed; it opens again after a pause
+    QVERIFY (d.pending_rig_open_);
+    disconnect (configuration_.get (), &Configuration::radio_iq_rig_replaced, this, nullptr);
+    d.pending_rig_open_ = false;                   // do not let the test open a rig
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void calibrationAndAttenuationReachAnOpenRadioIqRigWithoutReopeningIt ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    auto& d = dialog ();
+    QVERIFY2 (d.transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    ui ().rig_combo_box->setCurrentText (flex);
+    acceptWithoutOpeningRig ();                    // leaves the rig marked open
+    QVERIFY (configuration_->radio_iq_rig_open ());
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 0);
+
+    ui ().calibration_slope_ppm_spin_box->setValue (1.5);
+    QVERIFY (configuration_->radio_iq_rig_open ());
+    ui ().calibration_intercept_spin_box->setValue (2.0);
+    QVERIFY (configuration_->radio_iq_rig_open ());
+
+    selectNetworkLogin ();                         // look at another rig, change the attenuation, come back
+    ui ().hamlib_audio_rx_attenuation_spin_box->setValue (20);
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 0);
+    ui ().rig_combo_box->setCurrentText (flex);
+    acceptWithoutOpeningRig ();
+    QVERIFY (configuration_->radio_iq_rig_open ());
+    QCOMPARE (d.calibration_.slope_ppm, 1.5);
+    QCOMPARE (d.cached_rig_state_.iq_attenuation (), 20);
+    d.pending_rig_open_ = false;                   // do not let the test open a rig
+    d.radio_iq_closed_at_.invalidate ();
+  }
+
+  void radioIqRigGivesTheHamlibAudioChoicesBack ()
+  {
+    if (!HamlibIqReceiver::supported ())
+      QSKIP ("only a build with radio IQ streaming has the Receive radio IQ choice");
+    QString const flex {radio_iq_rig_};
+    auto& d = dialog ();
+    QVERIFY2 (d.transceiver_factory_.may_have_radio_iq (flex), "the radio IQ fixture rig is missing");
+    auto const select_login = [&] {
+      selectNetworkLogin ();
+      ui ().network_username_line_edit->setText ("user");
+      ui ().network_password_line_edit->setText ("password");
+    };
+    auto const rx = [&] {return ui ().hamlib_audio_rx_check_box->isChecked ();};
+    auto const tx = [&] {return ui ().hamlib_audio_tx_check_box->isChecked ();};
+    select_login ();
+    ui ().hamlib_audio_rx_check_box->setChecked (true);
+    ui ().hamlib_audio_tx_check_box->setChecked (false);
+    ui ().rig_combo_box->setCurrentText (flex);
+    QVERIFY (!rx () && tx ());
+    acceptWithoutOpeningRig ();
+    QVERIFY (configuration_->iq_audio ());
+    d.write_settings ();
+    QCOMPARE (settings_->value ("Configuration/Rig").toString (), flex);
+    QVERIFY (settings_->value ("Configuration/HamlibAudioRx").toBool ());
+    QVERIFY (!settings_->value ("Configuration/HamlibAudioTx").toBool ());
+
+    // after a restart, Settings opened again, and a Cancel in between
+    d.read_settings ();
+    d.initialize_models ();
+    QVERIFY (!rx () && tx ());
+    select_login ();
+    QVERIFY (rx () && !tx ());
+    d.rig_changed_ = false;
+    d.reject ();
+    QVERIFY (!rx () && tx ());
+    select_login ();
+    QVERIFY (rx () && !tx ());
+    acceptWithoutOpeningRig ();
+    QVERIFY (configuration_->hamlib_audio_rx ());
+    QVERIFY (!configuration_->hamlib_audio_tx ());
+  }
+
   void registeredHamlibAudioAvailability ()
   {
     auto const& factory = dialog ().transceiver_factory_;
@@ -6270,6 +7076,207 @@ private slots:
         QVERIFY (report->isReadOnly ());
         QCOMPARE (report->toPlainText (), summary + "\n\n" + errors);
       }));
+  }
+
+  void frequencyFailureLogsErrorAndIncludesDiagnosticDetails ()
+  {
+    namespace logging = boost::log;
+    using sink_type = logging::sinks::synchronous_sink<logging::sinks::text_ostream_backend>;
+    auto output = boost::make_shared<std::ostringstream> ();
+    auto sink = boost::make_shared<sink_type> ();
+    sink->locked_backend ()->add_stream (output);
+    sink->set_filter (WSJTXLogging::default_filter ());
+    sink->set_formatter (
+      logging::expressions::stream
+      << "[" << logging::expressions::attr<std::string> ("Channel")
+      << "][" << logging::trivial::severity
+      << "] " << logging::expressions::smessage);
+    auto core = logging::core::get ();
+    core->add_sink (sink);
+    QObject sink_guard;
+    connect (&sink_guard, &QObject::destroyed, this, [core, sink] {
+      core->flush ();
+      core->remove_sink (sink);
+    });
+
+    auto& d = dialog ();
+    d.rig_params_.rig_name = QStringLiteral ("DX Lab Suite Commander");
+    d.rig_params_.split_mode = TransceiverFactory::split_mode_rig;
+    d.opened_rig_params_ = d.rig_params_;
+
+    QStringList failure_reasons;
+    QObject spy_scope;
+    connect (configuration_.get (), &Configuration::frequency_failure, &spy_scope,
+             [&] (QString const& reason) {failure_reasons.append (reason);});
+
+    // Case 1: RX poll timeout with fresh mismatching readback.
+    {
+      Keying k {*configuration_, d, TransceiverFactory::split_mode_rig, 14074000};
+      d.frequency_adapter_.resolution (10);
+      d.rig_rx_frequency_ = 14074000;
+      d.observed_rig_tx_ = 14073000;
+      d.observed_rig_split_ = false;
+      QVERIFY (d.transceiver_frequency (14075000, RigFrequencyChangePolicy::ChangeKind::NominalQsy));
+      auto const rx_req = k.commands.last ().frequency_request (RigFrequency::Path::Rx);
+      QVERIFY (rx_req);
+      d.handle_frequency_result ({rx_req, RigFrequency::Outcome::Failed,
+                                  RigFrequency::Basis::Readback, 14074500});
+    }
+    core->flush ();
+    QCOMPARE (failure_reasons.size (), 1);
+    auto const rx_lines = failure_reasons.last ().split ('\n');
+    QCOMPARE (rx_lines.size (), 2);
+    QCOMPARE (rx_lines.at (0),
+              QStringLiteral ("Frequency application could not be established."));
+    QVERIFY2 (rx_lines.at (1).contains ("Path: RX"), qPrintable (rx_lines.at (1)));
+    QVERIFY2 (rx_lines.at (1).contains ("Target: 14.075000 MHz"), qPrintable (rx_lines.at (1)));
+    QVERIFY2 (rx_lines.at (1).contains ("Last readback: 14.074500 MHz"), qPrintable (rx_lines.at (1)));
+    QVERIFY2 (rx_lines.at (1).contains ("Resolution: 10 Hz"), qPrintable (rx_lines.at (1)));
+    QVERIFY2 (rx_lines.at (1).contains ("Outcome: backend=Failed, adapter=Failed"), qPrintable (rx_lines.at (1)));
+
+    auto const rx_log = QString::fromStdString (output->str ());
+    QVERIFY2 (rx_log.contains ("[RIGCTRL][error]"), qPrintable (rx_log));
+    QVERIFY2 (rx_log.contains ("rig=\"DX Lab Suite Commander\""), qPrintable (rx_log));
+    QVERIFY2 (rx_log.contains ("split_mode=Rig"), qPrintable (rx_log));
+    QVERIFY2 (rx_log.contains ("path=RX nominal_target=14075000 rig_target=14075000 applied=14074500 basis=Readback"),
+              qPrintable (rx_log));
+    QVERIFY2 (rx_log.contains ("observed_rx=14074000 observed_tx=14073000 observed_split=OFF resolution_hz=10"),
+              qPrintable (rx_log));
+    QVERIFY2 (rx_log.contains ("backend=Failed adapter=Failed"), qPrintable (rx_log));
+
+    // Case 2: TX failure with no readback (Retained) and polled split OFF.
+    auto const refused = QStringLiteral ("CAT rejected the transmit frequency.");
+    output->str ({});
+    output->clear ();
+    {
+      Keying k {*configuration_, d, TransceiverFactory::split_mode_rig, 14074000};
+      d.frequency_adapter_.resolution (1);
+      QVERIFY (d.transceiver_tx_frequency (14074500, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+      auto const tx_req = k.commands.last ().frequency_request (RigFrequency::Path::Tx);
+      QVERIFY (tx_req);
+      RigFrequency::Result tx_result {tx_req, RigFrequency::Outcome::Failed,
+                                      RigFrequency::Basis::Retained, 0};
+      tx_result.observed_split = false;
+      tx_result.failure_reason = refused;
+      d.handle_frequency_result (tx_result);
+    }
+    core->flush ();
+    QCOMPARE (failure_reasons.size (), 2);
+    auto const tx_lines = failure_reasons.last ().split ('\n');
+    QCOMPARE (tx_lines.size (), 3);
+    QCOMPARE (tx_lines.at (2), refused);
+    QVERIFY2 (tx_lines.at (1).contains ("Path: TX"), qPrintable (tx_lines.at (1)));
+    QVERIFY2 (tx_lines.at (1).contains ("Target: 14.074500 MHz"), qPrintable (tx_lines.at (1)));
+    QVERIFY2 (tx_lines.at (1).contains ("Last readback: none (Retained)"), qPrintable (tx_lines.at (1)));
+    QVERIFY2 (tx_lines.at (1).contains ("Split: OFF"), qPrintable (tx_lines.at (1)));
+    QVERIFY2 (tx_lines.at (1).contains ("Resolution: 1 Hz"), qPrintable (tx_lines.at (1)));
+
+    auto const tx_log = QString::fromStdString (output->str ());
+    QVERIFY2 (tx_log.contains ("[RIGCTRL][error]"), qPrintable (tx_log));
+    QVERIFY2 (tx_log.contains ("path=TX nominal_target=14074500 rig_target=14074500 applied=0 basis=Retained"),
+              qPrintable (tx_log));
+    QVERIFY2 (!tx_log.contains ("observed_tx="), qPrintable (tx_log));
+    QVERIFY2 (tx_log.contains ("observed_split=OFF resolution_hz=1 backend=Failed adapter=Failed"),
+              qPrintable (tx_log));
+    QVERIFY2 (tx_log.contains (QStringLiteral ("error=\"%1\"").arg (refused)), qPrintable (tx_log));
+
+    // Case 3: Non-Retained adapter rejection on Fake It uses "reported:" and omits Split.
+    output->str ({});
+    output->clear ();
+    {
+      Keying k {*configuration_, d, TransceiverFactory::split_mode_emulate, 14074000};
+      d.frequency_adapter_.resolution (1);
+      d.observed_rig_split_ = true;
+      QVERIFY (d.transceiver_tx_frequency (14074500, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+      auto const tx_req = k.commands.last ().frequency_request (RigFrequency::Path::Tx);
+      QVERIFY (tx_req);
+      RigFrequency::Result mismatch {tx_req, RigFrequency::Outcome::Established,
+                                     RigFrequency::Basis::BackendOperation, 14074600};
+      d.handle_frequency_result (mismatch);
+    }
+    core->flush ();
+    QCOMPARE (failure_reasons.size (), 3);
+    auto const fake_lines = failure_reasons.last ().split ('\n');
+    QCOMPARE (fake_lines.size (), 2);
+    QVERIFY2 (fake_lines.at (1).contains ("Last readback: none (reported: 14.074600 MHz, BackendOperation)"),
+              qPrintable (fake_lines.at (1)));
+    QVERIFY2 (!fake_lines.at (1).contains ("Split:"), qPrintable (fake_lines.at (1)));
+    QVERIFY2 (fake_lines.at (1).contains ("Outcome: backend=Established, adapter=Failed"),
+              qPrintable (fake_lines.at (1)));
+
+    // Case 4: Real PollingTransceiver through a 3-poll split-stays-off timeout.
+    // Optimistic update_split(true) publishes split=ON via set(), while polls
+    // read split=OFF (withheld while retries_ > 0); poll 3's timeout must still
+    // report Split: OFF / observed_split=OFF rather than the optimistic ON.
+    output->str ({});
+    output->clear ();
+    {
+      struct SplitStaysOffPollingRig final : PollingTransceiver
+      {
+        explicit SplitStaysOffPollingRig (logger_type * logger)
+          : PollingTransceiver {logger, 0, nullptr} {}
+        int do_start () override
+        {
+          update_rx_frequency (14074000, RigFrequency::Basis::Readback);
+          update_split (false);
+          return 0;
+        }
+        void do_stop () override {}
+        void do_frequency (Frequency f, MODE, bool) override {update_rx_frequency (f);}
+        void do_tx_frequency (Frequency tx, MODE, bool) override
+        {
+          update_split (tx != 0);
+          update_other_frequency (tx);
+        }
+        void do_mode (MODE m) override {update_mode (m);}
+        void do_ptt (bool on) override {update_PTT (on);}
+        void do_poll () override
+        {
+          update_rx_frequency (14074000);
+          update_split (false);
+        }
+        bool frequency_readback_expected (RigFrequency::Path path, Frequency target) const override
+        {
+          return path == RigFrequency::Path::Rx || target != 0;
+        }
+      };
+
+      d.rig_params_.rig_name = QStringLiteral ("Hamlib Test Rig");
+      Keying k {*configuration_, d, TransceiverFactory::split_mode_rig, 14074000};
+      d.frequency_adapter_.resolution (1);
+      SplitStaysOffPollingRig polling_rig {&d.transceiver_factory_.logger ()};
+      QObject wire_scope;
+      connect (&polling_rig, &Transceiver::update, &wire_scope,
+               [&] (Transceiver::TransceiverState const& s, unsigned seq) {
+                 d.handle_transceiver_update (s, seq);
+               });
+      connect (&polling_rig, &Transceiver::frequency_result, &wire_scope,
+               [&] (RigFrequency::Result const& r) {
+                 d.handle_frequency_result (r);
+               });
+      connect (&polling_rig, &Transceiver::frequency_observation, &wire_scope,
+               [&] (RigFrequency::Evidence const& e) {
+                 d.handle_frequency_observation (e);
+               });
+      polling_rig.start (0);
+      QVERIFY (d.transceiver_tx_frequency (14074500, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+      polling_rig.set (k.commands.last (), d.transceiver_command_number_);
+      // Optimistic write published split=ON into Configuration's observed_rig_split_.
+      QCOMPARE (d.observed_rig_split_, std::optional<bool> {true});
+      for (int poll = 0; poll < 3; ++poll)
+        QVERIFY (QMetaObject::invokeMethod (&polling_rig, "handle_timeout", Qt::DirectConnection));
+      polling_rig.stop ();
+    }
+    core->flush ();
+    QCOMPARE (failure_reasons.size (), 4);
+    auto const poll_lines = failure_reasons.last ().split ('\n');
+    QCOMPARE (poll_lines.size (), 2);
+    QVERIFY2 (poll_lines.at (1).contains ("Path: TX"), qPrintable (poll_lines.at (1)));
+    QVERIFY2 (poll_lines.at (1).contains ("Last readback: none (Retained)"), qPrintable (poll_lines.at (1)));
+    QVERIFY2 (poll_lines.at (1).contains ("Split: OFF"), qPrintable (poll_lines.at (1)));
+    auto const poll_log = QString::fromStdString (output->str ());
+    QVERIFY2 (poll_log.contains ("observed_split=OFF"), qPrintable (poll_log));
+    QVERIFY2 (!poll_log.contains ("observed_split=ON"), qPrintable (poll_log));
   }
 
   void historySourceDialogStagesRemovalAndShowsLiveStatus ()

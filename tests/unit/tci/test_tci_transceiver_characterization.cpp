@@ -409,6 +409,10 @@ namespace
           server_.send_text (QStringLiteral ("rx_enable:%1,%2")
                              .arg (args.at (0), args.at (1)));
         }
+      else if (verb == QStringLiteral ("audio_start") || verb == QStringLiteral ("audio_stop"))
+        {
+          server_.send_text (QStringLiteral ("%1:%2").arg (verb, args.value (0)));
+        }
       else if (verb == QStringLiteral ("start") || verb == QStringLiteral ("stop"))
         {
           server_.send_text (verb);
@@ -816,6 +820,8 @@ private slots:
     QVERIFY2 (audio.rms (256) > 0.6, "Tune must produce audio even late in a 120-second cycle");
     QVERIFY (audio.rms (0, 32) < 0.03);
     QVERIFY (audio.active);
+    QVERIFY (harness.stop ());
+    QVERIFY (!audio.active);
   }
 
   void tune_continues_beyond_message_limit ()
@@ -1015,33 +1021,47 @@ private slots:
     QCOMPARE (drain_count, 1);
   }
 
-  void timed_ft8_retains_start_offset_and_finite_waveform_data ()
+  void timed_messages_use_the_transmit_period_data ()
   {
+    QTest::addColumn<QString> ("mode");
+    QTest::addColumn<double> ("receivePeriod");
     QTest::addColumn<qint64> ("now");
     QTest::addColumn<bool> ("synchronize");
     QTest::addColumn<int> ("silent");
     QTest::addColumn<int> ("offset");
-    QTest::newRow ("early-synchronized") << qint64 (100) << true << 19200 << 0;
-    QTest::newRow ("late-synchronized") << qint64 (1000) << true << 0 << 24000;
-    QTest::newRow ("late-unsynchronized") << qint64 (1000) << false << 0 << 24000;
-    QTest::newRow ("early-unsynchronized") << qint64 (100) << false << 0 << 0;
+    QTest::newRow ("early-synchronized") << QString {"FT8"} << 15.0 << qint64 (100) << true << 19200 << 0;
+    QTest::newRow ("late-synchronized") << QString {"FT8"} << 15.0 << qint64 (1000) << true << 0 << 24000;
+    QTest::newRow ("late-unsynchronized") << QString {"FT8"} << 15.0 << qint64 (1000) << false << 0 << 24000;
+    QTest::newRow ("early-unsynchronized") << QString {"FT8"} << 15.0 << qint64 (100) << false << 0 << 0;
+    QTest::newRow ("ft4-stale-receive-period") << QString {"FT4"} << 120.0 << qint64 (7900) << true << 0 << 4800;
+    QTest::newRow ("ft8-stale-receive-period") << QString {"FT8"} << 120.0 << qint64 (15600) << true << 0 << 4800;
   }
 
-  void timed_ft8_retains_start_offset_and_finite_waveform ()
+  void timed_messages_use_the_transmit_period ()
   {
+    QFETCH (QString, mode);
+    QFETCH (double, receivePeriod);
     QFETCH (qint64, now);
     QFETCH (bool, synchronize);
     QFETCH (int, silent);
     QFETCH (int, offset);
-    qint64 constexpr endpoint = 79 * 4 * 1920;
+    TxEvidence::TxRequest request;
+    request.mode = mode;
+    request.synchronize = synchronize;
+    if (mode == "FT4")
+      {
+        request.symbols_length = 105;
+        request.frames_per_symbol = 576;
+        request.tone_spacing = -2.0;
+      }
+    request.tr_period_s = mode == "FT4" ? 7.5 : 15.0;
+    auto const endpoint = qint64 (request.symbols_length * 4 * request.frames_per_symbol);
     for (int i = 0; i <= endpoint; ++i) foxcom_.wave[i] = 0.2f + 0.1f * (i % 17) / 16;
     RigHarness harness {clocked_rig_factory (now)};
     QVERIFY (harness.listen ());
     QVERIFY (harness.start ());
     AudioProbe audio {harness};
-    TxEvidence::TxRequest request;
-    request.synchronize = synchronize;
-    audio.start (request, 15);
+    audio.start (request, receivePeriod);
     QCOMPARE (audio.commitment.committed_end_sample, silent + endpoint - offset);
     QVERIFY (audio.commitment.target_known);
     qint64 position {0};
@@ -3693,6 +3713,235 @@ private slots:
     QVERIFY (!harness.state ().ptt ());
   }
 
+  void ptt_selects_the_configured_audio_source_data ()
+  {
+    QTest::addColumn<QString> ("protocol");
+    QTest::addColumn<bool> ("tci_audio");
+    QTest::newRow ("590Ctrl-network-audio") << QStringLiteral ("590Ctrl,1.9") << true;
+    QTest::newRow ("590Ctrl-local-audio") << QStringLiteral ("590Ctrl,1.9") << false;
+    QTest::newRow ("ExpertSDR3-network-audio") << QStringLiteral ("ExpertSDR3,2.0") << true;
+    QTest::newRow ("ExpertSDR3-local-audio") << QStringLiteral ("ExpertSDR3,2.0") << false;
+  }
+
+  void ptt_selects_the_configured_audio_source ()
+  {
+    QFETCH (QString, protocol);
+    QFETCH (bool, tci_audio);
+    RigHarness harness {legacy_rig_factory (tci_audio ? tci__audio : 0)};
+    harness.set_startup_handler ([protocol] (TciSimServer& server) {
+      auto greeting = TciSimScript::greeting_messages (TciSimGreeting::Thetis);
+      greeting.front () = QStringLiteral ("protocol:") + protocol;
+      server.send_text (greeting.join (';') + ';');
+    });
+    QVERIFY (harness.listen ());
+    QVERIFY2 (start_with_split_reply (harness), qPrintable (harness.diagnostics ()));
+    auto& server = harness.server ();
+    QCOMPARE (server.messages (Direction::ClientToServer, QStringLiteral ("audio_start")).size (),
+              tci_audio ? 1 : 0);
+
+    auto state = state_from (harness);
+    state.ptt (true);
+    auto cursor = harness.set (state, 2);
+    QVERIFY2 (harness.wait_for_state (cursor, 2, [] (State const& state) {return state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    auto commands = server.messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QCOMPARE (commands.size (), 1);
+    QStringList expected {"0", "true"};
+    if (tci_audio) expected.append (QStringLiteral ("tci"));
+    QCOMPARE (commands.at (0).args, expected);
+
+    state.ptt (false);
+    cursor = harness.set (state, 3);
+    QVERIFY2 (harness.wait_for_state (cursor, 3, [] (State const& state) {return !state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    commands = server.messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QCOMPARE (commands.size (), 2);
+    QCOMPARE (commands.at (1).args, (QStringList {"0", "false"}));
+  }
+
+  void stopped_tci_audio_blocks_rekey_but_allows_unkey ()
+  {
+    RigHarness harness {legacy_rig_factory (tci__audio)};
+    QVERIFY (harness.listen ());
+    QVERIFY2 (start_with_split_reply (harness), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+    auto& server = harness.server ();
+
+    auto state = state_from (harness);
+    state.ptt (true);
+    auto cursor = harness.set (state, 2);
+    QVERIFY2 (harness.wait_for_state (cursor, 2, [] (State const& state) {return state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+
+    QSignalSpy stream_changed {&rig, &TCITransceiver::tci_done7};
+    server.send_text (QStringLiteral ("audio_stop:0;"));
+    QTRY_COMPARE_WITH_TIMEOUT (stream_changed.size (), 1, 3000);
+    QVERIFY (!rig.stream_audio_);
+    QVERIFY (harness.state ().ptt ());
+
+    state.ptt (false);
+    cursor = harness.set (state, 3);
+    QVERIFY2 (harness.wait_for_state (cursor, 3, [] (State const& state) {return !state.ptt ();}),
+              qPrintable (harness.diagnostics ()));
+    auto const commands = server.messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QCOMPARE (commands.size (), 2);
+    QCOMPARE (commands.at (1).args, (QStringList {"0", "false"}));
+
+    auto const failure_cursor = harness.failure_count ();
+    state.ptt (true);
+    auto const rekey_start = server.transcript ().size ();
+    cursor = harness.set (state, 4);
+    QVERIFY2 (server.wait_for ([&] {
+      return (harness.failure_count () > failure_cursor && server.client_disconnected ())
+        || harness.observed_state_since (cursor, 4, [] (State const& state) {return state.ptt ();});
+    }, 5000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (message_index (server, rekey_start, Direction::ClientToServer,
+                             QStringLiteral ("trx")) < 0, qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), failure_cursor + 1);
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI audio stream is not active")),
+              qPrintable (harness.diagnostics ()));
+  }
+
+  void an_unconfirmed_key_down_is_followed_by_ptt_off ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    // The radio keys, but its confirmation does not come within the time allowed.
+    auto keyed = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [keyed] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("trx")) return false;
+        *keyed = args.value (1) == QStringLiteral ("true");
+        return true;
+      });
+    auto state = state_from (harness);
+    state.ptt (true);
+    auto const failure_cursor = harness.failure_count ();
+    harness.set (state, 2);
+    QVERIFY2 (harness.wait_for_failure (failure_cursor), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.server ().wait_for ([&] {return harness.server ().client_disconnected ();}, 5000),
+              qPrintable (harness.diagnostics ()));
+    auto const commands = harness.server ().messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QVERIFY2 (!commands.isEmpty (), qPrintable (harness.diagnostics ()));
+    QCOMPARE (commands.first ().args.mid (0, 2), (QStringList {"0", "true"}));
+    QVERIFY2 (!*keyed, qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed to set ptt")),
+              qPrintable (harness.diagnostics ()));
+  }
+
+  void a_frequency_failure_while_keyed_unkeys ()
+  {
+    using namespace RigFrequency;
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    static_cast<TCITransceiver&> (harness.rig ()).rx_confirm_timeout_ms_ = 50;
+    auto keyed = std::make_shared<bool> (false);
+    harness.set_command_handler (
+      [keyed] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb == QStringLiteral ("trx")) *keyed = args.value (1) == QStringLiteral ("true");
+        // The radio does not follow VFO A.
+        return verb == QStringLiteral ("vfo") && args.value (1) == QStringLiteral ("0");
+      });
+    auto state = state_from (harness);
+    state.ptt (true);
+    auto const failure_cursor = harness.failure_count ();
+    harness.set (state, 2);
+    QVERIFY2 (harness.server ().wait_for ([&harness] {return harness.state ().ptt ();}, 3000),
+              qPrintable (harness.diagnostics ()));
+    QVERIFY (*keyed);
+    state.frequency (14100000);
+    for (unsigned i = 1; i <= 5 && harness.failure_count () == failure_cursor; ++i)
+      {
+        state.frequency_request ({1, i, Path::Rx, 14100000});
+        harness.set (state, 2 + i);
+        harness.server ().wait_for ([&] {return harness.failure_count () > failure_cursor;}, 300);
+      }
+    QVERIFY2 (harness.server ().wait_for ([&] {return harness.server ().client_disconnected ();}, 5000),
+              qPrintable (harness.diagnostics ()));
+    QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set rxfreq")),
+              qPrintable (harness.diagnostics ()));
+    QVERIFY2 (!*keyed, qPrintable (harness.diagnostics ()));
+  }
+
+  void closing_during_the_key_down_acknowledgement_unkeys ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto keyed = std::make_shared<bool> (false);
+    auto * rig = &harness.rig ();
+    harness.set_command_handler (
+      [keyed, rig] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb != QStringLiteral ("trx")) return false;
+        *keyed = args.value (1) == QStringLiteral ("true");
+        if (*keyed) QTimer::singleShot (0, rig, [rig] {rig->stop ();});
+        return true;
+      });
+    auto state = state_from (harness);
+    state.ptt (true);
+    harness.set (state, 2);
+    QVERIFY2 (harness.server ().wait_for ([&] {return harness.server ().client_disconnected ();}, 5000),
+              qPrintable (harness.diagnostics ()));
+    auto const commands = harness.server ().messages (Direction::ClientToServer, QStringLiteral ("trx"));
+    QVERIFY2 (!commands.isEmpty (), qPrintable (harness.diagnostics ()));
+    QCOMPARE (commands.first ().args.mid (0, 2), (QStringList {"0", "true"}));
+    QVERIFY2 (!*keyed, qPrintable (harness.diagnostics ()));
+  }
+
+  void closing_during_a_split_key_down_unkeys_before_split_goes_off_data ()
+  {
+    QTest::addColumn<bool> ("confirmed");
+    QTest::newRow ("before the confirmation") << false;
+    QTest::newRow ("as the confirmation comes in") << true;
+  }
+
+  void closing_during_a_split_key_down_unkeys_before_split_goes_off ()
+  {
+    QFETCH (bool, confirmed);
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto state = state_from (harness);
+    state.split (true);
+    state.tx_frequency (state.frequency () + 1000);
+    harness.set (state, 2);
+    QVERIFY2 (harness.server ().wait_for ([&harness] {return harness.state ().split ();}, 3000),
+              qPrintable (harness.diagnostics ()));
+
+    auto * rig = &harness.rig ();
+    auto keyed = std::make_shared<bool> (false);
+    auto keyed_at_split_off = std::make_shared<QList<bool>> ();
+    harness.set_command_handler (
+      [=] (QString const& verb, QStringList const& args, int)
+      {
+        if (verb == QStringLiteral ("split_enable") && args.last () == QStringLiteral ("false"))
+          keyed_at_split_off->append (*keyed);
+        if (verb != QStringLiteral ("trx")) return false;
+        *keyed = args.value (1) == QStringLiteral ("true");
+        if (*keyed)
+          QTimer::singleShot (0, rig, [rig, confirmed] {
+            // Read the confirmation here, not through the socket: stop () deletes the socket, which must
+            // not happen inside one of its signals.
+            if (confirmed)
+              static_cast<TCITransceiver *> (rig)->onMessageReceived (QStringLiteral ("trx:0,true;"));
+            rig->stop ();
+          });
+        return true;
+      });
+    state.ptt (true);
+    harness.set (state, 3);
+    QVERIFY2 (harness.server ().wait_for ([&] {return harness.server ().client_disconnected ();}, 5000),
+              qPrintable (harness.diagnostics ()));
+    QVERIFY2 (!keyed_at_split_off->isEmpty (), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (!keyed_at_split_off->contains (true), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (!*keyed, qPrintable (harness.diagnostics ()));
+  }
+
   void ptt_off_during_the_key_down_acknowledgement_unkeys ()
   {
     RigHarness harness;
@@ -5063,6 +5312,213 @@ private slots:
     QVERIFY2 (harness.diagnostics ().contains (QStringLiteral ("TCI failed set txfreq")),
               qPrintable (harness.diagnostics ()));
     QCOMPARE (vfo_sends (harness, operation_start, {"0", "1", "14076000"}), 5);
+  }
+
+  void case_insensitive_generic_server_commands_modes_and_booleans ()
+  {
+    RigHarness harness;
+    harness.set_startup_handler ([] (TciSimServer& server)
+    {
+      server.send_text (QStringLiteral (
+        "PROTOCOL:590Ctrl,1.9;DEVICE:TS590SG;TRX_COUNT:2;CHANNELS_COUNT:2;"
+        "VFO:0,0,14074000;VFO:0,1,14074000;MODULATION:0,USB;SPLIT_ENABLE:0,FALSE;"
+        "START;READY;"));
+    });
+    auto split_state = std::make_shared<bool> (false);
+    QVERIFY (harness.listen ());
+    harness.set_command_handler ([&harness, split_state] (QString const& verb, QStringList const& args, int)
+    {
+      if (verb == QStringLiteral ("vfo") && args.size () >= 3)
+        {
+          harness.server ().send_text (QStringLiteral ("VFO:%1,%2,%3")
+                                       .arg (args.at (0), args.at (1), args.at (2)));
+          return true;
+        }
+      if (verb == QStringLiteral ("modulation") && args.size () >= 2)
+        {
+          harness.server ().send_text (QStringLiteral ("MODULATION:%1,%2")
+                                       .arg (args.at (0), args.at (1).toUpper ()));
+          return true;
+        }
+      if (verb == QStringLiteral ("split_enable"))
+        {
+          if (args.size () == 2 || (args.size () == 1 && args.at (0) != QStringLiteral ("0")))
+            {
+              auto const value = args.size () == 2 ? args.at (1) : args.at (0);
+              *split_state = value == QStringLiteral ("true");
+            }
+          harness.server ().send_text (QStringLiteral ("SPLIT_ENABLE:0,%1")
+                                       .arg (*split_state ? "TRUE" : "FALSE"));
+          return true;
+        }
+      if (verb == QStringLiteral ("trx") && args.size () >= 2)
+        {
+          harness.server ().send_text (QStringLiteral ("TRX:%1,%2")
+                                       .arg (args.at (0), args.at (1).toUpper ()));
+          return true;
+        }
+      return false;
+    });
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.state ().frequency (), Frequency {14074000});
+    QCOMPARE (harness.state ().mode (), Transceiver::USB);
+
+    // Switching frequency and mode with uppercase replies must not stall or fail.
+    QElapsedTimer elapsed;
+    elapsed.start ();
+    auto requested = state_from (harness);
+    requested.frequency (7074000);
+    requested.mode (Transceiver::DIG_U);
+    auto const mode_cursor = harness.set (requested, 210);
+    QVERIFY2 (harness.wait_for_state (mode_cursor, 210, [] (State const& state) {
+      return state.frequency () == 7074000 && state.mode () == Transceiver::DIG_U;
+    }, 3000), qPrintable (harness.diagnostics ()));
+    QVERIFY2 (elapsed.elapsed () < 900, "mode confirmation should not hit the 1 s timeout");
+
+    // Split enable, TX VFO, and PTT transitions with uppercase booleans.
+    requested = state_from (harness);
+    requested.tx_frequency (7076000);
+    requested.split (true);
+    requested.ptt (true);
+    auto const tx_cursor = harness.set (requested, 211);
+    QVERIFY2 (harness.wait_for_state (tx_cursor, 211, [] (State const& state) {
+      return state.split () && state.tx_frequency () == 7076000 && state.ptt ();
+    }, 3000), qPrintable (harness.diagnostics ()));
+
+    requested.ptt (false);
+    auto const rx_cursor = harness.set (requested, 212);
+    QVERIFY2 (harness.wait_for_state (rx_cursor, 212, [] (State const& state) {
+      return !state.ptt ();
+    }, 3000), qPrintable (harness.diagnostics ()));
+    QCOMPARE (harness.failure_count (), 0);
+  }
+
+  void batched_mode_reply_during_mode_wait_still_processes_following_commands ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+
+    rig.busy_mode_ = true;
+    rig.requested_mode_ = QStringLiteral ("digu");
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("MODULATION:0,DIGU;VFO:0,0,7074000;SPLIT_ENABLE:0,TRUE;")));
+    rig.busy_mode_ = false;
+
+    QCOMPARE (rig.mode_, QStringLiteral ("digu"));
+    QCOMPARE (rig.rx_frequency_, QStringLiteral ("7074000"));
+    QCOMPARE (rig.split_, true);
+  }
+
+  void malformed_booleans_and_bare_commands_do_not_corrupt_state ()
+  {
+    RigHarness harness;
+    QVERIFY (harness.listen ());
+    QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+    auto& rig = static_cast<TCITransceiver&> (harness.rig ());
+
+    // Invalid boolean on TRX must not acknowledge a pending PTT wait or alter PTT_.
+    QSignalSpy ptt_done {&rig, &TCITransceiver::tci_done3};
+    rig.PTT_ = false;
+    rig.requested_PTT_ = false;
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("TRX:0,bogus;")));
+    QCOMPARE (ptt_done.count (), 0);
+    QCOMPARE (rig.PTT_, false);
+
+    // Valid uppercase boolean on TRX updates state and acknowledges wait.
+    rig.requested_PTT_ = true;
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("TRX:0,TRUE;")));
+    QCOMPARE (ptt_done.count (), 1);
+    QCOMPARE (rig.PTT_, true);
+
+    // Invalid boolean on RX_ENABLE must not acknowledge a pending RX2 wait.
+    QSignalSpy rx2_done {&rig, &TCITransceiver::tci_done4};
+    rig.rx2_ = false;
+    rig.requested_rx2_ = false;
+    rig.busy_rx2_ = true;
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("RX_ENABLE:1,notabool;")));
+    QCOMPARE (rx2_done.count (), 0);
+    QCOMPARE (rig.rx2_, false);
+
+    // Valid mixed-case boolean on RX_ENABLE updates state and acknowledges wait.
+    rig.requested_rx2_ = true;
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("RX_ENABLE:1,True;")));
+    QCOMPARE (rx2_done.count (), 1);
+    QCOMPARE (rig.rx2_, true);
+    rig.busy_rx2_ = false;
+
+    // Bare commands without arguments must not treat the verb as arg[0].
+    rig.stream_audio_ = false;
+    QMetaObject::invokeMethod (
+      &rig, "onMessageReceived", Qt::DirectConnection,
+      Q_ARG (QString, QStringLiteral ("audio_start;audio_start:;protocol;device;")));
+    QCOMPARE (rig.stream_audio_, false);
+  }
+
+  void case_insensitive_protocol_and_device_order_preserves_esdr3_tx_headroom ()
+  {
+    // TCI 2.1 lists DEVICE before PROTOCOL in its initialization sequence.
+    {
+      RigHarness harness;
+      harness.set_startup_handler ([] (TciSimServer& server)
+      {
+        server.send_text (QStringLiteral (
+          "DEVICE:SUNSDR2DX;PROTOCOL:EXPERTSDR3,2.1;VFO:0,0,14074000;"
+          "MODULATION:0,DIGU;SPLIT_ENABLE:0,FALSE;START;READY;"));
+      });
+      QVERIFY (harness.listen ());
+      QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+      auto const& rig = static_cast<TCITransceiver const&> (harness.rig ());
+      QVERIFY (rig.ESDR3);
+      QVERIFY (!rig.HPSDR);
+      QVERIFY (rig.stream_channels_supported_);
+      QVERIFY (rig.tx_top_);
+    }
+
+    // Legacy ExpertSDR2 on SunSDR2PRO still lowers tx_top_ regardless of case.
+    {
+      RigHarness harness;
+      harness.set_startup_handler ([] (TciSimServer& server)
+      {
+        server.send_text (QStringLiteral (
+          "DEVICE:sunsdr2pro;PROTOCOL:ExpertSDR2,1.6;VFO:0,0,14074000;"
+          "MODULATION:0,DIGU;SPLIT_ENABLE:0,FALSE;START;READY;"));
+      });
+      QVERIFY (harness.listen ());
+      QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+      auto const& rig = static_cast<TCITransceiver const&> (harness.rig ());
+      QVERIFY (!rig.ESDR3);
+      QVERIFY (!rig.HPSDR);
+      QVERIFY (!rig.stream_channels_supported_);
+      QVERIFY (!rig.tx_top_);
+    }
+
+    // Mixed-case Thetis protocol identification sets HPSDR and modern channels.
+    {
+      RigHarness harness;
+      harness.set_startup_handler ([] (TciSimServer& server)
+      {
+        server.send_text (QStringLiteral (
+          "PROTOCOL:tHeTiS,1.9;VFO:0,0,14074000;MODULATION:0,DIGU;"
+          "SPLIT_ENABLE:0,FALSE;START;READY;"));
+      });
+      QVERIFY (harness.listen ());
+      QVERIFY2 (harness.start (), qPrintable (harness.diagnostics ()));
+      auto const& rig = static_cast<TCITransceiver const&> (harness.rig ());
+      QVERIFY (!rig.ESDR3);
+      QVERIFY (rig.HPSDR);
+      QVERIFY (rig.stream_channels_supported_);
+    }
   }
 };
 

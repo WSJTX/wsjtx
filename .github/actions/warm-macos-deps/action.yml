@@ -341,10 +341,52 @@ runs:
         path: hamlib-prefix
         key: ${{ steps.hamlib-cache.outputs.cache-primary-key }}
 
+    - name: Select Qt-ADS version
+      shell: bash
+      run: |
+        . .github/scripts/qt-ads-version.sh
+        echo "QT_ADS_VERSION=$QT_ADS_VERSION" >> "$GITHUB_ENV"
+
+    - name: Restore Qt-ADS cache
+      id: qt-ads-cache
+      uses: actions/cache/restore@v5
+      with:
+        path: qt-ads-prefix
+        key: qt-ads-macos-${{ inputs.arch }}-${{ inputs.runner }}-qt${{ inputs.qt_major }}-${{ env.QT_ADS_VERSION }}-min${{ inputs.deployment_target }}-epoch1-${{ hashFiles('.github/scripts/qt-ads-version.sh', '.github/scripts/build-qt-ads.sh') }}
+
+    - name: Build Qt-ADS
+      id: qt-ads-build
+      if: steps.qt-ads-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        .github/scripts/build-qt-ads.sh \
+          --qt-major "${{ inputs.qt_major }}" \
+          --qt-prefix "${GITHUB_WORKSPACE}/qt-prefix" \
+          --deployment-target "${{ inputs.deployment_target }}" \
+          --arch "${{ inputs.arch }}" \
+          --prefix "${GITHUB_WORKSPACE}/qt-ads-prefix"
+
+    - name: Verify Qt-ADS prefix
+      shell: bash
+      run: |
+        test -f "${GITHUB_WORKSPACE}/qt-ads-prefix/lib/libqtadvanceddocking-qt${{ inputs.qt_major }}_static.a"
+        .github/scripts/verify-macos-static-archives.sh \
+          --target "${{ inputs.deployment_target }}" \
+          --arch "${{ inputs.arch }}" \
+          --mode error \
+          "${GITHUB_WORKSPACE}/qt-ads-prefix/lib/libqtadvanceddocking-qt${{ inputs.qt_major }}_static.a"
+
+    - name: Save Qt-ADS cache
+      if: steps.qt-ads-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: qt-ads-prefix
+        key: ${{ steps.qt-ads-cache.outputs.cache-primary-key }}
+
     - name: Summarize dependency caches
       if: always()
       shell: bash
       env:
         CACHE_STEPS: ${{ toJSON(steps) }}
         COLD_BUILD: "false"
-      run: python3 .github/scripts/summarize-native-caches.py qt libusb portaudio fftw boost hamlib >> "$GITHUB_STEP_SUMMARY"
+      run: python3 .github/scripts/summarize-native-caches.py qt qt-ads libusb portaudio fftw boost hamlib >> "$GITHUB_STEP_SUMMARY"

@@ -7,6 +7,8 @@
 #include <QDate>
 #include <QSet>
 
+#include <functional>
+
 #include "models/CallRosterModel.hpp"
 
 class QKeyEvent;
@@ -14,6 +16,7 @@ class QSettings;
 class QFont;
 class QStackedWidget;
 class CallRosterWidget;
+class HeardByMqttShare;
 
 namespace Ui {
   class ActiveStations;
@@ -32,6 +35,8 @@ public:
   ~ActiveStations();
   void displayRecentStations(DisplayMode, QString const&);
   void setupUi(DisplayMode);
+  bool showingRoster () const { return m_displayMode == DisplayMode::Standard; }
+  void focusStationList ();
   void changeFont (QFont const&);
   void refreshThemeColors ();
   int  maxRecent();
@@ -62,6 +67,10 @@ public:
 
   // Modern Call Roster (DisplayMode::Standard) API
   void setArrlDigiMode (bool enabled);
+  void setStationContext (QString const& myCall, QString const& myGrid,
+                          QString const& band, QString const& mode, bool arrlDigi);
+  void setBandLookup (std::function<QString (quint64)> lookup);
+  void setMqttShare (HeardByMqttShare * share);
   void saveSettings ();
   CallRosterWidget * callRoster () const { return m_callRoster; }
   Q_SIGNAL void callRosterCallRequested (QString const& call, quint64 decodeId, Qt::KeyboardModifiers modifiers);
@@ -78,6 +87,8 @@ private:
   void read_settings ();
   void write_settings ();
   void applyLineFormatting ();
+  void updateHover ();          // mark the row a click would act on
+  void fitStationHeader ();
   Q_SIGNAL void activeStationsDisplay();
   Q_SIGNAL void queueActiveWindowHound(QString text);
 
@@ -90,6 +101,8 @@ private:
   QSet<QDate> m_wantedDays;                     // chosen days, kept while unchecked
 
   QString m_pressedQ65Row;
+  QPoint m_hoverPos;            // pointer position in the station list
+  bool m_hovering = false;
   DisplayMode m_displayMode = DisplayMode::Standard;
   QSettings * settings_;
   QString m_textbuffer="";                      // F/H mode band decodes

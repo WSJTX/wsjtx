@@ -94,6 +94,7 @@ namespace
     {
       Normal,
       MultiChunk,
+      DelayKeyConfirmation,
       MalformedReplyOnNextFreq,
       OversizedStreamOnNextFreq,
       OversizedFloodOnConnect
@@ -134,6 +135,12 @@ namespace
       tx_freq_ = std::move (tx_freq);
       split_ = std::move (split);
       rig_mode_ = std::move (rig_mode);
+    }
+
+    void set_frequency_replies (QList<QByteArray> replies)
+    {
+      QMutexLocker lock {&mutex_};
+      frequency_replies_ = std::move (replies);
     }
 
     void set_tx_state (QByteArray tx_state)
@@ -307,7 +314,7 @@ namespace
       QByteArray incoming;
       while (!stop_.load ())
         {
-          if (peer->waitForReadyRead (50))
+          if (peer->bytesAvailable () || peer->waitForReadyRead (50))
             {
               incoming += peer->readAll ();
             }
@@ -383,7 +390,8 @@ namespace
                     pending_mode_after_stale_.clear ();
                     stale_polls_remaining_ = 0;
                   }
-                rx_freq = rx_freq_;
+                rx_freq = command.contains ("CmdGetFreq") && !frequency_replies_.isEmpty ()
+                  ? frequency_replies_.takeFirst () : rx_freq_;
                 tx_freq = tx_freq_;
                 split = split_;
                 rig_mode = rig_mode_;
@@ -426,6 +434,15 @@ namespace
                 }
               else if (command.contains ("CmdSendTx"))
                 {
+                  if (current_mode == Mode::DelayKeyConfirmation && tx_state == "ON")
+                    {
+                      // A timely unkey interrupts the wait. Otherwise offer a late, valid ON reply.
+                      QDeadlineTimer watchdog {4000};
+                      while (!stop_.load () && !watchdog.hasExpired () && !peer->bytesAvailable ()
+                             && peer->state () == QAbstractSocket::ConnectedState)
+                        peer->waitForReadyRead (50);
+                      if (peer->bytesAvailable ()) continue;
+                    }
                   reply = frame ("CmdTX", tx_state);
                 }
               else
@@ -451,6 +468,7 @@ namespace
     quint16 port_ {0};
     Mode mode_ {Mode::Normal};
     QByteArray rx_freq_ {"14,074.001"};
+    QList<QByteArray> frequency_replies_;
     QByteArray tx_freq_ {"14,075.001"};
     QByteArray split_ {"OFF"};
     QByteArray rig_mode_ {"DATA-U"};
@@ -481,6 +499,11 @@ namespace
           &logger, {}, address, true, 0});
       QObject::connect (transceiver.get (), &Transceiver::failure,
                         [&] (QString const& message) { failure = message; });
+      QObject::connect (transceiver.get (), &Transceiver::frequency_observation,
+                        [&] (RigFrequency::Evidence const& report)
+                        {
+                          if (report.path == RigFrequency::Path::Rx) rx_observations.append (report.value);
+                        });
       QObject::connect (transceiver.get (), &Transceiver::update,
                         [&] (Transceiver::TransceiverState const& value, unsigned)
                         {
@@ -499,6 +522,7 @@ namespace
     Transceiver::logger_type logger;
     std::unique_ptr<DXLabSuiteCommanderTransceiver> transceiver;
     QString failure;
+    QList<Transceiver::Frequency> rx_observations;
     Transceiver::TransceiverState state;
   };
 
@@ -548,8 +572,16 @@ class TestDXLabCommanderTransceiver final
   Q_OBJECT
 
 private slots:
+  void readsSingleChunkFramedReply_data ()
+  {
+    QTest::addColumn<bool> ("expired");
+    QTest::newRow ("normal") << false;
+    QTest::newRow ("buffered-after-deadline") << true;
+  }
+
   void readsSingleChunkFramedReply ()
   {
+    QFETCH (bool, expired);
     ScriptedPeerServer server {[] (QTcpSocket * peer, std::atomic<bool> const&) {
       peer->write ("<CmdFreq:10>14,074.001");
       peer->flush ();
@@ -563,9 +595,17 @@ private slots:
     socket.connectToHost (QHostAddress::LocalHost, server.port ());
     QVERIFY (socket.waitForConnected (1000));
 
-    auto const result = DXLabSuiteCommanderTransceiver::read_bounded_reply (&socket, DXLabSuiteCommanderTransceiver::max_reply_bytes, 500, 2);
-    QCOMPARE (result.status, DXLabSuiteCommanderTransceiver::ReplyReadStatus::Ok);
-    QCOMPARE (result.payload, QByteArray {"<CmdFreq:10>14,074.001"});
+    using Commander = DXLabSuiteCommanderTransceiver;
+    QByteArray const frame {"<CmdFreq:10>14,074.001"};
+    QDeadlineTimer deadline {QDeadlineTimer::Forever};
+    if (expired)
+      {
+        QTRY_COMPARE_WITH_TIMEOUT (socket.bytesAvailable (), frame.size (), 5000);
+        deadline.setRemainingTime (0);
+      }
+    auto const result = Commander::read_bounded_reply (&socket, Commander::max_reply_bytes, 500, 2, deadline);
+    QCOMPARE (result.status, expired ? Commander::ReplyReadStatus::Timeout : Commander::ReplyReadStatus::Ok);
+    QCOMPARE (result.payload, expired ? QByteArray {} : frame);
   }
 
   void readsMultiChunkFramedReplyAcrossFiveChunks ()
@@ -851,6 +891,125 @@ private slots:
     QCOMPARE (fixture.transceiver->state ().tx_frequency (), quint64 (14075001));
   }
 
+  void startupWaitsForProbeRestoration ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_state ("14,074.000", "14,075.000", "OFF", "DATA-U");
+    // The rounded 55 Hz probe triggers a second probe at 51 Hz to distinguish 10 and 20 Hz steps.
+    fixture.server.set_frequency_replies ({"14,074.000", "14,074.060", "14,074.050", "14,074.050", ".000"});
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.rx_observations, (QList<Transceiver::Frequency> {14074000}));
+    QCOMPARE (fixture.transceiver->state ().frequency (), quint64 (14074000));
+    QCOMPARE (fixture.server.commands ().filter ("CmdSetFreq"),
+              (QStringList {expected_set_freq_command (14074055), expected_set_freq_command (14074051),
+                            expected_set_freq_command (14074000)}));
+
+    fixture.server.set_state ("14,074.050", "14,075.000", "OFF", "DATA-U");
+    QVERIFY (fixture.poll ());
+    QCOMPARE (fixture.rx_observations.last (), quint64 (14074050));
+  }
+
+  void startupDoesNotMistakeCachedOriginalForRestoration ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_state ("14,074.000", "14,075.000", "OFF", "DATA-U");
+    fixture.server.set_frequency_replies ({"14,074.000", "14,074.000", "14,074.000", "14,074.055"});
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (fixture.poll ());
+    QCOMPARE (fixture.rx_observations, (QList<Transceiver::Frequency> {14074000, 14074000}));
+  }
+
+  void startupRespectsManualTuningDuringProbe ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_frequency_replies ({"14,074.000"});
+    fixture.server.set_state ("18,100.000", "18,101.000", "OFF", "DATA-U");
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.rx_observations, (QList<Transceiver::Frequency> {18100000}));
+    QCOMPARE (fixture.server.commands ().filter ("CmdSetFreq"),
+              QStringList {expected_set_freq_command (14074055)});
+  }
+
+  void failedProbeStillRequestsRestoration ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_frequency_replies ({"14,074.000", "invalid"});
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.contains ("unrecognized frequency"), qPrintable (fixture.failure));
+    QTRY_VERIFY_WITH_TIMEOUT (fixture.server.peer_disconnected (), 5000);
+    QCOMPARE (fixture.server.commands ().filter ("CmdSetFreq"),
+              (QStringList {expected_set_freq_command (14074055), expected_set_freq_command (14074000)}));
+    QVERIFY (fixture.rx_observations.isEmpty ());
+  }
+
+  void startupRejectsUnrestoredProbe ()
+  {
+    CommanderFixture fixture;
+    fixture.server.set_frequency_replies ({"14,074.000"});
+    fixture.server.set_state ("14,074.055", "14,075.000", "OFF", "DATA-U");
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.contains ("restore"), qPrintable (fixture.failure));
+    QVERIFY (!fixture.transceiver->state ().online ());
+    QVERIFY (fixture.rx_observations.isEmpty ());
+  }
+
+  void unavailableFrequenciesCannotConfirmThePreviousDials ()
+  {
+    using namespace RigFrequency;
+    QVector<Result> results;
+    CommanderFixture fixture;
+    fixture.server.set_state ("14,074.001", "14,075.001", "ON", "DATA-U");
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    auto& rig = *fixture.transceiver;
+    QObject::connect (&rig, &Transceiver::frequency_result,
+                      [&] (Result const& result) { results.append (result); });
+    auto command = rig.state ();
+    command.mode (Transceiver::UNK);
+    Request const rx {1, 1, Path::Rx, 14074001};
+    Request const tx {1, 2, Path::Tx, 14075001};
+    command.frequency_request (rx);
+    // Replay a confirmed RX request alongside a new TX request after both dials disappear.
+    command.tx_frequency_command (false);
+    rig.set (command, 2);
+    QCOMPARE (results.size (), 1);
+    QCOMPARE (results.first ().outcome, Outcome::Established);
+    results.clear ();
+    command.tx_frequency_command (true);
+    command.frequency_request (tx);
+
+    fixture.server.set_state (".000", ".000", "ON", "DATA-U");
+    QVERIFY (fixture.poll ());
+    QCOMPARE (rig.state ().frequency (), rx.target);
+    QCOMPARE (rig.state ().tx_frequency (), tx.target);
+    fixture.server.clear_commands ();
+    rig.set (command, 3);
+    QVERIFY (fixture.poll ());
+    QVERIFY (!results.isEmpty ());
+    for (auto const& result : results) QCOMPARE (result.outcome, Outcome::Pending);
+    auto const writes = commands_before_first_poll (fixture.server.commands ());
+    QCOMPARE (writes, (QStringList {expected_set_freq_command (rx.target),
+                                    expected_qsx_split_command (tx.target, true)}));
+
+    results.clear ();
+    fixture.server.set_state ("14,074.001", ".000", "ON", "DATA-U");
+    QVERIFY (fixture.poll ());
+    QCOMPARE (results.size (), 1);
+    QVERIFY (same_operation (results.first ().request, rx));
+    QCOMPARE (results.first ().outcome, Outcome::Established);
+    QCOMPARE (results.first ().basis, Basis::Readback);
+    for (unsigned i = 2; i < DXLabSuiteCommanderTransceiver::commander_stabilize_polls; ++i)
+      QVERIFY (fixture.poll ());
+    QCOMPARE (results.size (), 2);
+    QVERIFY (same_operation (results.last ().request, tx));
+    QCOMPARE (results.last ().outcome, Outcome::Failed);
+    QCOMPARE (results.last ().basis, Basis::Retained);
+    QCOMPARE (results.last ().observed_split, std::optional<bool> {true});
+  }
+
   void toleratesSlowCommanderCacheOnRxAndFailsAfterBudget ()
   {
     using namespace RigFrequency;
@@ -931,6 +1090,27 @@ private slots:
     QCOMPARE (results.last ().outcome, Outcome::Established);
     QCOMPARE (results.last ().basis, Basis::Readback);
     QVERIFY (same_operation (results.last ().request, tx));
+  }
+
+  void missingKeyConfirmationTriggersRelease ()
+  {
+    CommanderFixture fixture;
+    QVERIFY (fixture.start ());
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.server.clear_commands ();
+    fixture.server.set_mode (ScriptedCommanderServer::Mode::DelayKeyConfirmation);
+    auto command = fixture.transceiver->state ();
+    command.ptt (true);
+    fixture.transceiver->set (command, 2);
+    QVERIFY2 (fixture.failure.contains ("Timed out"), qPrintable (fixture.failure));
+    QVERIFY (!fixture.transceiver->state ().ptt ());
+    QTRY_VERIFY_WITH_TIMEOUT (fixture.server.peer_disconnected (), 5000);
+    auto const commands = fixture.server.commands ();
+    auto const key = commands.indexOf ("<command:5>CmdTX<parameters:0>");
+    QVERIFY (key >= 0);
+    auto const query = commands.indexOf ("<command:9>CmdSendTx<parameters:0>", key + 1);
+    QVERIFY (query > key);
+    QVERIFY (commands.indexOf ("<command:5>CmdRX<parameters:0>", query + 1) > query);
   }
 
   void fakeItKeyCycleWithoutRxRequestDoesNotFailCommander ()
@@ -1021,6 +1201,7 @@ private slots:
     QTest::addColumn<QByteArray> ("initialMode");
     QTest::addColumn<bool> ("expireWithoutPoll");
     QTest::newRow ("no-readback") << QByteArray {"CW"} << true;
+    QTest::newRow ("unreported-mode") << QByteArray {} << false;
     QTest::newRow ("changed-mode") << QByteArray {"CW"} << false;
     QTest::newRow ("same-mode") << QByteArray {"DATA-U"} << false;
   }
@@ -1065,6 +1246,13 @@ private slots:
         }
     QVERIFY (timer);
     QCOMPARE (timer->interval (), 5000);
+    if (initialMode.isEmpty ())
+      {
+        QVERIFY (fixture.poll ());
+        QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+        QCOMPARE (policy.state (), RadioModePolicy::State::Preparing);
+        QVERIFY (timer->isActive ());
+      }
     if (expireWithoutPoll)
       {
         timer->stop ();
@@ -1084,9 +1272,22 @@ private slots:
     QVERIFY (fixture.poll ());
     QVERIFY (policy.ready ());
 
+    if (initialMode.isEmpty ())
+      {
+        fixture.server.set_state ("14,075.001", "14,075.001", "OFF", "");
+        QVERIFY (fixture.poll ());
+        QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+        QCOMPARE (fixture.transceiver->state ().mode (), Transceiver::UNK);
+      }
     fixture.server.set_state ("14,075.001", "14,075.001", "OFF", "CW");
     QVERIFY (fixture.poll ());
     QVERIFY (policy.yielded ());
+    if (initialMode.isEmpty ())
+      {
+        fixture.server.set_state ("14,075.001", "14,075.001", "OFF", "INVALID");
+        QVERIFY (fixture.poll ());
+        QVERIFY (fixture.failure.contains ("unrecognised mode"));
+      }
   }
 
   void bandChangeAssertsModeOverDestinationBandRecall ()

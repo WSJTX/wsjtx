@@ -11,6 +11,25 @@ class TestWaterfallScale final
   Q_OBJECT
 
 private slots:
+  void binsCoverTargetWithinControlLimits ()
+  {
+    WaterfallScale scale;
+    scale.setBinsPerPixel (5);
+    QCOMPARE (scale.binsToCover (3094, 1000), 5);
+    scale.setWidth (845);
+    QCOMPARE (scale.binsToCover (3094, 1000), 5);
+    scale.setWidth (700);
+    QCOMPARE (scale.binsToCover (3094, 1000), 7);
+    scale.setStartHz (500);
+    QCOMPARE (scale.binsToCover (3094, 1000), 6);
+    QCOMPARE (scale.binsToCover (400, 1000), 1);
+    scale.setWidth (1);
+    QCOMPARE (scale.binsToCover (5000, 1000), 1000);
+    scale.setWidth (1024);
+    QCOMPARE (scale.binsToCover (3500, 1000), 4);
+    QCOMPARE (scale.binsToCover (3501, 1000), 5);
+  }
+
   void frequencyToPixelClampsAtVisibleEndpoints ();
   void unclampedFrequencyToPixelExtendsPastVisibleEndpoints ();
   void pixelToFrequencyRemainsUnclamped ();

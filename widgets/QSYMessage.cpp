@@ -5,6 +5,7 @@
 #include "SettingsGroup.hpp"
 #include "Configuration.hpp"
 #include "QSYMessage.h"
+#include "WindowGeometryGuard.hpp"
 #include "widgets/QSYMessageParser.h"
 #include "ui_QSYMessage.h"
 
@@ -34,7 +35,7 @@ void QSYMessage::closeEvent (QCloseEvent * e) {
 
 void QSYMessage::read_settings () {
   SettingsGroup g (settings_, "QSYMessage");
-  move (settings_->value ("window/pos", pos()).toPoint());
+  WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
 }
 
 void QSYMessage::write_settings () {

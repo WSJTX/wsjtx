@@ -36,6 +36,8 @@ COPY .github/scripts/linux-ci-image-config.sh \
      .github/scripts/fftw-version.sh \
      .github/scripts/build-fftw.sh \
      .github/scripts/build-fftw-smoke-linux.sh \
+     .github/scripts/qt-ads-version.sh \
+     .github/scripts/build-qt-ads.sh \
      .github/scripts/build-hamlib-linux.sh \
      .github/scripts/linux-ccache-compiler-signature.sh \
      .github/scripts/verify-linux-ci-image.sh \
@@ -49,6 +51,7 @@ RUN set -eux; \
     . /usr/local/share/wsjtx-ci/linux-boost-config.sh; \
     /usr/local/share/wsjtx-ci/build-boost-linux.sh "$BOOST_VERSION" "$LINUX_BOOST_PREFIX"; \
     FFTW_ARCH="${IMAGE_ARCH:-x86_64}" /usr/local/share/wsjtx-ci/build-fftw.sh "$LINUX_FFTW_PREFIX"; \
+    /usr/local/share/wsjtx-ci/build-qt-ads.sh --qt-major 5 --prefix "$LINUX_QT_ADS_PREFIX"; \
     mkdir -p /tmp/wsjtx-hamlib-build; \
     cd /tmp/wsjtx-hamlib-build; \
     /usr/local/share/wsjtx-ci/build-hamlib-linux.sh \
@@ -78,6 +81,8 @@ COPY .github/scripts/linux-ci-image-config.sh \
      .github/scripts/fftw-version.sh \
      .github/scripts/build-fftw.sh \
      .github/scripts/build-fftw-smoke-linux.sh \
+     .github/scripts/qt-ads-version.sh \
+     .github/scripts/build-qt-ads.sh \
      .github/scripts/tsan-linux-deps-config.sh \
      .github/scripts/qt5-source-config.sh \
      .github/scripts/boost-version.sh \
@@ -99,6 +104,9 @@ RUN set -eux; \
     . /usr/local/share/wsjtx-ci/linux-ci-image-config.sh; \
     FFTW_ARCH=x86_64 CC=gcc-13 /usr/local/share/wsjtx-ci/build-fftw.sh "$LINUX_FFTW_PREFIX"; \
     /usr/local/share/wsjtx-ci/build-qt-tsan-linux.sh /opt/wsjtx/tsan/qt; \
+    CC="$TSAN_CC" CXX="$TSAN_CXX" /usr/local/share/wsjtx-ci/build-qt-ads.sh \
+      --qt-major 5 --qt-prefix /opt/wsjtx/tsan/qt --prefix /opt/wsjtx/tsan/qt-ads \
+      --cxx-flags "$TSAN_SANITIZER_FLAGS"; \
     /usr/local/share/wsjtx-ci/build-boost-tsan-linux.sh /opt/wsjtx/tsan/boost-static; \
     /usr/local/share/wsjtx-ci/build-hamlib-tsan-linux.sh /opt/wsjtx/tsan/hamlib; \
     /usr/local/bin/write-wsjtx-ci-manifest \

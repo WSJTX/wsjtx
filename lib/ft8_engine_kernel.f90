@@ -409,7 +409,7 @@ contains
 !$omp single
            numthreads=1
 !$         numthreads=omp_get_num_threads()
-! Reduced teams cover wider frequency slices, so fixed per-worker candidate limits can lower crowded-band yield.
+! Repartition the full band if OpenMP supplied fewer workers than requested.
            call partition_ft8_decode_range(nfa,nfb,numthreads,ft8_range_low, &
                 ft8_range_high,ft8_range_count)
            numthreads=ft8_range_count

@@ -134,8 +134,11 @@ OperatingFrequency::Transition OperatingFrequency::enableMonitor (
 
 OperatingFrequency::Transition OperatingFrequency::reconcile (
   Observation const& previous, Observation const& current,
-  Context const& context, Dispatch const& send, bool dispatchToRig)
+  Context const& observed, Dispatch const& send, bool dispatchToRig)
 {
+  Context context {observed};
+  // A new slice at first discovery is treated like a rig with no frequency of its own.
+  if (context.newSlice && !radioSeen_) context.restore = context.dummyRig = true;
   auto result = transition ();
   bool const firstOnline = !previous.online && current.online;
   bool const startup = firstOnline && context.canMonitor ();
@@ -276,6 +279,19 @@ OperatingFrequency::Transition OperatingFrequency::handleResult (RigFrequency::R
     }
   change.after = snapshot ();
   return change;
+}
+
+OperatingFrequency::Frequency OperatingFrequency::dialAfterRefusal (RigFrequency::Result const& result) const
+{
+  auto const& refused = rxState_.retrying;
+  if (!result.refused || result.request.path != Path::Rx || rxState_.pending || !refused
+      || !RigFrequency::same_operation (result.request, refused->request) || rx_ != refused->nominal)
+    return 0;
+  auto const& accepted = rxState_.established;
+  if (accepted && accepted->request.generation != generation_ && accepted->nominal != rx_)
+    return accepted->nominal;
+  auto const dial = accepted ? shiftedDial (result.applied, -accepted->correction).value_or (0) : result.applied;
+  return dial != rx_ ? dial : 0;
 }
 
 OperatingFrequency::Transition OperatingFrequency::observe (

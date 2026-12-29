@@ -32,8 +32,11 @@ public:
   void set_log_view (QTableView *);
 
   void set_log_view_font (QFont const&);
+  void write_settings ();
 
 private:
+  void closeEvent (QCloseEvent *) override;
+  void keyPressEvent (QKeyEvent *) override;
   virtual void log_model_changed (int row = -1) = 0;
 
   class impl;

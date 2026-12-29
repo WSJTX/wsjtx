@@ -1,15 +1,25 @@
 #include "widgets/mainwindow.h"
 #include "widgets/UpdateBanner.hpp"
 #include "MultiSettings.hpp"
+#include "ui_mainwindow.h"
 
 #include <QEventLoop>
+#include <QPushButton>
 #include <QScopedValueRollback>
+#include <QSplitter>
 #include <QTemporaryFile>
+#include <QToolButton>
 
 QString MainWindow::checkUpdatePreferencesTest ()
 {
   if (!m_automated_test || !m_config.is_dummy_rig () || m_updatePollTimer.isActive ())
     return "Update checks require an isolated, idle test instance.";
+  if (!m_updateBanner->isHidden ()) return "The update banner was visible at startup.";
+  auto * layout = ui->centralWidget->layout ();
+  auto * splitter = ui->centralWidget->findChild<QSplitter *> ("decodes_splitter", Qt::FindDirectChildrenOnly);
+  if (!layout || !splitter) return "Missing the central decode layout.";
+  layout->activate ();
+  auto const initialDecodesTop = splitter->y ();
 
   QString const stable_key {"UpdateCheckLastCheckedUtc-stable"};
   QString const beta_key {"UpdateCheckLastCheckedUtc-beta"};
@@ -80,7 +90,9 @@ QString MainWindow::checkUpdatePreferencesTest ()
     return "The pending release did not appear after TX ended.";
 
   preferences (true, "stable");
-  if (m_updateChecker->is_checking () || !m_updateBanner->isHidden ())
+  layout->activate ();
+  if (m_updateChecker->is_checking () || !m_updateBanner->isHidden ()
+      || splitter->y () != initialDecodesTop)
     return "Returning to fresh Stable should clear the Beta banner without another check.";
   preferences (false, "stable");
   auto const old = QDateTime::currentDateTimeUtc ().addDays (-2).toString (Qt::ISODate);
@@ -90,5 +102,27 @@ QString MainWindow::checkUpdatePreferencesTest ()
   preferences (true, "beta");
   if (!m_updateChecker->is_checking () || !waitUntil ([&] {return completed == 2;}))
     return "Re-enabling an overdue channel did not complete a fresh check.";
+
+  auto * dismiss = m_updateBanner->findChild<QToolButton *> ();
+  if (!dismiss || !dismiss->isVisible ()) return "The new notification has no dismiss button.";
+  dismiss->click ();
+  layout->activate ();
+  if (!m_updateBanner->isHidden () || splitter->y () != initialDecodesTop
+      || m_notifiedUpdateRelease || shouldNotifyBackgroundUpdate (beta_release))
+    return "Dismissing the notification left the row or release active.";
+
+  UpdateChecker::ReleaseInfo next;
+  next.version_string = QStringLiteral ("3.4.0");
+  next.version = UpdateChecker::SemanticVersion::parse (next.version_string);
+  Q_EMIT m_updateChecker->update_available (next, false);
+  QPushButton * skip = nullptr;
+  for (auto * button : m_updateBanner->findChildren<QPushButton *> ())
+    if (button->text () == UpdateBanner::tr ("Skip This Version")) skip = button;
+  if (!skip || !skip->isVisible ()) return "The next notification has no skip button.";
+  skip->click ();
+  layout->activate ();
+  if (!m_updateBanner->isHidden () || splitter->y () != initialDecodesTop
+      || m_notifiedUpdateRelease || shouldNotifyBackgroundUpdate (next))
+    return "Skipping the release left the row or release active.";
   return {};
 }

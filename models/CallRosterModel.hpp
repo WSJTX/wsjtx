@@ -15,6 +15,7 @@
 
 #include "DecodeHistory.hpp"
 #include "DecodeOperatingContext.hpp"
+#include "Network/HeardByReport.hpp"
 #include "widgets/Theme.hpp"
 
 struct CallRosterEntry
@@ -80,6 +81,8 @@ struct CallRosterPalette
   QColor newGridBg;
   QColor newGridFg;
   QColor workedFg;
+  QColor spotFg;
+  QColor spotStaleFg;
 };
 
 class CallRosterModel final : public QAbstractTableModel
@@ -92,6 +95,7 @@ public:
     Call = 0,
     Calling,
     Snr,
+    Spot,
     Freq,
     Grid,
     Dxcc,
@@ -115,6 +119,8 @@ public:
     CallRole,
     DecodeIdRole,
     CallableRole,
+    HasSpotRole,
+    SpotRecentRole,
     ReadyRole,
     WorkedOnBandRole,
     WantedOnBandRole,
@@ -123,8 +129,22 @@ public:
     SearchTextRole
   };
 
+  struct SpotRecord
+  {
+    int snr {0};
+    qint64 whenMs {0};
+    QString band;
+    quint64 frequency {0};
+    QString mode;
+  };
+
   static constexpr int kDefaultMaxAgeSeconds = 120;
   static constexpr int kMaxAgeSeconds = 30 * 60;
+  // Retain spots for 30 minutes to cover PSK Reporter's ~20-minute (1,180 s)
+  // duplicate suppression window without dropping active listeners prematurely.
+  static constexpr int kDefaultSpotMaxAgeSeconds = 30 * 60;
+  static constexpr int kFreshSpotMaxAgeSeconds = 10 * 60;
+  static constexpr int kFutureSpotToleranceSeconds = 10 * 60;
 
   explicit CallRosterModel (QObject * parent = nullptr);
 
@@ -132,6 +152,8 @@ public:
   static QString columnTitle (Column column);
   static QString txSlotText (bool even);
   static QString formatAge (qint64 ageSeconds);
+  static QString formatSpot (int snr, qint64 ageSeconds);
+  static QString baseMode (QString const& mode);
   static QString normalizeCall (QString const& call);
 
   int rowCount (QModelIndex const& parent = {}) const override;
@@ -142,34 +164,75 @@ public:
   void setMaxAgeSeconds (int seconds);
   int maxAgeSeconds () const { return maxAgeSeconds_; }
 
+  void setSpotMaxAgeSeconds (int seconds);
+  int spotMaxAgeSeconds () const { return spotMaxAgeSeconds_; }
+
+  void setSpotsEnabled (bool enabled);
+  bool spotsEnabled () const { return spotsEnabled_; }
+
+  void setSpotsFeedDegraded (bool degraded);
+  bool spotsFeedDegraded () const { return spotsFeedDegraded_; }
+
   void setUseDecodeHighlights (bool enabled);
   bool useDecodeHighlights () const { return useDecodeHighlights_; }
 
   void setUseMiles (bool miles);
   bool useMiles () const { return useMiles_; }
 
+  void setActiveBand (QString const& band);
+  QString activeBand () const { return activeBand_; }
+
+  void setActiveMode (QString const& mode);
+  QString activeMode () const { return activeMode_; }
+
+  void setActiveContext (QString const& band, QString const& mode);
+
   void setPalette (CallRosterPalette const& palette);
 
   void upsertDecode (CallRosterEntry const& entry, qint64 processedMs = 0);
+  void recordSpot (HeardByReport const& report, QString const& band);
   void refreshPresentation (std::function<void (CallRosterEntry&)> const& refresh);
   void tick (qint64 nowMs);
   void clearStations ();
+  void clearAll ();
 
   int stationCount () const { return rows_.size (); }
   CallRosterEntry const * entryAt (int row) const;
   CallRosterEntry const * entryForCall (QString const& call) const;
+  std::optional<SpotRecord> spotAt (int row) const;
 
 private:
+  struct RowData
+  {
+    CallRosterEntry entry;
+    std::optional<SpotRecord> spot;
+    qint64 lastDisplayedSpotMin {-1};
+    bool lastDisplayedSpotRecent {false};
+  };
+
   void rebuildIndex ();
   void pruneStations (qint64 nowMs);
-  StateColors cellColors (CallRosterEntry const& entry, Column column) const;
+  void reattachSpots ();
+  StateColors cellColors (CallRosterEntry const& entry, Column column,
+                          bool hasSpot, bool spotRecent) const;
   QStringList wantedReasons (CallRosterEntry const& entry) const;
   QString statusSummary (CallRosterEntry const& e) const;
   QString tooltipStatusSummary (CallRosterEntry const& e) const;
+  bool isSpotWithinWindow (SpotRecord const& s, qint64 nowMs) const;
+  bool isSpotRecent (SpotRecord const& s, qint64 nowMs) const;
+  std::optional<SpotRecord> lookupSpot (QString const& normalizedCall, qint64 nowMs) const;
+  static QString spotContextKey (QString const& band, QString const& baseMode);
 
-  QVector<CallRosterEntry> rows_;
+  QVector<RowData> rows_;
   QHash<QString, int> rowByCall_;
+  // "band|baseMode" -> (normalized receiver call -> latest spot)
+  QHash<QString, QHash<QString, SpotRecord>> spotsByContext_;
+  QString activeBand_;
+  QString activeMode_;
   int maxAgeSeconds_ {kDefaultMaxAgeSeconds};
+  int spotMaxAgeSeconds_ {kDefaultSpotMaxAgeSeconds};
+  bool spotsEnabled_ {false};
+  bool spotsFeedDegraded_ {false};
   bool useDecodeHighlights_ {true};
   bool useMiles_ {false};
   qint64 nowMs_ {0};

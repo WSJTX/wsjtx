@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "WaitFeaturesApplicationTestController.hpp"
+#include "GuiTestTrace.hpp"
 
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 
 #include <QAction>
 #include <QApplication>
@@ -19,6 +21,7 @@
 #include <QScopedValueRollback>
 #include <QPushButton>
 #include <QSettings>
+#include <QScopeGuard>
 
 #include "BestSPApplicationTestController.hpp"
 #include "DecodeRuleSettings.hpp"
@@ -43,6 +46,9 @@ extern bool no_wait_and_call;
 extern QString ignoreList;
 extern QSet<QString> earlyDecodeKeys;
 extern bool programStart;
+extern bool m_muted;
+extern bool play_CQ;
+extern bool play_MyCall;
 
 QString WaitFeaturesApplicationTestController::prepareSettings (QSettings * settings)
 {
@@ -52,7 +58,11 @@ QString WaitFeaturesApplicationTestController::prepareSettings (QSettings * sett
   settings->setValue ("Configuration/AutoLog", false);
   settings->setValue ("Configuration/PromptToLog", false);
   settings->setValue ("Tune/Mode", "FT8");
+  GuiTestTrace::phase ("seed.sync");
   settings->sync ();
+  if (settings->status () != QSettings::NoError || QFileInfo::exists (settings->fileName () + ".lock"))
+    return "Cannot synchronize the isolated settings.";
+  GuiTestTrace::phase ("seed.synced");
   return {};
 }
 
@@ -72,6 +82,7 @@ WaitFeaturesApplicationTestController::WaitFeaturesApplicationTestController (
 
 void WaitFeaturesApplicationTestController::begin ()
 {
+  GuiTestTrace::phase ("controller.begin");
   window_->m_guiTimer.stop ();
   timeout_.start ();
   prepare ();
@@ -222,8 +233,145 @@ bool WaitFeaturesApplicationTestController::enableTxIs (bool enabled) const
     && palette.color (QPalette::ButtonText) == colors.foreground;
 }
 
+bool WaitFeaturesApplicationTestController::modeControlEligibility ()
+{
+  using Activity = MainWindow::SpecOp;
+  auto * ui = window_->ui.data ();
+  window_->m_guiTimer.stop ();
+  auto checkRemoteDx = [&] (bool acceptsDx, bool generates) {
+    ui->dxCallEntry->clear ();
+    ui->dxGridEntry->clear ();
+    bool generated = false;
+    auto const connection = connect (ui->genStdMsgsPushButton, &QPushButton::clicked,
+                                     this, [&] {generated = true;});
+    constexpr auto unchanged = std::numeric_limits<quint32>::max ();
+    window_->remote_configure ({}, unchanged, {}, false, unchanged, unchanged, "W1AW", "FN31", true);
+    disconnect (connection);
+    return require (ui->dxCallEntry->text () == (acceptsDx ? "W1AW" : "")
+                    && ui->dxGridEntry->text () == (acceptsDx ? "FN31" : "")
+                    && generated == generates,
+                    "Unexpected remote DX fields or standard message generation.");
+  };
+  struct Case
+  {
+    QString mode;
+    bool eligible;
+  };
+  Case const cases[] {
+    {"FT8", true}, {"FT4", true}, {"WSPR", false}, {"FST4", true}, {"FST4W", false},
+    {"JT4", true}, {"JT9", true}, {"JT65", true}, {"Echo", false}, {"MSK144", true},
+    {"JTTY", false}, {"CW", false}, {"Q65", true}, {"FreqCal", false}, {"FT8", true}
+  };
+  for (auto const& test : cases)
+    {
+      scenario_ = test.mode + " operating controls";
+      window_->set_mode (test.mode, ModeEntry::RetunePolicy::Preserve);
+      if (!require (window_->m_mode == test.mode, "Mode entry was rejected.")
+          || !require (ui->cbAutoSeq->isEnabled () == test.eligible,
+                       "Auto Seq availability disagrees with the mode.")
+          || !require (ui->actionHide_AP_info->isVisible () == (test.mode == "FT8"),
+                       "Hide AP information is available in the wrong mode.")) return false;
+      if (test.mode == "CW" || test.mode == "JTTY" || test.mode == "Echo")
+        {
+          if (!checkRemoteDx (true, false)) return false;
+        }
+      else if (test.mode == "WSPR" || test.mode == "FST4W" || test.mode == "FreqCal")
+        {
+          if (!checkRemoteDx (false, false)) return false;
+        }
+      ui->cbAutoSeq->setChecked (false);
+      if (!require (!window_->respondActive (), "Respond remained active without Auto Seq.")) return false;
+      ui->cbAutoSeq->setChecked (true);
+      bool const restoresRespond = test.eligible && test.mode != "JT4";
+      if (!require (ui->respondComboBox->isVisible () == restoresRespond,
+                    "Restoring Auto Seq left the wrong response selector state.")) return false;
+      for (auto const activity : {Activity::NONE, Activity::NA_VHF, Activity::EU_VHF,
+                                  Activity::FIELD_DAY, Activity::RTTY, Activity::WW_DIGI,
+                                  Activity::ARRL_DIGI, Activity::Q65_PILEUP})
+        {
+          QScopedValueRollback<Activity> contest {window_->m_specOp, activity};
+          if (!require (window_->autoSequenceActive () == test.eligible
+                        && window_->respondActive () == restoresRespond,
+                        QString {"Unexpected sequencing state for activity %1."}.arg (int (activity)))) return false;
+        }
+    }
+  bool const savedCqOnly = ui->cbCQonly->isChecked ();
+  ui->cbCQonly->setChecked (true);
+  ui->actionSWL_Mode->trigger ();
+  if (!require (!window_->cqOnlyActive (), "SWL view retained CQ-only filtering.")
+      || !checkRemoteDx (false, false)) return false;
+  ui->actionSWL_Mode->trigger ();
+  if (!require (window_->cqOnlyActive (), "Leaving SWL lost the CQ-only selection.")
+      || !checkRemoteDx (true, true)) return false;
+  ui->cbCQonly->setChecked (savedCqOnly);
+  auto& config = window_->m_config;
+  bool const originalSuperFox = config.superFox ();
+  for (bool const superFox : {false, true})
+    {
+      if (config.superFox () != superFox) config.toggle_SF ();
+      for (auto const activity : {Activity::FOX, Activity::HOUND})
+        {
+          if (activity == Activity::FOX)
+            {
+              config.setSpecial_Fox ();
+              window_->m_specOp = config.special_op_id ();
+              window_->set_mode ("FT8", ModeEntry::RetunePolicy::Preserve);
+            }
+          else window_->configureHound (true, ModeEntry::RetunePolicy::Preserve);
+          if (!require (window_->m_specOp == activity && config.superFox () == superFox
+                        && !ui->cbAutoSeq->isEnabled () && !ui->actionHide_AP_info->isVisible ()
+                        && ui->cbAutoSeq->isChecked () && !window_->autoSequenceActive ()
+                        && !window_->respondActive (), "Unexpected Fox/Hound sequencing state.")) return false;
+          if (activity == Activity::FOX)
+            {
+              window_->set_mode ("FT4", ModeEntry::RetunePolicy::Preserve);
+              if (!require (window_->m_mode == "FT4" && window_->m_specOp == Activity::FOX
+                            && ui->cbAutoSeq->isEnabled () && window_->autoSequenceActive (),
+                            "FT4 lost Auto Seq with Fox configured.")) return false;
+              window_->set_mode ("FT8", ModeEntry::RetunePolicy::Preserve);
+              if (!require (!window_->autoSequenceActive (), "Returning to Fox enabled Auto Seq.")) return false;
+            }
+          window_->on_ft8Button_clicked ();
+          if (!require (window_->m_specOp == Activity::NONE && ui->cbAutoSeq->isEnabled ()
+                        && ui->actionHide_AP_info->isVisible () && window_->respondActive (),
+                        "The FT8 button did not restore ordinary FT8 operation.")) return false;
+        }
+    }
+  if (config.superFox () != originalSuperFox) config.toggle_SF ();
+  for (QString const mode : {"JT4", "JT65", "JT9"})
+    {
+      scenario_ = mode + " Pounce with inherited Auto Seq off";
+      window_->set_mode (mode == "JT9" ? "JTTY" : "CW", ModeEntry::RetunePolicy::Preserve);
+      window_->set_mode (mode, ModeEntry::RetunePolicy::Preserve);
+      ui->respondComboBox->setCurrentIndex (ui->respondComboBox->findData (int (AutoRespondPolicy::First)));
+      if (!require (window_->m_mode == mode && !ui->cbAutoSeq->isChecked ()
+                    && ui->respondComboBox->isVisible (), "Unexpected JT mode entry state.")) return false;
+      if (!require (!window_->m_auto && !pounce && window_->respondActive (),
+                    "JT mode was not ready to arm Pounce.")) return false;
+      window_->activateWindow ();
+      ui->autoButton->setFocus ();
+      if (!waitUntil ([ui] { return ui->autoButton->hasFocus (); }, "Enable Tx did not receive focus.")) return false;
+      QMouseEvent press {QEvent::MouseButtonPress, QPointF {}, QPointF {window_->mapToGlobal (QPoint {})},
+                         Qt::RightButton, Qt::RightButton, Qt::NoModifier};
+      QApplication::sendEvent (window_, &press);
+      if (!require (pounce && window_->competingCQSelection () == MainWindow::CompetingCQSelection::WaitAndPounce,
+                    "Right-click did not arm Pounce.")) return false;
+      QString const marker = mode == "JT65" ? "#" : mode == "JT9" ? "@" : "$";
+      DecodedText cq {"1200 -10  0.3 1900 " + marker + "  CQ JA1ABC PM95"};
+      window_->updateRespondTarget (cq, pounce, QDateTime::currentDateTimeUtc (), false, false);
+      if (!require (window_->m_auto && window_->m_hisCall == "JA1ABC" && ui->dxGridEntry->text () == "PM95",
+                    "Pounce did not select the CQ after leaving live entry.")) return false;
+      window_->on_stopButton_clicked ();
+      if (mode == "JT4" && !require (ui->dxCallEntry->text ().isEmpty () && ui->dxGridEntry->text ().isEmpty (),
+                                     "Stop retained the JT4 Pounce target.")) return false;
+      window_->auto_tx_mode (false);
+    }
+  return true;
+}
+
 bool WaitFeaturesApplicationTestController::run ()
 {
+  if (!modeControlEligibility ()) return false;
   if (!startReception ("FT8", "Recent decodes retain initial filters and Rx Frequency alerts")) return false;
   {
     auto * ui = window_->ui.data ();
@@ -233,7 +381,7 @@ bool WaitFeaturesApplicationTestController::run ()
     ui->cbCQonly->setChecked (false);
     ui->actionReduce_false_decodes->setChecked (true);
     auto draft = window_->m_config.builtin_decode_rules ();
-    auto * pane = ui->decodedTextBrowser;
+    auto * pane = window_->bandActivityDisplay ();
     pane->clear ();
     deliverScriptedTestDecode (backend_, "120000 -24  0.3 1500 ~  BADWORD OTHER TEXT\n");
     if (!require (!pane->toPlainText ().contains ("BADWORD"), "Reduce false decodes did not filter the weak payload.")) return false;
@@ -258,14 +406,14 @@ bool WaitFeaturesApplicationTestController::run ()
     for (bool const suppress_rx : {false, true})
       {
         QScopedValueRollback<bool> pouncing {pounce, suppress_rx};
-        ui->decodedTextBrowser2->clear ();
+        window_->rxFrequencyDisplay ()->clear ();
         auto const sender = suppress_rx ? QStringLiteral ("DL2ABC") : QStringLiteral ("DL1ABC");
         record ("K1ABC " + sender + " -10");
         auto const recent = window_->decodeRuleSamples ().first ();
         auto const preview = window_->previewBuiltinDecodeRules (draft, recent);
         if (!require (recent.context.legacy_sender_ == sender && preview.other_band_activity_suppression
                       && !pane->toPlainText ().contains (sender)
-                      && ui->decodedTextBrowser2->toPlainText ().contains (sender) == !suppress_rx
+                      && window_->rxFrequencyDisplay ()->toPlainText ().contains (sender) == !suppress_rx
                       && preview.queued_alerts.count (my_call) == (suppress_rx ? 0 : 1),
                       "My Call preview disagreed with the live Rx Frequency route under CQ-only.")) return false;
       }
@@ -779,10 +927,11 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
   }
 
   for (bool const averaged : {false, true}) {
+    if (averaged && !setOption ("enable_VHF_features_check_box", true)) return false;
     if (!startReception (averaged ? "Q65" : "FT8", averaged ? "Exclude averaged Q65 CQ replies" : "Exclude FT8 CQ replies")) return false;
     if (averaged) window_->ui->actionInclude_averaging->setChecked (true);
     window_->clearDX ();
-    if (averaged) window_->ui->actionInclude_averaging->setVisible (true);
+    if (averaged && !require (window_->averagingEnabled (), "Q65 averaging is unavailable.")) return false;
     selectPolicy (AutoRespondPolicy::First);
     window_->auto_tx_mode (true);
     window_->m_bCallingCQ = true;
@@ -806,13 +955,109 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
                     .arg (window_->m_autoRespondPeriodState.canClaimFirst (period)))) return false;
   }
 
-  if (!startReception ("FT8", "Ignore List preserves an established exchange")) return false;
+  if (!setOption ("enable_VHF_features_check_box", false)
+      || !startReception ("FT8", "Ignore List preserves an established exchange")) return false;
   window_->auto_tx_mode (true);
   window_->ui->actionIgnoreIgnored->setChecked (true);
   ignoreList = "W1AW,";
   record ("K1ABC W1AW R-10");
   if (!require (window_->m_auto && window_->m_ntx == 4,
                 "Automatic station exclusions prevented an established QSO from advancing.")) return false;
+
+  {
+    if (!startReception ("FT8", "FT8 alert muting honors Ignore List and Ignore filters")) return false;
+    auto& config = window_->m_config;
+    auto const had_cq = config.builtin_decode_rules ().enabled ("alert_CQ");
+    auto const had_my_call = config.builtin_decode_rules ().enabled ("alert_MyCall");
+    auto const had_hide_ignored = config.builtin_decode_rules ().enabled ("HideIgnored");
+    auto const had_ignore_ignored = config.builtin_decode_rules ().enabled ("IgnoreIgnored");
+    auto const had_ignore_today = config.builtin_decode_rules ().enabled ("IgnoreToday");
+    auto const had_ignore_b4 = config.builtin_decode_rules ().enabled ("IgnoreB4");
+    auto const tx_log_path = QDir {config.writeable_data_dir ()}.filePath ("wsjtx.log");
+    auto restore = qScopeGuard ([&] {
+      config.set_decode_rule_menu_switch ("alert_CQ", had_cq);
+      config.set_decode_rule_menu_switch ("alert_MyCall", had_my_call);
+      config.set_decode_rule_menu_switch ("HideIgnored", had_hide_ignored);
+      config.set_decode_rule_menu_switch ("IgnoreIgnored", had_ignore_ignored);
+      config.set_decode_rule_menu_switch ("IgnoreToday", had_ignore_today);
+      config.set_decode_rule_menu_switch ("IgnoreB4", had_ignore_b4);
+      QFile::remove (tx_log_path);
+      window_->read_txLog ();
+      play_CQ = false;
+      play_MyCall = false;
+    });
+    if (!require (config.set_decode_rule_menu_switch ("alert_CQ", true)
+                  && config.set_decode_rule_menu_switch ("alert_MyCall", true),
+                  "Could not enable CQ and My Call alerts for FT8 muting test.")) return false;
+    auto const check_ft8_mute = [&] (QString const& payload, bool expected_muted,
+                                     bool expect_cq, bool expect_my_call, bool expect_wanted,
+                                     QString const& label) {
+      play_CQ = false;
+      play_MyCall = false;
+      m_muted = false;
+      record (payload);
+      auto const samples = window_->decodeRuleSamples ();
+      if (!require (!samples.isEmpty (), label + ": missing decode sample.")) return false;
+      auto const preview = window_->previewBuiltinDecodeRules (config.builtin_decode_rules (), samples.first ());
+      auto const cq_name = DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::CQ);
+      auto const my_name = DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::MyCall);
+      return require (m_muted == expected_muted
+                      && play_CQ == expect_cq
+                      && play_MyCall == expect_my_call
+                      && preview.queued_alerts.contains (cq_name) == expect_cq
+                      && preview.queued_alerts.contains (my_name) == expect_my_call
+                      && (preview.immediate_alert == "Wanted") == expect_wanted,
+                      label + QString {" (muted=%1 cq=%2 my=%3 preview_q=%4 preview_imm=%5)"}
+                        .arg (m_muted).arg (play_CQ).arg (play_MyCall)
+                        .arg (preview.queued_alerts.join (',')).arg (preview.immediate_alert));
+    };
+
+    // Ignore List mutes FT8 CQ and Wanted alerts unless bypassed; HideIgnored keeps them muted.
+    ignoreList = "K8WNT,";
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 Ignore List mute")) return false;
+    if (!require (config.set_decode_rule_menu_switch ("HideIgnored", true), "Could not enable HideIgnored.")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 HideIgnored mute")) return false;
+    if (!require (config.set_decode_rule_menu_switch ("HideIgnored", false), "Could not disable HideIgnored.")) return false;
+    window_->ui->cbBypass->setChecked (true);
+    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, "FT8 BP unmutes Ignore List")) return false;
+
+    // IgnoreIgnored mutes FT8 even with BP on, while My Call remains audible per DisplayText policy.
+    if (!require (config.set_decode_rule_menu_switch ("IgnoreIgnored", true), "Could not enable IgnoreIgnored.")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 IgnoreIgnored with BP")) return false;
+    if (!check_ft8_mute ("K1ABC K8WNT -10", true, false, true, false, "FT8 IgnoreIgnored keeps MyCall")) return false;
+    if (!require (config.set_decode_rule_menu_switch ("IgnoreIgnored", false), "Could not disable IgnoreIgnored.")) return false;
+    ignoreList.clear ();
+
+    // IgnoreToday mutes FT8 even with BP on.
+    {
+      QFile log_file {tx_log_path};
+      if (!require (log_file.open (QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate),
+                    "Could not seed wsjtx.log for FT8 IgnoreToday test.")) return false;
+      auto const today = QDateTime::currentDateTimeUtc ().date ().toString ("yyyy-MM-dd");
+      log_file.write ((today + ",00:00:01,K8WNT,FN42,\n").toUtf8 ());
+    }
+    window_->read_txLog ();
+    if (!require (config.set_decode_rule_menu_switch ("IgnoreToday", true), "Could not enable IgnoreToday.")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 IgnoreToday with BP")) return false;
+    if (!require (config.set_decode_rule_menu_switch ("IgnoreToday", false), "Could not disable IgnoreToday.")) return false;
+    QFile::remove (tx_log_path);
+    window_->read_txLog ();
+
+    // IgnoreB4 mutes FT8 only when selecting (pounce or Enable Tx) and BP is off.
+    if (!require (window_->m_logBook.add ("K8WNT", "FN42", "20m", "FT8",
+                                          "<call:5>K8WNT <gridsquare:4>FN42 <band:3>20m <mode:3>FT8"),
+                  "Could not seed worked-before history for FT8 IgnoreB4 test.")) return false;
+    if (!require (config.set_decode_rule_menu_switch ("IgnoreB4", true), "Could not enable IgnoreB4.")) return false;
+    window_->ui->cbBypass->setChecked (false);
+    pounce = false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, "FT8 IgnoreB4 idle")) return false;
+    pounce = true;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 IgnoreB4 pounce")) return false;
+    window_->ui->cbBypass->setChecked (true);
+    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, "FT8 IgnoreB4 bypassed")) return false;
+    pounce = false;
+    window_->ui->cbBypass->setChecked (false);
+  }
 
   auto candidate = [this] (QString const& payload) {
     DecodedText decoded {"120000 -10  0.3 1900 ~  " + payload};

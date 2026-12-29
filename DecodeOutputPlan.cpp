@@ -355,6 +355,14 @@ namespace DecodeOutputPlan
     };
   }
 
+  bool shouldMuteAlerts (SelectionExclusions const& exclusions, bool selecting,
+                         bool bypass, bool ignoreListed)
+  {
+    return exclusions.listed || exclusions.workedRecently
+      || (selecting && exclusions.workedOnBand)
+      || (!bypass && ignoreListed);
+  }
+
   VisibilityFilterDecision decideVisibilityFilter(DecodedText const& message,
                                                   VisibilityFilterContext const& context)
   {
@@ -516,9 +524,8 @@ namespace DecodeOutputPlan
     }
     if (context.mode == "Q65" && !averaged
         && !involvesCall(displayMessage, context.baseCall)) displayRight = false;
-    if ((context.mode == "JT4" || context.mode == "Q65" || context.mode == "JT65")
-        && involvesCall(displayMessage, context.baseCall) && context.includeAveragingVisible
-        && !context.includeAveraging) displayRight = true;
+    if (context.averagingAvailable && !context.includeAveraging
+        && involvesCall(displayMessage, context.baseCall)) displayRight = true;
     // Keep messages involving our base call and current QSO partner in the Rx
     // Frequency pane even when they are outside the passband.
     if ((context.mode == "FT8" || context.mode == "FT4") && context.specOp != SpecOp::FOX

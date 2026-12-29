@@ -35,9 +35,9 @@ class WantedDaysControl;
 // Active Stations' own: a change in either window is made in the other).
 // "Most Recent" lists the newest spot of each transmitting station.  With "Only my call"
 // unchecked a click or Enter on a row selects its station (station_clicked).
-// LiveCQ is asked once a minute, only while the window is shown and the main
-// window is at 50 MHz or higher (it has no spots below). A changed call, and showing the
-// window again, ask at once; a changed band or "Only my call" asks once livecq_min_gap_ms has
+// LiveCQ is asked once a minute, only while the window is open and the main
+// window is at 50 MHz or higher (it has no spots below). Changing callsign or reopening
+// the window asks at once. A changed band or "Only my call" asks once livecq_min_gap_ms has
 // passed since the last request.
 //
 class LiveCQViewWindow final
@@ -96,6 +96,8 @@ public:
   ~LiveCQViewWindow () override;
 
   void change_font (QFont const&);
+  // The workspace controls monitoring because open background tabs receive hide events.
+  void setWorkspaceActive (bool active);
   void set_wanted (HeardByModel::Wanted);
   // The days that count as worked for Only wanted: the chosen ones when "On days" is checked, else
   // none (every QSO counts).
@@ -124,6 +126,8 @@ public:
   // true when the window is shown, false when it is hidden or closed
   Q_SIGNAL void visibility_changed (bool shown);
 
+  void write_settings ();
+
 protected:
   void showEvent (QShowEvent *) override;
   void hideEvent (QHideEvent *) override;
@@ -135,13 +139,12 @@ private:
   void select_station (QModelIndex const&);
   void restore_selection ();
   void read_settings ();
-  void write_settings ();
   void update_status ();
   void fit_width ();            // no wider than the columns need
   void apply_choices ();        // the model follows the boxes
   void fit_row_height ();
   void ask_livecq (Context const&);
-  void stop_asking ();
+  void set_monitoring (bool active);
 
   QSettings * settings_;
   ContextProvider context_;
@@ -183,6 +186,7 @@ private:
   QString livecq_text_;
   QString livecq_count_text_;   // the last "n spots in the reply" text
   qint64 wanted_checked_ms_ {0};
+  bool workspace_managed_ {false};
   QTimer timer_;
   Context last_;
   QElapsedTimer clock_;

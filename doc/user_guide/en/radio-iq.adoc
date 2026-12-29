@@ -1,0 +1,639 @@
+NOTE: *Radio IQ Spectrum is new and still being tested.* It works only
+with a FlexRadio and is off until you turn it on. Everything the
+program does without it is unchanged.
+
+_WSJT-X_ can take its receive audio from the IQ stream of a FlexRadio
+instead of from a sound card, and can show and decode much more of
+that stream than the 5 kHz of audio the main decoder reads. The
+*Radio IQ Spectrum* window shows the stream as a waterfall, and the
+program can decode FT8, JT65 and Q65 signals across it (*Wide decode*),
+and up to three modes, including FT4 and WSPR, in channels that start
+at the working frequency (*Other modes*).
+Transmit audio must go out through Hamlib network audio (the *Transmit
+through Hamlib network audio* box on the *Audio* tab): the *DAX TX
+(FlexRadio DAX)* sound card output does not work with radio IQ. PTT and
+frequency control still go through the radio's CAT connection.
+
+[[RADIO_IQ_SETUP]]
+=== What you need
+
+* A FlexRadio capable of running SmartSDR, selected on the
+*Settings | Radio* tab as *FlexRadio (Receive IQ)*. Radio IQ was tested
+on a FLEX-8600.
+* A _WSJT-X_ build that includes radio IQ streaming. If it does not,
+this option is not shown.
+* *Transmit through Hamlib network audio* checked on the *Settings |
+Audio* tab. The *DAX TX (FlexRadio DAX)* sound card output does not
+work with radio IQ.
+* If SmartSDR is running on the same network, *multiFLEX* must be
+turned on in SmartSDR. Without it _WSJT-X_ cannot connect.
+* multiFLEX allows two operating positions on one radio (SmartSDR 3.0
+and later). SmartSDR and each running copy of _WSJT-X_ that connects to
+the radio count as one position each. SmartSDR with one copy of
+_WSJT-X_ works, and so do two copies of _WSJT-X_ without SmartSDR. A
+third client is refused by the radio: _WSJT-X_ then shows a rig control
+error that ends in "The maximum number of connected clients has been
+reached", and SmartSDR shows the radio as in use.
+* A slice for _WSJT-X_ to use. *FlexRadio (Receive IQ)* needs no slice
+letter: the radio gives every program that connects a slice of its own,
+with its own panadapter, and _WSJT-X_ uses that one. With *Split
+Operation* set to *Rig*, _WSJT-X_ takes a second slice for transmit. It
+never uses a slice that SmartSDR or another program is running, and
+SmartSDR's slices and panadapters are not touched. When _WSJT-X_
+closes, the radio removes its slices again.
+
+NOTE: Do not choose one of the *FlexRadio SmartSDR* entries, including
+the lettered *Slice A* to *Slice H*, for radio IQ. They use a slice that
+already exists. If SmartSDR is running that slice, _WSJT-X_ gets a rig
+control error and no IQ. A new slice starts at 14.100 MHz and _WSJT-X_
+then tunes it to your dial frequency. Up to four slices on the radio
+were in use at once in tests. Panadapter and slice license limits were
+not tested. Two copies of _WSJT-X_ share the radio's one transmitter:
+see _Transmit and the interlock_.
+
+=== Turning it on
+
+. Open *Settings | Radio* and choose *FlexRadio (Receive IQ)*. On the *Audio* tab
+*Receive radio IQ* and *Transmit through Hamlib network audio* are then
+checked and cannot be changed: this radio always receives from its IQ
+stream and transmits through Hamlib network audio, and the *Receive from
+Hamlib network audio* box is cleared. No sound card input or output is
+used, and the *Input* and *Output* choices on the *Audio* tab are not
+used.
+. Click *OK*. _WSJT-X_ opens the connection to the radio. After a later
+change to the radio settings it closes the connection and opens it again,
+which takes several seconds: the radio gives a new connection a slice at
+its defaults, so _WSJT-X_ then sends the stored antennas and the dial it
+had back to the radio and turns *Monitor* on, even if it was off before.
+Transmission is stopped and *Enable Tx* is turned off when the connection
+is closed, and transmission stays held until the antennas and the dial
+have been sent; the status line says _Radio not restored yet; Tx is held_.
+. Choose *View | Radio IQ Spectrum*. The menu item is greyed out
+unless such a radio is chosen.
+
+The audio the main decoder hears comes from the IQ stream, cut at the
+dial frequency, so the Wide Graph, the decoders and everything else
+work as before. That audio is set to a fixed level, followed over
+about 30 seconds but held while _WSJT-X_ transmits, and the *Input
+attenuation* control on the *Audio* tab lowers it from there. A change takes effect at once, without a restart.
+The channels of *Wide decode* and of *Other modes* are set to the same
+fixed level and follow the same control.
+
+If audio stops, the status line says why:
+
+* _Radio IQ: the dial frequency is outside the IQ stream, so there is
+no receive audio_. The radio's IQ center does not cover the dial. See
+<<RADIO_IQ_CENTER,What moves the IQ center>>.
+* _Radio IQ: the stream has no usable time stamps, so receive periods
+cannot be aligned_.
+* _Radio IQ: the stream stopped_, with the reason in brackets. Choosing
+another IQ stream rate opens it again.
+* _Radio IQ: no data from the radio_, with the time it has been silent
+(see <<RADIO_IQ_NOTES,Notes>>).
+
+If the radio closes the connection to _WSJT-X_, the status line says
+_Connection to the radio lost (reason); reconnecting_, any transmission
+stops, and _WSJT-X_ opens the connection again and restores the
+antennas and the dial as after a change of the radio settings, and turns
+*Monitor* on again if it was on. Transmission stays held until they are
+restored. The same restore follows when _WSJT-X_ closes the connection
+and opens it again to recover from another error, and after *Test CAT*,
+whether you then press *OK* or *Cancel*. If you choose another band,
+frequency or mode while the restore is under way, that one is used. If the
+radio stays away so long that _WSJT-X_ gives up and reports a rig
+failure, *Retry* restores the same things once the radio answers.
+
+[[RADIO_IQ_WINDOW]]
+=== The window
+
+The window opens beside the Wide Graph. Its size, position, whether it
+was open and all the settings below are remembered. The window is
+meant to stay open while you work; it needs at least 500 pixels of
+height.
+
+image::radio-iq-window.png[align="center",alt="Radio IQ Spectrum window"]
+
+A readout in the window shows the dial frequency in MHz; the IQ center
+is in the box beside the *IQ* rate box.
+
+.Controls
+[width="100%",cols="2,6",options="header"]
+|===
+|Control |What it does
+|IQ rate |Rate of the radio's IQ stream: 24, 48 or 96 kHz (default 96).
+See <<RADIO_IQ_RATE,IQ stream rate>>.
+|IQ center |Where the radio's IQ stream is centered, in MHz; it shows the
+center in use. Enter a frequency and press *Enter* to hold the center
+there; *Enter* on the value it shows holds that center, and *0*, or a
+blank box and *Enter*, makes it follow the dial again. The wheel does
+nothing over it; its arrows step 1 kHz. See
+<<RADIO_IQ_CENTER_SET,Setting the IQ center>>.
+|Span |Width of the display, from 80 kHz down to 5 kHz at 96 kHz (40 kHz
+at 48 kHz, 20 kHz at 24 kHz). *Ctrl+wheel* over the display also zooms.
+|Resolution |Frequency resolution of the display:
+*FT8 / FT4* (5.9 Hz bins), *JT65 / Q65* (2.9 Hz) or *Carrier / CW*
+(0.5 Hz). The finest setting shows weak steady carriers but refreshes
+only every 2 seconds; the coarser settings suit signals whose tone
+changes quickly.
+|Antenna |Receive antenna of the slice: *ANT1*, *ANT2*, *RX A*,
+*XVTR A*, *RX B* or *XVTR B*. See <<RADIO_IQ_ANTENNA,Antenna for each band>>.
+|Tx |Transmit antenna of the slice: *ANT1*, *ANT2*, *XVTR A* or *XVTR B*. It is
+independent of the receive antenna and shows the port the radio reports (your
+choice for the band until the radio has reported one). See
+<<RADIO_IQ_TX_ANTENNA,Transmit antenna>>.
+|Palette |*Blue - red*, *Hot*, *Gray* or *Green*.
+|Zero |Level shown as the bottom color of the palette. Ignored while
+*Auto zero* is checked.
+|Auto zero |The bottom color follows the noise floor of the newest row.
+|Range |Sensitivity: the number of dB from the bottom color to the top
+one. A smaller range is more sensitive.
+|Calls |Marks decoded stations on the waterfall. See
+<<RADIO_IQ_LABELS,Call labels>>.
+|Wide decode |Decodes the displayed span, as far as the stream and the
+channel limit reach. See
+<<RADIO_IQ_WIDE,Wide decode>>.
+|... ch |The most channels Wide decode may use (1 to 27 at 96 kHz, 13 at
+48 kHz, 7 at 24 kHz; default 24). At a lower stream rate the box shows
+the smaller limit for that rate. Your number is kept and comes back when
+the rate goes up again.
+|===
+
+Green and red bars mark your Rx and Tx audio frequencies. They have
+the same widths as the bars in the Wide Graph, for the current mode.
+The audio range of 200 to 5000 Hz above the dial is drawn with a light
+fill and dashed edges. While *Wide decode* is running, the part of the
+display that no decoder reads is darkened.
+
+[[RADIO_IQ_RATE]]
+=== IQ stream rate
+
+The IQ stream is the largest share of the radio's network traffic: about
+6.8 Mbit/s at 96 kHz, 3.4 at 48 kHz and 1.7 at 24 kHz. On a slow or shared
+link to the radio, the radio's replies, including the ones that key the
+transmitter, wait behind the stream, and the first transmission after a
+pause can start late. If that occurs you may lower the rate.
+
+Changing the rate restarts the IQ stream, but not while transmitting.
+The spans and the channel limit shown follow the rate chosen, and Wide
+decode plans for the rate the stream is running at. If the stream cannot
+be opened at the new rate, it is opened again at the rate it had, and the
+status line says so. A saved rate whose stream cannot be opened at
+start-up is replaced by 96 kHz for that session, and the status line says
+so. A lower rate also carries
+a narrower part of the band: the usable width is 0.42 of the rate on each
+side of the IQ center (the filter edge of the radio rolls off beyond
+that).
+
+=== Mouse
+
+The mouse works as in the Wide Graph.
+
+[width="100%",cols="3,6",options="header"]
+|===
+|Action |Result
+|Left click |Sets the Rx frequency.
+|Shift+click or right click |Sets the Tx frequency.
+|Ctrl+click |Sets both.
+|Double click on empty waterfall |Decodes again.
+|Right double click |Sets Rx and Tx first, then decodes again.
+|Wheel over the display or the frequency axis |Moves the dial by about an
+eighth of the displayed span per step (rounded to 250, 500, 1000, 2500,
+5000 or 10000 Hz), at most one step in 350 ms.
+|Ctrl+wheel |Zooms: changes the span.
+|===
+
+When the dial is in a band, the wheel does not take it out of that band.
+*Enable Tx* is switched off when the wheel moves the dial.
+
+A click from 200 to 5000 Hz above the dial changes only the audio
+frequencies. A click outside that range moves the dial, so that the
+frequency you clicked lands at 1500 Hz, but only after the double click
+interval has passed without a second click, and, with the dial in a band,
+only if it stays in that band. When the dial moves, *Enable Tx* is switched off, so
+that the next transmission does not go out on the new frequency
+unasked. Clicks on the controls, the lists below the display and the
+divider do nothing. Clicking a call label means the frequency of that
+signal; double clicking it sets up a reply to that station, see
+<<RADIO_IQ_LABELS,Call labels>>.
+
+The wheel does nothing over the controls or the lists below the
+display. The divider above the lists can be dragged.
+
+[[RADIO_IQ_ANTENNA]]
+=== Antenna for each band
+
+Some radios switch to a band's own antenna when the band changes,
+which can leave the IQ slice on a port that hears nothing. The window
+therefore remembers the antenna you chose for each band and applies it
+again when the band changes. The box offers six ports: ANT1, ANT2,
+*RX A*, *XVTR A*, *RX B* and *XVTR B*. *RX B* and *XVTR B* need a
+Hamlib whose Flex backend knows them; an older one refuses them.
+
+* Until you choose an antenna in the window, _WSJT-X_ sends nothing
+and the radio keeps its own choice. The box shows *ANT1* until then.
+* Once you have chosen one, the stored antenna of each band is sent
+whenever the program sees a change of band. A band with nothing stored
+keeps the antenna in use.
+* The program checks for a band change every half second. For up to
+half a second after the change the slice can still be on the antenna
+the radio recalled.
+
+When the rig is reopened, after a change of the radio settings or a
+lost connection, the antennas you chose are sent again by the same
+rules. The antenna is not sent when radio IQ is switched on during a
+session; in hand tests on a FLEX-8600 the slice kept the stored antenna
+then.
+
+[[RADIO_IQ_TX_ANTENNA]]
+=== Transmit antenna
+
+The transmit antenna is chosen in the *Tx* box, apart from the receive
+antenna: choosing or restoring a receive antenna never changes it. The
+box offers *ANT1*, *ANT2*, *XVTR A* and *XVTR B* and shows the port the
+radio reports for the slice (your choice for the band until the radio has
+reported one).
+
+* A transmit antenna is sent only for a choice you made in the box: when you
+choose it, when you return to that band, and once more if the radio then
+reports another port for the band. Nothing is sent during a transmission or a
+rig tune; the stored port is sent afterwards. A band with no stored choice
+sends nothing.
+* Inside a band, *Enable Tx*, *Tune* and the other ways of transmitting
+are held until the radio reports the port you chose or confirmed for
+that band. The box is outlined and the status bar says why: no antenna
+chosen yet (pick one, or pick the one shown to confirm it), the radio
+reports a different one (the stored one is sent once more), or the radio has
+not reported its transmit antenna yet. The outline shows briefly after
+every band change, until the radio reports the stored port. If the radio
+keeps reporting another port, choose the port in the box again.
+* On a band with no chosen antenna, an armed *Enable Tx*, a checked *Tune* and a
+waiting rig tune are switched off, so they do not start when you choose an
+antenna; a transmission or tune already running is not stopped. On a band
+whose antenna you have chosen, *Enable Tx* and *Tune* are only held and
+continue when the radio reports the port; a waiting rig tune is dropped.
+* WSPR and FST4W band hopping: hopping onto a band with no chosen transmit
+antenna (an Rx-only row too) switches *Enable Tx* off for the rest of the run,
+also after hopping back to a band with one. Choose a transmit antenna for
+every band in the hopping list.
+* The hold applies only while radio IQ is the receive source and the dial
+is inside a band of the band list.
+* The transmit antenna is not changed during a transmission.
+
+[[RADIO_IQ_CENTER]]
+=== What moves the IQ center
+
+The *IQ center* is the radio's panadapter center, the middle of the
+IQ stream. It is shown in the *IQ center* box. The stream carries 0.42 of the
+IQ rate on each side of it that _WSJT-X_ can use: about 40 kHz (80 kHz
+in all) at 96 kHz, 20 kHz at 48 kHz and 10 kHz at 24 kHz.
+
+What moves the center when you have not set it (see
+<<RADIO_IQ_CENTER_SET,Setting the IQ center>>):
+
+* a band or mode change that retunes the radio;
+* a double click on a label or a row in the IQ window (see below);
+* the wheel in the IQ window;
+* a frequency typed or stepped in _WSJT-X_;
+* a click in the IQ window outside 200 to 5000 Hz above the dial, which
+moves the dial;
+* frequency calibration and Doppler tracking.
+
+If the center no longer covers the dial, _WSJT-X_ asks the radio again
+to tune to the dial, up to four times, at least 4 seconds apart. The
+count starts over when the dial is covered again. If it does not
+help, there is no receive audio and the status line says so.
+
+Moving the center by itself does not restart the decoder channels,
+because the channels are planned in radio frequency (a channel of an
+Other modes row that was moved to fit the stream keeps its place only
+while it still fits). A channel is
+replanned only when the stream no longer carries it, when it newly
+carries part of the view the plan left out, or when you change the
+channel limit.
+
+[[RADIO_IQ_CENTER_SET]]
+=== Setting the IQ center
+
+By default the radio puts the IQ center on the dial each time the dial
+moves. To cover more of the band on one side of the dial, for example the
+WSPR frequencies below an FT8 dial, set the center yourself in the
+*IQ center* box. Type a frequency in MHz and press *Enter*. The radio keeps the
+center there while the dial moves about inside the stream.
+
+* *Range.* The dial and the main decoder's channel (up to 6 kHz above
+the dial) must stay inside the stream. At 48 kHz the dial may be up to
+20.2 kHz below the center or 14.2 kHz above it; at 96 kHz about 40 kHz below
+or 34 kHz above; at 24 kHz about 10.2 kHz below or 4.2 kHz above. A frequency
+outside that range is brought to the nearest allowed one, and the status bar
+says so.
+* *Dial moves out of range.* When the dial moves so that the held center no
+longer covers it, the center goes to the dial, and that becomes the center
+kept for the band. This includes a frequency outside every band, as when
+calibrating on a standard-frequency station; there is no band to keep such a
+center for, so it is held only until the dial leaves it.
+* *Bands.* Each band keeps its own center. It is stored as soon as it is set,
+or taken over by the dial, and restored when you return to the band, also after
+_WSJT-X_ has been restarted. If the held center does not cover the dial the band
+comes back to, the center goes to the dial and replaces the old value.
+* *Follow the dial.* Enter *0*, or clear the box and press *Enter*, to have the
+center follow the dial again.
+
+Setting the center needs the *FlexRadio (Receive IQ)* radio and a Hamlib that
+has the `iq_center` setting; with any other Hamlib the radio ignores it and
+the center follows the dial. The decoder channels are not restarted when the
+center moves, as described above.
+
+[[RADIO_IQ_WIDE]]
+=== Wide decode
+
+Check *Wide decode* to decode FT8, JT65 and Q65 over as much of the
+displayed span as the channel limit and the stream allow, not only the
+5 kHz that the main decoder reads. The mode is the one the main window
+is in. In any other mode the box is unavailable, and its tooltip says
+that Wide decode needs radio IQ and FT8, JT65 or Q65.
+
+How it works:
+
+* The stream is cut into channels placed 3 kHz apart. Each channel
+holds about 4.6 kHz of audio sampled at 12 kHz.
+* Every channel of every period is decoded by its own decoder process.
+Results of overlapping channels are merged into one line.
+* Wide decode runs only while the IQ window is visible. It stops within
+a couple of seconds after you hide the window, and the memory it holds
+is freed.
+* The channel limit (default 24, at most 27 at 96 kHz) and the usable part of the
+stream set the width. When the limit is too small for the span, the
+channels at the high end are left out.
+
+Wide decode does not repeat the main decoder's work. A channel whose
+band lies wholly inside the range the main decoder reads is not
+decoded by Wide decode, and Wide decode does not list decodes inside
+that range as *(Wide decode)* lines; the main decoder lists those as
+usual. That range is
+the one the main decoder really reads in the current mode: narrower
+for FT8 Hound, for JT65 and Q65 single decode, and, with VHF features
+on, for JT65 with an Ftol below 1000. With *Wide decode* running, a
+signal between those narrow ranges and the Wide Graph's range is listed
+as a *(Wide decode)* line. Without it, neither decoder reads that part.
+
+TIP: Wide decode starts one decoder process per channel every period, so
+it is the heaviest part of radio IQ. If the computer is short of
+processor time, for example when it is busy with other work, and you work
+only one frequency, uncheck *Wide decode*. The main decoder is
+not affected, and the rows of *Other modes* keep running and have more
+processor time. You lose only the decodes outside the range that the
+main decoder reads.
+
+NOTE: The processor load of 24 Wide decode channels and of the other
+modes may be significant. If the decoders cannot keep up, a Wide decode
+period that is replaced by a newer one before it was decoded is skipped;
+the status line then says _Wide decode could not keep up: a period was
+skipped_, at most once a minute. When decoders fail it says how many of
+them did, also at most once a minute. On Windows the Wide decode processes
+run below normal priority. If the stream reader falls about ten seconds
+behind, the decoder channels start over, and the periods under way are
+lost.
+
+Where the results appear:
+
+* In *Band Activity*, one line per decode, ending with *(Wide decode)*.
+Only decodes in the mode the main window is in, and outside the
+frequency range the main decoder reads, appear there. The frequency
+column is the offset from the dial and can be negative or above 5000.
+* As call labels on the IQ waterfall.
+* Not in *ALL.TXT*, not sent to PSK Reporter or UDP clients, and the
+ignore list, worked-before colors and CQ-only filter do not apply.
+* Double clicking such a line in Band Activity does nothing. Use its
+label in the IQ window.
+
+Decodes that look like noise are dropped: a-priori decodes of FT8,
+unresolved hashed calls and one-word texts. JT65 decodes flagged as
+low quality or a-priori are dropped too. Q65 a-priori decodes are not
+filtered. Decodes more than 100 kHz from the dial, decodes in a mode
+other than the current one, and decodes of a period that began before a
+band change are dropped.
+
+JT65 always runs with the VHF decoding profile and the deep search;
+Q65 runs with the VHF profile when VHF features are enabled (in the
+Other modes rows always). Neither follows the depth of the *Decode*
+menu. SNR figures of Wide
+decode lines come from that profile and are not comparable with those
+of the main decoder. For FT8 and Q65 the decoder runs with its default
+own call, which its a-priori passes use; a Wide decode line that contains
+K1ABC can be an a-priori product.
+
+[[RADIO_IQ_SLOTS]]
+=== Other modes
+
+The *Other modes* box, which appears below the IQ waterfall and above
+the IQ decodes lists, decodes up to three more modes at once, with or
+without Wide decode. Each of the three rows has:
+
+* the mode: *None*, *FT8*, *FT4*, *JT65*, *Q65* or *WSPR*;
+* the submode (JT65 A to C, Q65 A to E, A to C at 15 s, A to D at 30 s
+and A to F at 120 s);
+* the period in seconds (Q65 only; 15, 30, 60, 120 or 300);
+* the number of channels, 1 to 8 (not for WSPR). The channels are
+3 kHz apart and start at the mode's working frequency on the current
+band, taken from the *Frequencies* table, and go upward (a channel
+at the edge of the stream may be moved, see below);
+* a status text that shows the frequency decoded and, when there are
+any, the number dropped. A period is dropped once for each channel, so
+a row with four channels shows 4 when one period is lost (3 when one
+channel is left out). The number failed counts the decoders that could
+not start, stopped with an error or were ended because they took too
+long; what such a decoder printed is not used.
+
+A WSPR row uses one channel and searches 1500 +/- 110 Hz of it.
+
+The box labelled *s late at most* (15 to 300 s, default 45) sets how
+long a period may wait for a decoder after it ended. A period still
+waiting after that is dropped and counted in the row's status text.
+The *Reset counts* button sets the counts of all three rows back to
+zero; the lists of results are not touched. The counts also start again
+from zero when the band changes and when _WSJT-X_ is restarted.
+Decoder processes run a few at a time (at most a quarter of the
+processor cores, between one and four).
+
+Results of the rows appear in a list under the spectrum: UTC, mode,
+dB, DT, frequency and message. WSPR spots are listed in a list of
+their own, so that the spots, which arrive every 2 minutes, are not
+pushed out by the faster modes. The signals are also marked on the
+waterfall as call labels.
+
+A channel that would reach past the edge of what the IQ stream carries is
+moved toward the center, by up to 2.6 kHz, so that it fits, and the status
+text says how far. It then decodes the part of the band that the stream
+carries, which can start up to 2.4 kHz below the working frequency; a
+signal there is listed with audio frequency 0. A moved channel keeps its
+place while it still fits, so a small move of the IQ center does not
+restart it. A channel that would need more is left out. The WSPR row is not
+moved. If the status text says that the slot is outside what the IQ stream
+carries, or that there is no working frequency on this band, move the IQ
+center or the dial, or choose a higher IQ rate.
+
+[[RADIO_IQ_LABELS]]
+=== Call labels
+
+With *Calls* checked, the decoded stations of FT8, FT4, JT65, Q65 and
+WSPR are marked on the waterfall, in up to six rows, using the same
+rules as the Wide Graph. A label stays for at least 35 seconds. Labels
+are cleared when the band changes. *Wide decode* labels of one mode
+are cleared when the mode changes.
+
+The color of a label shows who the station is calling:
+
+[width="100%",cols="1,6",options="header"]
+|===
+|Color |Meaning
+|Red |The message is addressed to your callsign.
+|Yellow |Your own callsign: your own transmission was decoded.
+|Green |A station calling CQ. WSPR spots are labelled like CQs,
+except your own, which are yellow.
+|Light grey |Any other station, for example one working someone else.
+|===
+
+A double click on a label never moves the dial out of the band in use.
+If it would, nothing is changed and the status line says so.
+
+A single click on a label from 200 to 5000 Hz above the dial sets Rx to
+that signal. A single click on a label elsewhere does nothing; it is for a
+double click, which does more and depends on where the label came from.
+
+[width="100%",cols="3,6",options="header"]
+|===
+|Double click on |Result
+|A label of an other-modes row (FT8, FT4, JT65 or Q65) |The main decoder takes up that
+signal's mode, submode, period and frequency, then sets the DX call,
+grid and the standard messages. Rx is placed on the signal, and Tx
+too unless *Hold Tx Freq* is checked (Shift or Ctrl takes Tx anyway).
+|A row of the other-modes list (FT8, FT4, JT65 or Q65) |The same as a double
+click on its label.
+|A label or row of WSPR |Nothing.
+|A label of a Wide decode line in the mode of the main window |If the signal is outside the
+range the main decoder reads, moves the dial just far enough to bring it
+about 100 Hz inside the nearer edge of that range. Places Rx and Tx on
+the signal and sets the DX call, grid and the standard messages as for a
+main decoder label. In Fox mode, and in Hound mode outside the :00 and
+:30 periods, nothing is moved.
+|A label of a Wide decode line of another mode |Ignored.
+|===
+
+For a signal of an other-modes row that is in the range the main
+decoder reads above the slot's working frequency, the dial goes to that
+working frequency, as if the mode had been chosen on its own. A signal
+further up (for example in a higher channel of a row) is reached by
+moving the dial up in steps of 3 kHz from the working frequency, as few
+as bring it into that range. When no such step does, the dial moves just
+far enough, as for a Wide decode label. If the range the decoder reads
+in the new mode is empty (for example a Wide Graph start above its top), the mode is switched,
+nothing else happens, and the status line says that the signal is
+outside the audio range the decoder reads. If the radio is still
+changing mode after 5 seconds, Rx and Tx are not placed, and the
+status line says so.
+
+A double click in the IQ window never turns *Enable Tx* on, and switches
+it off when it moves the dial. This includes labels of the main decoder.
+
+[[RADIO_IQ_TX]]
+=== Transmit and the interlock
+
+The radio has one transmitter. When it refuses to transmit, _WSJT-X_
+keeps the rig open, does not send a PTT-off for a transmission that
+never began, and shows one of two messages on the status line for
+8 seconds:
+
+* _The radio refused to transmit: its interlock is preventing
+transmission_, for example when Tx is inhibited on the band.
+* _The radio refused to transmit: another client may be transmitting_.
+This is the usual cause when two copies of _WSJT-X_ share the radio and
+one of them tries to transmit while the other is transmitting. The radio
+does not say why it refused, so the message says "may".
+
+Any error status from the radio counts as a refusal. A lost connection,
+or a command that gets no answer, does not: it fails the rig as before.
+
+_WSJT-X_ then stops transmitting as it does for any fault: Tune,
+*Enable Tx*, a JTTY message and the period under way end, and band
+hopping, *Wait and Call* and the automatic transmission of the WSPR and
+FST4W beacon are turned off. Turn *Enable Tx* on again when the radio
+allows it, to transmit in a later period. Other rigs are unchanged.
+
+A PTT-off that the radio refuses does not fail the rig either when
+_WSJT-X_ is not transmitting. _WSJT-X_ sends one each time it opens the
+connection to the radio, so it can meet this when Tx is inhibited or
+another copy is transmitting: the status line then says _The radio's Tx
+is inhibited: its interlock is preventing transmission_ or _The radio
+refused PTT off: another client may be transmitting_, and nothing else
+changes, because nothing is keyed. A PTT-off that the radio refuses
+while _WSJT-X_ is transmitting still fails the rig, because the
+transmitter would stay on.
+
+The interlock message is recognized from the radio's text. The program
+counts the lines containing _Interlock_ that the radio library logs
+while the key-down or the PTT-off is sent, and also looks at the error
+text from the recent message history. Both are shared by everything in
+the process, so the choice of message is not exact: a message that
+arrives after the reply is missed, and an interlock message from another
+thread at that moment can be taken for an interlock refusal (a
+key-down is then reported as refused instead of failing the rig). A
+PTT-off after _WSJT-X_'s own key-down never relies on it: it always
+fails the rig if the radio refuses it.
+
+[[RADIO_IQ_NOTES]]
+=== Notes
+
+* JTTY does not receive from radio IQ; use another receive source for it.
+The status line says so when JTTY and radio IQ come
+together, and the JTTY window shows _No Rx (radio IQ)_.
+* When the radio's IQ data stops arriving for 5 seconds while the radio
+is still connected, the status line says so, again every 30 seconds, and
+once more when the data returns. During a transmission it says nothing.
+* Transmit audio goes out through Hamlib network audio, with its
+transmit box on the *Audio* tab checked. *DAX TX (FlexRadio DAX)* does
+not work with radio IQ. Transmitting through Hamlib network audio
+together with radio IQ was tested on the air.
+* At start-up, folders of earlier runs in the temporary folder whose name
+begins _wsjtx_iq_channels_ or _wsjtx_iq_hunt_ and that were last changed
+more than 24 hours ago are removed.
+* When the stream counts lost samples, the status line says _Radio IQ: N ms
+of the stream were lost; the periods under way may be incomplete_, at most
+every 2 seconds. The radio's packet counter has 4 bits, so a loss of
+exactly 16 packets, or of a multiple of 16, is not counted and not
+reported.
+* Neighboring channels overlap by 1.6 kHz. A signal in the overlap is
+decoded by both channels. *Wide decode* lists the copy with the better
+signal to noise ratio; *Other modes* lists the first copy found.
+That overlap is narrower than the widest Q65 submodes, so such a signal
+can fall across the seam between two channels and be missed.
+* A period of 300 s holds about 170 MB of audio with 24 channels.
+* A decode whose call is sent only as a hash is dropped by Wide decode
+and in a WSPR slot, because the hash tables do not carry from one period
+to the next. The other slots show such a message with `<...>` in place of
+the call when it has one hashed call, a callsign and at least one more
+word. A message with two hashed calls (an EU VHF contest message) or with
+no other word (the first reply of a station with a nonstandard call) is
+dropped. A double click on a shown row still switches the slot's mode and
+dial, but sets no DX call when the sender is the hashed one.
+* JT65 and Q65 single decode look only near Rx, and FT8 Hound without
+*Rx All* reads only up to 1000 Hz, so with *Wide decode* off the band
+between those ranges and the Wide Graph's range is decoded by neither.
+* The *Update Hamlib* and *Revert Update* buttons of the Radio settings
+are disabled in builds with Hamlib streaming, which includes radio IQ,
+because a replacement Hamlib would lack the stream calls.
+
+[[RADIO_IQ_LIMITS]]
+=== Known limits
+
+* Radio IQ was tested on one FlexRadio (a FLEX-8600). FT8 and JT65A
+were decoded live; Q65 was tried on recorded files only.
+* Radio IQ has not been tested with a transverter, whether set up in
+SmartSDR or with an offset in _WSJT-X_. The frequencies of the IQ window
+and of the dial may not agree.
+
+=== Reporting a problem
+
+Please say which FlexRadio and SmartSDR version you use, which slice
+letter the radio gave _WSJT-X_ and which mode, and what the window's readout, the status line
+and the status text of the other-modes row said. See also
+<<SUPPORT,Support>> for how to reach the developers.

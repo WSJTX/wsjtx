@@ -69,7 +69,7 @@ OperatingBand::Context MainWindow::operatingBandContext () const
       context.starting = programStart;
       context.bandHopping = ui->pbBandHopping->isChecked ();
       context.waitAndCall = ui->DX_Call_Button->isChecked ();
-      context.callingFrequency = ui->cbCQTx->isEnabled () && ui->cbCQTx->isVisible () && ui->cbCQTx->isChecked ();
+      context.callingFrequency = cqTxFrequencyActive ();
       context.rememberTxPower = m_config.pwrBandTxMemory ();
       context.eraseActivity = m_config.erase_BandActivity ();
       context.preserveActivity = not_erase;
@@ -147,8 +147,9 @@ void MainWindow::applyOperatingBandPlan (OperatingBand::Plan const& plan,
   // m_callers) and no per-band count, as for Ctrl+Shift+R.
   if (plan.rxBandChanged && context.mode == "Q65" && m_ActiveStationsWidget
       && m_specOp != SpecOp::Q65_PILEUP) displayQ65ActiveStations ();
-  if (plan.nominalChanged && m_astroWidget)
-    m_astroWidget->nominal_frequency (state.frequency.rx, state.frequency.tx);
+  if (plan.nominalChanged && astroDataEnabled ())
+    m_astroController.nominal_frequency (state.frequency.rx, state.frequency.tx,
+                                         QApplication::keyboardModifiers ().testFlag (Qt::ControlModifier));
   if (plan.reporting)
     {
       auto const deadline = *plan.reporting;
@@ -198,15 +199,12 @@ void MainWindow::applyOperatingBandPlan (OperatingBand::Plan const& plan,
   if (!current ()) return;
   if (plan.refreshWidegraph) m_wideGraph->setRxBand (state.band);
   if (plan.bandChanged) m_band_changed = true;
-  if (plan.setSkedFrequency && m_astroWidget)
-    {
-      m_astroWidget->setSkedFreq (state.dial * 0.000001);
-      m_skedFreq = state.dial * 0.000001;
-    }
+  if (plan.setSkedFrequency && astroDataEnabled ())
+    m_astroController.set_sked_frequency (state.dial * 0.000001);
   if (plan.eraseActivity)
     {
-      ui->decodedTextBrowser->erase ();
-      ui->decodedTextBrowser2->erase ();
+      bandActivityDisplay ()->erase ();
+      rxFrequencyDisplay ()->erase ();
     }
   if (plan.mskRestore)
     {
@@ -301,7 +299,13 @@ bool MainWindow::completeModeFrequencyChange (ModeEntry::Operation const& operat
       else if (!calibration_start)
         {
           Frequency frequency;
-          if (workingFrequencyAt (m_config.frequencies ()->best_working_frequency (m_operatingFrequency.rx ()), frequency)) target = frequency;
+          // a new connection starts on a dial of the radio's: the band is the one to be restored
+          auto const reference = m_resumeMonitorAfterRig && m_resumeDial ? m_resumeDial
+            : OperatingBand::modeRetuneReference (
+                m_operatingFrequency.rx (), m_operatingFrequency.remembered (), m_iq_audio, m_config.rig_ranges_pending ());
+          if (workingFrequencyAt (m_config.frequencies ()->best_working_frequency (reference), frequency)) target = frequency;
+          // a restore still waiting for the radio sends this dial, whatever becomes of the request below
+          if (target && m_resumeMonitorAfterRig) m_resumeDial = *target;
         }
       auto const state = m_operatingFrequency.snapshot ();
       // The rig's ranges arrive with its first online update, which can follow
@@ -316,6 +320,7 @@ bool MainWindow::completeModeFrequencyChange (ModeEntry::Operation const& operat
             {
               auto const origin = request.userInitiated ? FrequencyRequestOrigin::User : FrequencyRequestOrigin::Automatic;
               accepted = tryRequestNominalFrequencyChange (*target, origin, true);
+              if (m_resumeMonitorAfterRig) m_resumeDial = *target;
             }
         }
     }

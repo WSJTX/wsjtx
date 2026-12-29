@@ -16,6 +16,7 @@ class OperatingBandApplicationTestController final : public QObject
 {
 public:
   OperatingBandApplicationTestController (MainWindow *, DecoderBackend *, QObject * parent = nullptr);
+  static void stopFixtures ();
   static QString prepareSettings (QSettings *);
   void begin ();
   bool succeeded () const {return succeeded_;}
@@ -24,7 +25,12 @@ private:
   void prepare ();
   bool run ();
   bool startupRxOffset ();
+  bool echoReady () const;
+  bool echoMeasurements ();
   bool echoTune ();
+  bool tuneAndSettings ();
+  bool spectrumGraphs ();
+  bool dopplerTracking ();
   void startTransverterStartup ();
   void sampleTransverterStartup ();
   void pollTransverterStartup ();
@@ -33,6 +39,7 @@ private:
   bool callRosterReception ();
   bool filtering ();
   bool dialFrequencyControls ();
+  bool radioIqDial ();
   bool queuedDialSteps ();
   bool editorRequests ();
   bool rendering ();
@@ -45,6 +52,7 @@ private:
   bool reporting ();
   bool rigFailureConfigurationsMenu ();
   bool setFrequency (Radio::Frequency, bool band_selection = false);
+  bool waitForFrequency (std::function<bool()> const&, QString const&);
   bool waitUntil (std::function<bool()> const&, QString const&);
   bool enter (QString const&, Radio::Frequency);
   bool require (bool, QString const&);

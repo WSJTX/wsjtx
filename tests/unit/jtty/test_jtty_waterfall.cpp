@@ -34,6 +34,8 @@ public:
     setDiskUTC (-1);
     setDataFromDisk (false);
     setTol (100);
+    // A native desktop can cap the plot width and put test signals off screen.
+    setAttribute (Qt::WA_DontShowOnScreen);
     resize (700, 350);
     show ();
     QCoreApplication::processEvents ();
@@ -147,6 +149,32 @@ private slots:
     QVERIFY (plotter.isOnCallLabel (position));
     plotter.doubleClickAt (position);
     QCOMPARE (again.size (), 0);
+  }
+
+  void autoBinsMoveCallTargetsWithoutMovingAudioRows ()
+  {
+    TestablePlotter plotter;
+    plotter.setBinsPerPixel (4);
+    plotter.setAutoBins (plotter.Fmax (), 1000);
+    plotter.setCallLabels ({label ("K1ABC", 1000)});
+    plotter.push ({12, 0, 6912, 180000, false});
+    auto const original = plotter.callLabelRect ("K1ABC");
+    QVERIFY (!original.isNull ());
+    plotter.resize (350, 350);
+    QCOMPARE (plotter.binsPerPixel (), 8);
+    plotter.push ({12, 6912, 13824, 180576, false});
+    auto const moved = plotter.callLabelRect ("K1ABC");
+    QVERIFY (!moved.isNull () && !moved.intersects (original));
+    QSignalSpy clicked (&plotter, &CPlotter::callClicked);
+    plotter.releaseAt (moved.center ());
+    QCOMPARE (clicked.size (), 1);
+    QCOMPARE (clicked[0][1].toInt (), 1000);
+    QSignalSpy selected (&plotter, &CPlotter::jttyDecodeAgainAtSample);
+    plotter.clickRow (1);
+    QCOMPARE (selected.size (), 1);
+    QCOMPARE (selected[0][1].toLongLong (), 6912);
+    plotter.resize (700, 350);
+    QCOMPARE (plotter.callLabelRect ("K1ABC"), original);
   }
 
   void theStripBetweenLabelsIsNotACoveredArea ()
@@ -334,6 +362,39 @@ private slots:
       QCOMPARE (line.size (), 2);
       QCOMPARE (decode.size (), 2);
     }
+  }
+
+  void onlyCompleteCallRowsAboveTheSpectrumAreClickable ()
+  {
+    TestablePlotter plotter;
+    plotter.setMode ("FT8");
+    plotter.setCallsEnabled (true);
+    plotter.setBinsPerPixel (3);
+    plotter.resize (700, 200);
+    plotter.SetPercent2DScreen (30);
+    auto first = label ("K1ABC", 500);
+    first.line = "103045 -10  0.3  500 ~  CQ K1ABC FN42";
+    plotter.setCallLabels ({first, label ("W1AW", 500)});
+    QCOMPARE (plotter.shownCallLabels ().size (), 2);
+
+    // Only 20 px remain between the scale and the spectrum.
+    plotter.SetPercent2DScreen (75);
+    QCOMPARE (plotter.shownCallLabels (), (QStringList {"K1ABC"}));
+    auto const position = plotter.callLabelRect ("K1ABC").center ();
+    QSignalSpy clicked (&plotter, &CPlotter::callClicked);
+    QSignalSpy line (&plotter, &CPlotter::callDoubleClicked);
+    plotter.releaseAt (position);
+    plotter.doubleClickAt (position);
+    QCOMPARE (clicked.size (), 1);
+    QCOMPARE (line.size (), 1);
+
+    plotter.SetPercent2DScreen (100);
+    QVERIFY (plotter.shownCallLabels ().isEmpty ());
+    QVERIFY (!plotter.isOnCallLabel (position));
+    plotter.releaseAt (position);
+    plotter.doubleClickAt (position);
+    QCOMPARE (clicked.size (), 1);
+    QCOMPARE (line.size (), 1);
   }
 
   void withTheBoxOffADoubleClickIsTheOldOne ()

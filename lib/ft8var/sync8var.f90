@@ -3,7 +3,7 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
 
   use iso_fortran_env, only: int64
 !$ use omp_lib, only: omp_get_thread_num
-  use ft8_mtd_residual, only: mtd_coarse_snapshot,mtd_coarse_team_size
+  use ft8_mtd_residual, only: mtd_coarse_snapshot,mtd_coarse_team_size,mtd_max_candidates
   use ft8_coarse_cache, only: coarse_cache_lookup,coarse_cache_store
   use ft8_coarse_sync, only: cooperative_first_pass
   use ft8_mod1, only : windowx,facx,icos7,lagcc,lagccbail,nfawide,nfbwide
@@ -12,8 +12,9 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
   include 'ft8_params.f90'
   real, intent(out) :: s(NH1,NHSYM)
   complex cx(0:NH1)
-  real x(NFFT1),sync2d(NH1,jzb:jzt),red(NH1),candidate0(5,450),candidate(4,460),tall(30),freq,rcandthin,dtcenter
-  real candidate_sync(450),baseline_sum
+  real x(NFFT1),sync2d(NH1,jzb:jzt),red(NH1),candidate(4,mtd_max_candidates),tall(30),freq,rcandthin,dtcenter
+  real, allocatable :: candidate0(:,:),candidate_sync(:)
+  real baseline_sum
   real signal_a(NH1),signal_b(NH1),signal_c(NH1),signal_cq(NH1)
   real baseline_a(NH1),baseline_b(NH1),baseline_c(NH1),baseline_cq(NH1)
   integer(int64) :: cache_epoch,cache_generation
@@ -225,12 +226,12 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
           if(n.lt.15) then
             do i=iaw,ibw
               signal_cq(i)=signal_cq(i)+s(i,k)
-              baseline_cq(i)=baseline_cq(i)+baseline(i,k)-s(i,k+1)
+              baseline_cq(i)=baseline_cq(i)+baseline(i,k)-s(i+1,k)
             enddo
           else
             do i=iaw,ibw
               signal_cq(i)=signal_cq(i)+s(i+2,k)
-              baseline_cq(i)=baseline_cq(i)+baseline(i,k)-s(i,k+3)
+              baseline_cq(i)=baseline_cq(i)+baseline(i,k)-s(i+3,k)
             enddo
           endif
         endif
@@ -274,7 +275,9 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
   if(cache_fill) call coarse_cache_store(cache_epoch,cache_generation,cache_fields,iaw,ibw,red,jpeak,redcq)
 800 continue
 
-  candidate0=0.; k=0; iz=ib-ia+1; lpass1=.false.; lpass2=.false.
+  iz=ib-ia+1
+  allocate(candidate0(5,iz),candidate_sync(iz))
+  candidate0=0.; k=0; lpass1=.false.; lpass2=.false.
   if(rcandthin.lt.0.99) then
     if(ipass.eq.1 .or. ipass.eq.4 .or. ipass.eq.7) then; lpass1=.true.
     else if(ipass.eq.2 .or. ipass.eq.5 .or. ipass.eq.8) then; lpass2=.true.
@@ -290,7 +293,7 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
       if (red(n).lt.1.1) cycle
     endif
     if(jpeak(n).lt.-49 .or. jpeak(n).gt.76) cycle
-    if(k.lt.450) then; k=k+1; else; exit; endif
+    k=k+1
 ! being sorted by sync
     candidate0(1,k)=freq
     candidate0(2,k)=(jpeak(n)-1)*tstep
@@ -329,7 +332,7 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
 
 ! Sort by sync
 !  call indexx(candidate0(3,1:ncand),ncand,indx)
-  if(rcandthin.gt.0.99) then; candidate_sync(1:ncand)=candidate0(3,1:ncand)
+  if(rcandthin.ge.0.99) then; candidate_sync(1:ncand)=candidate0(3,1:ncand)
 ! sort by sync value with DT weight
   else; candidate_sync(1:ncand)=candidate0(5,1:ncand)
   endif
@@ -345,6 +348,7 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
     if(abs(candidate0(1,j)-nfqso).le.3.0 .and. candidate0(3,j).ge.1.1 .and. abs(candidate0(1,j)-fprev).gt.3.0) then
       candidate(1,k)=candidate0(1,j); candidate(2,k)=candidate0(2,j)
       candidate(3,k)=candidate0(3,j); candidate(4,k)=candidate0(4,j)
+      candidate0(3,j)=0.
       fprev=candidate0(1,j)
       k=k+1; ncandfqso=ncandfqso+1
     endif
@@ -369,7 +373,6 @@ subroutine sync8var(residual,s,nfa,nfb,syncmin,nfqso,candidate,ncand,jzb,jzt,ipa
       candidate(1,k)=candidate0(1,j); candidate(2,k)=candidate0(2,j)
       candidate(3,k)=candidate0(3,j); candidate(4,k)=candidate0(4,j)
       k=k+1
-      if(k.gt.460) exit 
     endif
   enddo
   ncand=k-1

@@ -1469,6 +1469,28 @@ private slots:
     QVERIFY (decision ("JA1ABC").workedRecently);
   }
 
+  void alertMutingMatchesIgnoreListAndSelectionExclusions ()
+  {
+    DecodeOutputPlan::SelectionExclusions const none;
+    QVERIFY (!DecodeOutputPlan::shouldMuteAlerts (none, false, false, false));
+    QVERIFY (DecodeOutputPlan::shouldMuteAlerts (none, false, false, true));
+    QVERIFY (!DecodeOutputPlan::shouldMuteAlerts (none, false, true, true));
+
+    DecodeOutputPlan::SelectionExclusions listed;
+    listed.listed = true;
+    QVERIFY (DecodeOutputPlan::shouldMuteAlerts (listed, false, true, true));
+
+    DecodeOutputPlan::SelectionExclusions recent;
+    recent.workedRecently = true;
+    QVERIFY (DecodeOutputPlan::shouldMuteAlerts (recent, false, false, false));
+    QVERIFY (DecodeOutputPlan::shouldMuteAlerts (recent, false, true, false));
+
+    DecodeOutputPlan::SelectionExclusions worked;
+    worked.workedOnBand = true;
+    QVERIFY (!DecodeOutputPlan::shouldMuteAlerts (worked, false, false, false));
+    QVERIFY (DecodeOutputPlan::shouldMuteAlerts (worked, true, false, false));
+  }
+
   void experimentalFilterMarksUnknownLowSnrPayload()
   {
     DecodedText const message {"060500 -24  0.3 1500 ~  BADWORD OTHER TEXT"};
@@ -1560,6 +1582,22 @@ private slots:
     auto const decision = DecodeOutputPlan::decideRouting(message, message, true, context);
 
     QVERIFY(decision.displayRight);
+  }
+
+  void singlePeriodJt65UsesRightPaneOnlyWhenAveragingIsAvailableButOff()
+  {
+    DecodedText const message {"060500 -10  0.3 1900 #  K1ABC W1AW R-10"};
+    auto context = routingContext();
+    context.mode = "JT65";
+    auto const displayRight = [&] {
+      return DecodeOutputPlan::decideRouting(message, message, false, context).displayRight;
+    };
+    QVERIFY(!displayRight());
+    context.enableVhfFeatures = true;
+    context.averagingAvailable = true;
+    QVERIFY(displayRight());
+    context.includeAveraging = true;
+    QVERIFY(!displayRight());
   }
 
   void blockedRightDisplayOverridesRouting()

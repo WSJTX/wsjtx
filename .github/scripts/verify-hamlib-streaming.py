@@ -19,6 +19,9 @@ def dependency(build):
     header = (build / "include/hamlib/config.h").read_text()
     require(re.search(r"^\s*#define\s+HAVE_SAMPLERATE\s+1\s*$", header, re.M),
             "The streaming Hamlib build requires libsamplerate support")
+    for feature in ("HAVE_K4_OPENSSL", "HAVE_K4_OPUS"):
+        require(re.search(rf"^\s*#define\s+{feature}\s+1\s*$", header, re.M),
+                f"The K4 network streaming build requires {feature}")
     require_samplerate_metadata(build / "hamlib.pc")
 
 

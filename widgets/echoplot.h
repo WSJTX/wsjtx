@@ -14,6 +14,7 @@
 #include <QPalette>
 
 #include <optional>
+#include "Theme.hpp"
 
 #define VERT_DIVS 7	//specify grid screen divisions
 #define HORZ_DIVS 20
@@ -28,8 +29,8 @@ public:
   explicit EPlotter(QWidget *parent = 0);
   ~EPlotter();
 
-  QSize minimumSizeHint() const;
-  QSize sizeHint() const;
+  QSize minimumSizeHint() const override;
+  QSize sizeHint() const override;
   float   m_fSpan;
   qint32  m_TxFreq;
   qint32  m_w;
@@ -54,34 +55,36 @@ public:
   int  getSmooth();
   void setColors(qint32 n);
   void setBaseline(bool b);
-  void setPlotAppearance (bool night, std::optional<QPalette> systemContrast);
+  void setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast = {});
 
 //  void SetPercent2DScreen(int percent){m_Percent2DScreen=percent;}
 
 protected:
   //re-implemented widget event handlers
-  void paintEvent(QPaintEvent *event);
-  void resizeEvent(QResizeEvent* event);
+  void paintEvent(QPaintEvent *event) override;
+  void resizeEvent(QResizeEvent* event) override;
+  void changeEvent(QEvent *event) override;
 
 private:
 
-  void MakeFrequencyStrs();
+  void ensureBackingPixmaps (bool forceRedraw, bool triggerUpdate);
   int XfromFreq(float f);
   float FreqfromX(int x);
   qint64 RoundFreq(qint64 freq, int resolution);
 
   QColor plotForeground (QColor const& legacy) const;
   QColor plotBackground (QColor const& legacy) const;
-  bool monochromePlot () const {return m_nightPlot || m_systemContrast.has_value ();}
-  bool m_nightPlot = false;
+  bool nightPlot () const {return m_plotTheme == Theme::Id::NightRed;}
+  bool monochromePlot () const {return nightPlot () || m_systemContrast.has_value ();}
+  Theme::Id m_plotTheme {Theme::Id::Light};
   std::optional<QPalette> m_systemContrast;
 
   QPixmap m_2DPixmap;
   QPixmap m_ScalePixmap;
   QPixmap m_OverlayPixmap;
   QSize   m_Size;
+  qreal   m_dpr {0.0};
   QString m_Str;
-  QString m_HDivText[483];
 
   double  m_fftBinWidth;
 

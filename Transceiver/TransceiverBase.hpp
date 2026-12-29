@@ -125,6 +125,10 @@ protected:
 
   virtual void do_ptt (bool = true) = 0;
   virtual void do_post_ptt (bool = true) {}
+
+  // Called first at shutdown: end a key-down that is not confirmed yet, for which do_ptt (false) may do
+  // nothing.
+  virtual void do_cancel_key_down () {}
   
   // this is the rig tuning -- use false if need to turn off tune -- do we need that for anyone?
   virtual void do_audio (bool = false) {}
@@ -133,6 +137,11 @@ protected:
   virtual void do_receive_policy (ReceivePolicy) {}
   virtual void do_receive_context (quint64) {}
   virtual void do_blocksize (qint32) {}
+  virtual void do_rx_antenna (int) {}
+  // false: the radio refused the center, so the request stays and a later set () repeats it
+  virtual bool do_iq_center (double) {return true;}
+  virtual void do_iq_attenuation (int) {}
+  virtual void do_tx_antenna (int) {}
   virtual void do_spread(double) {}
   virtual void do_nsym(int) {}
   virtual void do_trfrequency(double) {}
@@ -154,7 +163,15 @@ protected:
   // sub classes report rig state changes with these methods
   void update_rx_frequency (Frequency, RigFrequency::Basis = RigFrequency::Basis::Retained);
   void update_other_frequency (Frequency = 0, RigFrequency::Basis = RigFrequency::Basis::Retained);
+  void invalidate_frequency_readback (RigFrequency::Path);
   void defer_frequency (RigFrequency::Path);
+  // Whether the frequency being set comes from a request, not from the transceiver itself.
+  bool applying_frequency_request (RigFrequency::Path path) const
+  {
+    return active_frequency_result_[path == RigFrequency::Path::Tx];
+  }
+  // Defers a request that the radio refused; false when no request is being applied or when keying.
+  bool refuse_frequency (RigFrequency::Path);
   void fail_pending_frequencies ();
   void frequency_poll_complete ();
   void update_split (bool);
@@ -162,6 +179,9 @@ protected:
   void observe_mode (MODE);
   void confirm_mode_readback (MODE);
   void update_PTT (bool = true);
+  // The radio refused the key-down just attempted; a later send of the same
+  // PTT-on state is ignored until a state with PTT off arrives.
+  void key_down_refused () {ptt_refused_ = true;}
   void update_level (int = 0);
   void update_power (unsigned int = 0);
   void update_swr (unsigned int = 0);
@@ -245,6 +265,7 @@ private:
 
   TransceiverState requested_;
   bool partial_split_ {false};
+  bool ptt_refused_ {false};
   Frequency key_tx_frequency_ {0};
   Frequency key_rx_frequency_ {0};
   RigFrequency::Request key_tx_request_;
@@ -261,6 +282,8 @@ private:
   RigFrequency::Result * active_frequency_result_[2] {nullptr, nullptr};
   RigFrequency::Result frequency_results_[2];
   RigFrequency::Basis frequency_basis_[2] {RigFrequency::Basis::Retained, RigFrequency::Basis::Retained};
+  quint64 frequency_readback_serial_[2] {0, 0};
+  std::optional<bool> polled_split_;
   unsigned frequency_polls_remaining_[2] {0, 0};
   quint64 frequency_generation_ {0};
   quint64 frequency_serial_ {0};

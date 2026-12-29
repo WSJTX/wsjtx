@@ -1,5 +1,6 @@
 #include "wsjtx_config.h"
 #include <QtTest>
+#include <QLockFile>
 #include <QTemporaryDir>
 #include <QStandardPaths>
 #include <QThreadPool>
@@ -104,6 +105,11 @@ private Q_SLOTS:
   void a_relative_log_path_is_made_absolute ();
   void own_appends_do_not_trigger_a_rescan ();
   void history_source_changes_are_picked_up ();
+  void locked_log_preserves_qsos_across_restart ();
+  void locked_erase_preserves_file_and_history ();
+  void unavailable_log_retries_only_its_own_contacts ();
+  void interrupted_retry_requires_review ();
+  void failed_local_save_is_reported ();
   void concurrent_appends_stay_whole_records ();
   void chosen_log_location_receives_new_qsos ();
   void external_appends_publish_domain_history_on_custom_log ();
@@ -1791,6 +1797,137 @@ void TestWorkedBeforeAdif::a_relative_log_path_is_made_absolute ()
   auto const expected = QDir::cleanPath (configuration.writeable_data_dir ().absoluteFilePath ("some/where/../our_relative_log.adi"));
   QCOMPARE (configuration.adif_log_file_path (), expected);
   QVERIFY (QFileInfo {configuration.adif_log_file_path ()}.isAbsolute ());
+}
+
+void TestWorkedBeforeAdif::locked_log_preserves_qsos_across_restart ()
+{
+  auto const path = configuration_->adif_log_file_path ();
+  QLockFile owner {path + ".lock"};
+  QVERIFY (owner.tryLock ());
+  auto const record = shared_log_record ("K1ABC") + QStringLiteral (" <comment:5>café!").toUtf8 ();
+  {
+    WorkedBefore writer {configuration_.get ()};
+    QSignalSpy status {&writer, &WorkedBefore::adif_status};
+    QVERIFY (writer.add ("K1ABC", "FN42", "20m", "FT8", record));
+    QCOMPARE (status.count (), 1);
+    QVERIFY (status.first ().at (1).toString ().isEmpty ());
+    QVERIFY (!QFile::exists (path));
+    QVERIFY (writer.call_worked ("K1ABC", "FT8", "20M"));
+  }
+
+  WorkedBefore restarted {configuration_.get ()};
+  restarted.set_source_poll_interval (0);
+  QSignalSpy loaded {&restarted, &WorkedBefore::finished_loading};
+  QTRY_VERIFY_WITH_TIMEOUT (!loaded.isEmpty (), 5000);
+  QVERIFY (restarted.call_worked ("K1ABC", "FT8", "20M"));
+  QVERIFY (!QFile::exists (path));
+  owner.unlock ();
+  QVERIFY (!restarted.erase_log ());
+  loaded.clear ();
+  restarted.set_source_poll_interval (50);
+  QTRY_VERIFY_WITH_TIMEOUT (!loaded.isEmpty (), 5000);
+  QVERIFY (restarted.call_worked ("K1ABC", "FT8", "20M"));
+  QVERIFY (add_qso (restarted, "W1XYZ"));
+  QFile log {path};
+  QVERIFY (log.open (QIODevice::ReadOnly));
+  auto const bytes = log.readAll ();
+  QCOMPARE (bytes.count ("<eoh>"), 1);
+  QCOMPARE (bytes.count (record + " <eor>"), 1);
+  QCOMPARE (bytes.count ("<eor>"), 2);
+  log.close ();
+  QVERIFY (restarted.erase_log ());
+}
+
+void TestWorkedBeforeAdif::locked_erase_preserves_file_and_history ()
+{
+  WorkedBefore writer {configuration_.get ()};
+  QVERIFY (add_qso (writer, "K1ABC"));
+  QLockFile owner {writer.path () + ".lock"};
+  QVERIFY (owner.tryLock ());
+  QVERIFY (!writer.erase_log ());
+  QVERIFY (QFile::exists (writer.path ()));
+  QVERIFY (writer.call_worked ("K1ABC", "FT8", "20M"));
+  owner.unlock ();
+  QVERIFY (writer.erase_log ());
+  QTRY_VERIFY_WITH_TIMEOUT (!writer.call_worked ("K1ABC", "FT8", "20M"), 5000);
+}
+
+void TestWorkedBeforeAdif::unavailable_log_retries_only_its_own_contacts ()
+{
+  QTemporaryDir dir;
+  QVERIFY (dir.isValid ());
+  auto const path = dir.filePath ("shared.adi");
+  QVERIFY (QDir {}.mkdir (path)); // The sibling lock is available, the log cannot be opened.
+  AdifLog log {path, QDir {dir.path ()}};
+  auto const first = shared_log_record ("K1ABC");
+  auto const second = shared_log_record ("W1XYZ");
+  QCOMPARE (log.append (first).state, AdifLog::Append::Pending);
+  QVERIFY (!log.retry ());
+  QCOMPARE (log.append (second).state, AdifLog::Append::Pending);
+  QCOMPARE (log.pending ().size (), 2);
+  QVERIFY (log.for_review ().isEmpty ());
+
+  auto const other = dir.filePath ("other.adi");
+  AdifLog selected {other, QDir {dir.path ()}};
+  QVERIFY (selected.pending ().isEmpty ());
+  QCOMPARE (selected.append (shared_log_record ("N2AAA")).state, AdifLog::Append::Written);
+  QCOMPARE (log.pending ().size (), 2);
+  QVERIFY (QDir {}.rmdir (path));
+  QVERIFY (log.retry ());
+  QVERIFY (log.pending ().isEmpty ());
+  QVERIFY (log.for_review ().isEmpty ());
+  QFile restored {path};
+  QVERIFY (restored.open (QIODevice::ReadOnly));
+  auto const bytes = restored.readAll ();
+  QCOMPARE (bytes.count ("<eoh>"), 1);
+  QCOMPARE (bytes.count (first + " <eor>"), 1);
+  QCOMPARE (bytes.count (second + " <eor>"), 1);
+  QCOMPARE (bytes.count ("<eor>"), 2);
+}
+
+void TestWorkedBeforeAdif::interrupted_retry_requires_review ()
+{
+  auto const path = configuration_->adif_log_file_path ();
+  AdifLog log {path, configuration_->writeable_data_dir ()};
+  QVERIFY (QDir {}.mkdir (path));
+  auto const record = shared_log_record ("K1ABC");
+  QCOMPARE (log.append (record).state, AdifLog::Append::Pending);
+  QCOMPARE (log.pending ().size (), 1);
+  auto const pending = log.pending ().first ();
+  auto const review = pending + ".review";
+  QVERIFY (QFile::rename (pending, review));
+  QVERIFY (QDir {}.rmdir (path));
+  // Simulate a shutdown after the append succeeded but before the copy was removed.
+  QCOMPARE (log.append (record).state, AdifLog::Append::Written);
+  WorkedBefore restarted {configuration_.get ()};
+  QSignalSpy warning {&restarted, &WorkedBefore::adif_status};
+  QTRY_COMPARE_WITH_TIMEOUT (warning.count (), 1, 5000);
+  QVERIFY (warning.first ().at (1).toString ().contains (QDir::toNativeSeparators (review)));
+  QVERIFY (!restarted.erase_log ());
+  QVERIFY (log.pending ().isEmpty ());
+  QVERIFY (log.retry ());
+  QFile file {path};
+  QVERIFY (file.open (QIODevice::ReadOnly));
+  QCOMPARE (file.readAll ().count (record + " <eor>"), 1);
+  file.close ();
+  QVERIFY (QFile::remove (review));
+  QVERIFY (restarted.erase_log ());
+}
+
+void TestWorkedBeforeAdif::failed_local_save_is_reported ()
+{
+  QTemporaryDir dir;
+  QVERIFY (dir.isValid ());
+  auto const path = dir.filePath ("shared.adi");
+  QVERIFY (QDir {}.mkdir (path));
+  QFile blocker {dir.filePath ("pending-adif")};
+  QVERIFY (blocker.open (QIODevice::WriteOnly));
+  blocker.close ();
+  AdifLog log {path, QDir {dir.path ()}};
+  QCOMPARE (log.append (shared_log_record ("K1ABC")).state, AdifLog::Append::Failed);
+  QVERIFY (log.pending ().isEmpty ());
+  QVERIFY (QDir {}.rmdir (path));
+  QCOMPARE (log.append (shared_log_record ("W1XYZ")).state, AdifLog::Append::Written);
 }
 
 void TestWorkedBeforeAdif::concurrent_appends_stay_whole_records ()

@@ -128,6 +128,8 @@ public:
         path.sent = false;
         path.deferred = true;
         translated.retry = true;
+        // The refused request's own offset does not apply to the frequency the radio is on.
+        if (result.refused) translated.applied = decode (result.request.path, result.applied);
         path.conflict_serial.reset ();
         return translated;
       }

@@ -1,10 +1,14 @@
 #include "fastgraph.h"
+#include "DockWorkspace.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include "commons.h"
+#include <QMainWindow>
 #include <QSettings>
 #include <QApplication>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <utility>
 #include "fastplot.h"
 #include "KeyboardFocusFrame.hpp"
 #include "SettingsGroup.hpp"
@@ -14,6 +18,22 @@
 #include "moc_fastgraph.cpp"
 
 #define NSMAX2 1366
+
+ads::CDockWidget * FastGraph::addToWorkspace (DockWorkspace& workspace)
+{
+  return workspace.addStandalonePanel (
+      {"fastGraphDock", tr ("Fast Graph"),
+       ads::TopDockWidgetArea | ads::BottomDockWidgetArea,
+       "FastGraph/geometry", sizeHint (), DockWorkspace::FloatingPlacement::ScreenCenter,
+       [this] { saveSettings (); }, DockWorkspace::EscapePolicy::CloseFloatingPanel}, this, *m_settings);
+}
+
+void FastGraph::showEvent (QShowEvent * event)
+{
+  bool const docked = qobject_cast<QMainWindow *> (window ());
+  ui->fastPlot->setMinimumHeight (docked ? 140 : ui->fastPlot->minimumSizeHint ().height ());
+  QWidget::showEvent (event);
+}
 
 FastGraph::FastGraph(QSettings * settings, QWidget *parent) :
   QWidget {parent},
@@ -43,7 +63,11 @@ FastGraph::FastGraph(QSettings * settings, QWidget *parent) :
   SettingsGroup g {m_settings, "FastGraph"};
   if (isWindow ())
     {
-      restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+      resize (sizeHint ());
+      if (m_settings->contains ("geometry"))
+        WindowGeometryGuard::restore (*this, m_settings->value ("geometry").toByteArray ());
+      else
+        restoreGeometry (saveGeometry ());
     }
   ui->fastPlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
   ui->fastPlot->setPlotGain(m_settings->value("PlotGain", 0).toInt());
@@ -86,6 +110,11 @@ void FastGraph::plotSpec(bool diskData, int UTCdisk)
   ui->fastPlot->m_diskData=diskData;
   ui->fastPlot->m_UTCdisk=UTCdisk;
   ui->fastPlot->draw();
+}
+
+void FastGraph::setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast)
+{
+  ui->fastPlot->setPlotAppearance (theme, std::move (systemContrast));
 }
 
 void FastGraph::on_gainSlider_valueChanged(int value)

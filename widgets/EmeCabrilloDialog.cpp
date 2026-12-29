@@ -1,4 +1,5 @@
 #include "EmeCabrilloDialog.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -297,7 +298,7 @@ void EmeCabrilloDialog::changeEvent (QEvent * event)
 void EmeCabrilloDialog::read_settings ()
 {
   SettingsGroup group {settings_, "EmeCabrillo"};
-  restoreGeometry (settings_->value ("window/geometry").toByteArray ());
+  WindowGeometryGuard::restore (*this, settings_->value ("window/geometry").toByteArray ());
   // "Logs": the list ("<none>" = empty); first time: WSJT-X's own log
   if (settings_->contains ("Logs"))
     {

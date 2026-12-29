@@ -1,4 +1,5 @@
 #include "SettingsBackupDialog.h"
+#include "WindowGeometryGuard.hpp"
 
 #include <QApplication>
 #include <QDateTime>
@@ -159,7 +160,7 @@ void SettingsBackupDialog::read_settings ()
 {
   SettingsGroup group {settings_, "SettingsBackup"};
   last_folder_ = settings_->value ("Folder").toString ();
-  restoreGeometry (settings_->value ("geometry").toByteArray ());
+  WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ());
 }
 
 void SettingsBackupDialog::write_settings ()

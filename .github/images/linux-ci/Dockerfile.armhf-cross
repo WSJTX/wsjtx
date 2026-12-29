@@ -41,6 +41,8 @@ COPY .github/scripts/linux-ci-image-config.sh \
      .github/scripts/fftw-version.sh \
      .github/scripts/build-fftw.sh \
      .github/scripts/build-fftw-smoke-linux.sh \
+     .github/scripts/qt-ads-version.sh \
+     .github/scripts/build-qt-ads.sh \
      .github/scripts/armhf-toolchain-config.sh \
      .github/scripts/armhf-ci-image-config.sh \
      /usr/local/share/wsjtx-ci/
@@ -66,6 +68,14 @@ COPY .github/scripts/build-qt6.sh \
 COPY .github/patches/qt6 /tmp/wsjtx-qt6-recipe/.github/patches/qt6
 COPY .github/cmake/armhf-toolchain.cmake /tmp/wsjtx-qt6-recipe/.github/cmake/
 RUN bash /tmp/wsjtx-qt6-recipe/.github/scripts/build-qt6-linux-armhf.sh \
+    && . /usr/local/share/wsjtx-ci/armhf-ci-image-config.sh \
+    && /usr/local/share/wsjtx-ci/build-qt-ads.sh \
+      --qt-major 6 \
+      --qt-prefix "$ARMHF_SYSROOT$ARMHF_QT6_PREFIX" \
+      --prefix "$LINUX_QT_ADS_PREFIX" \
+      --staging-prefix "$ARMHF_SYSROOT$LINUX_QT_ADS_PREFIX" \
+      --toolchain-file /tmp/wsjtx-qt6-recipe/.github/cmake/armhf-toolchain.cmake \
+      --qt-host-path "$ARMHF_QT6_HOST_PREFIX" \
     && rm -rf /tmp/wsjtx-qt6-recipe
 
 ARG IMAGE_CREATED

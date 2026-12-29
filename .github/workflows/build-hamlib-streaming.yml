@@ -124,7 +124,7 @@ jobs:
           else
             dependency_source="temporary source-build fallback"
             .github/scripts/run-apt-get.sh update
-            .github/scripts/run-apt-get.sh install -y --no-install-recommends libsamplerate0-dev
+            .github/scripts/run-apt-get.sh install -y --no-install-recommends libsamplerate0-dev libopus-dev
             .github/scripts/build-hamlib-streaming-linux.sh "$RUNNER_TEMP/hamlib-stream-build"
           fi
           pkg-config --atleast-version=0.1.9 samplerate
@@ -137,12 +137,27 @@ jobs:
             echo "WSJT_HAMLIB_STREAMING=ON; local-device and Hamlib routing coverage."
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Prepare Qt-ADS
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .github/scripts/linux-ci-image-config.sh
+          qt_ads_prefix="$LINUX_QT_ADS_PREFIX"
+          if [ ! -f "$qt_ads_prefix/lib/cmake/qtadvanceddocking-qt${WSJTX_BUILD_QT_MAJOR}/qtadvanceddocking-qt${WSJTX_BUILD_QT_MAJOR}Config.cmake" ]; then
+            qt_ads_prefix="${GITHUB_WORKSPACE}/qt-ads-prefix"
+            .github/scripts/build-qt-ads.sh \
+              --qt-major "$WSJTX_BUILD_QT_MAJOR" \
+              --qt-prefix "${{ steps.image.outputs.qt_prefix }}" \
+              --prefix "$qt_ads_prefix"
+          fi
+          echo "QT_ADS_PREFIX=$qt_ads_prefix" >> "$GITHUB_ENV"
+
       - name: Configure direct Hamlib streaming
         shell: bash
         run: |
           cmake -S . -B build-hamlib-streaming \
             -DWSJTX_QT_MAJOR="$WSJTX_BUILD_QT_MAJOR" \
-            -DCMAKE_PREFIX_PATH="$HAMLIB_STREAM_PREFIX;${{ steps.image.outputs.qt_prefix }};${{ steps.image.outputs.boost_prefix }}" \
+            -DCMAKE_PREFIX_PATH="$HAMLIB_STREAM_PREFIX;${{ steps.image.outputs.qt_prefix }};${QT_ADS_PREFIX};${{ steps.image.outputs.boost_prefix }}" \
             -DBoost_USE_STATIC_LIBS=ON \
             -DFFTW3_ROOT_DIR="${{ steps.image.outputs.fftw_prefix }}" \
             -DWSJT_FFTW_VERSION="${{ steps.image.outputs.fftw_version }}" \
@@ -161,7 +176,7 @@ jobs:
         shell: bash
         run: |
           cmake --build build-hamlib-streaming \
-            --target wsjtx test_hamlib_stream_session test_hamlib_audio_input \
+            --target wsjtx test_hamlib_transceiver test_hamlib_stream_session test_hamlib_audio_input \
               test_hamlib_audio_output test_hamlib_audio_decode test_configuration_radio test_audio_source_router test_sound_output_router \
             -j"$(nproc)"
           python3 .github/scripts/verify-hamlib-streaming.py executable build-hamlib-streaming/wsjtx
@@ -169,18 +184,19 @@ jobs:
       - name: Run Hamlib and routing tests
         env:
           QT_QPA_PLATFORM: xcb
+          WSJTX_TEST_HAMLIB_INTEGRATION: "1"
         shell: bash
         run: |
           set -euo pipefail
           xvfb-run -a -s "-screen 0 1280x1024x24" \
             ctest --test-dir build-hamlib-streaming \
-              -R '^(test_hamlib_stream_session|test_hamlib_audio_input|test_hamlib_audio_output|test_hamlib_audio_decode|test_configuration_radio|test_audio_source_router|test_sound_output_router)$' \
+              -R '^(test_hamlib_transceiver|test_hamlib_stream_session|test_hamlib_audio_input|test_hamlib_audio_output|test_hamlib_audio_decode|test_configuration_radio|test_audio_source_router|test_sound_output_router)$' \
               --no-tests=error --verbose --output-on-failure --output-junit ctest-results.xml \
               --test-output-size-passed 10485760 --test-output-size-failed 10485760 \
               | tee build-hamlib-streaming/ctest-verbose.log
           python3 .github/scripts/verify-hamlib-streaming.py results \
             build-hamlib-streaming/ctest-results.xml \
-            test_hamlib_stream_session test_hamlib_audio_input test_hamlib_audio_output \
+            test_hamlib_transceiver test_hamlib_stream_session test_hamlib_audio_input test_hamlib_audio_output \
             test_hamlib_audio_decode test_configuration_radio test_audio_source_router test_sound_output_router
 
       - name: Upload streaming test results

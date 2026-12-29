@@ -185,7 +185,7 @@ void TCITransceiver::register_transceivers (logger_type *, TransceiverFactory::T
 
 TCITransceiver::TCITransceiver (logger_type * logger, std::unique_ptr<TransceiverBase> wrapped,QString const& rignr,
                                QString const& address, bool use_for_ptt,
-                               int poll_interval, QObject * parent, UtcClock utc_clock)
+                               int poll_interval, QObject * parent, UtcClock utc_clock, double initial_period)
   : PollingTransceiver {logger, poll_interval, parent}
   , wrapped_ {std::move (wrapped)}
   , rx_ {rignr}
@@ -238,6 +238,7 @@ TCITransceiver::TCITransceiver (logger_type * logger, std::unique_ptr<Transceive
   , tci_loop7_ {nullptr}
   , tci_timer8_ {nullptr}
   , tci_loop8_ {nullptr}
+  , m_period {initial_period}
   , m_downSampleFactor {4}
   , m_buffer ((m_downSampleFactor > 1) ?
               new short [max_buffer_size * m_downSampleFactor] : nullptr)
@@ -586,6 +587,7 @@ void TCITransceiver::do_stop ()
   Q_ASSERT (QThread::currentThread () == thread ());
   abort_split_wait ();
   auto const session = split_session_;
+  if (m_state != Idle) do_modulator_stop (true);
   bool const endingContinuous = m_receivePolicy == ReceivePolicy::ContinuousJtty;
   if (m_receivePolicy == ReceivePolicy::ContinuousJtty) audio_ = false;
   receive_discontinuity (JttyReceiveReason::SourceChanged);
@@ -595,6 +597,9 @@ void TCITransceiver::do_stop ()
   if (endingContinuous) Q_EMIT continuousReceptionStopped (m_jttyPublisher.mailbox ());
   CAT_TRACE ("TCITransceiver TCI close\n");
   if (!commander_) return;
+  // A failure can close the connection with the radio keyed, or with a key-down that the server has
+  // not carried out yet; nothing can unkey it afterwards.
+  if (PTT_ || requested_PTT_) sendTextMessage (CmdTrx + SmDP + rx_ + SmCM + "false" + SmTZ);
   if (stream_audio_ && tci_Ready && inConnected && _power_) {
     stream_audio (false);
     mysleep7(500);
@@ -718,14 +723,11 @@ void TCITransceiver::onMessageReceived(const QString &str)
 {
   Q_ASSERT (QThread::currentThread () == thread ());
   qDebug() << "From WEB" << str;
-  QStringList cmd_list = str.split(";", SkipEmptyParts);
-  for (QString cmds : cmd_list){
-    QStringList cmd = cmds.split(":", SkipEmptyParts);
-    if (cmd.isEmpty ()) continue;
-    QStringList args = cmd.last().split(",", SkipEmptyParts);
-    Tci_Cmd const idCmd = mapCmd_.value (cmd.first (), Cmd_Unknown);
+  for (auto const& command : TciProtocol::parse_frame (str)) {
+    auto const& args = command.args;
+    Tci_Cmd const idCmd = mapCmd_.value (command.name, Cmd_Unknown);
     if (idCmd != Cmd_Power && idCmd != Cmd_SWR && idCmd != Cmd_Smeter && idCmd != Cmd_AppFocus && idCmd != Cmd_RxSensors && idCmd != Cmd_TxSensors) { printf("%s TCI message received:|%s| ",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),str.toStdString().c_str()); printf("idCmd : %d args : %s\n",idCmd,args.join("|").toStdString().c_str());}
-    qDebug() << cmds << idCmd;
+    qDebug() << command.name << idCmd;
     if (idCmd <=0) continue;
 
     switch (idCmd) {
@@ -831,18 +833,15 @@ void TCITransceiver::onMessageReceived(const QString &str)
         printf("%s Cmd_Mode : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 2)) break;
         if(args.at(0)==rx_) {
-          if (ESDR3 || HPSDR) {
-            if (args.at(1) == "0" ) {
-              if (!has_required_args (args, 3)) break;
-              mode_ = args.at(2).toLower();
-            } else {
-              mode_ = args.at(1).toLower();
-            }
-          } else mode_ = args.at(1);
+          if ((ESDR3 || HPSDR) && args.at(1) == "0") {
+            if (!has_required_args (args, 3)) break;
+            mode_ = TciProtocol::to_ascii_lower (args.at(2));
+          } else {
+            mode_ = TciProtocol::to_ascii_lower (args.at(1));
+          }
           observe_mode (get_mode ());
-          if (busy_mode_) {
-            if (requested_mode_.isEmpty() || requested_mode_ == mode_) tci_done8();
-            return;
+          if (busy_mode_ && (requested_mode_.isEmpty() || requested_mode_ == mode_)) {
+            tci_done8();
           }
         }
         break;
@@ -850,9 +849,9 @@ void TCITransceiver::onMessageReceived(const QString &str)
         printf("%s Cmd_SplitEnable : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 2)) break;
         if(args.at(0)==rx_) {
-          if (args.at(1) == "false") split_ = false;
-          else if (args.at(1) == "true") split_ = true;
-          else break;
+          bool enabled {false};
+          if (!TciProtocol::parse_bool (args.at(1), &enabled)) break;
+          split_ = enabled;
           ++split_report_serial_;
           if (!tci_Ready) {started_split_ = split_;}
           else if (busy_split_) {
@@ -879,8 +878,9 @@ void TCITransceiver::onMessageReceived(const QString &str)
         printf("%s Cmd_Trx : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 2)) break;
         if(args.at(0)==rx_) {
-          if (args.at(1) == "false") PTT_ = false;
-          else if (args.at(1) == "true") PTT_ = true;
+          bool active {false};
+          if (!TciProtocol::parse_bool (args.at(1), &active)) break;
+          PTT_ = active;
           if (tci_Ready && requested_PTT_ == PTT_) tci_done3();
           else if (tci_Ready && !PTT_) {
             requested_PTT_ = PTT_;
@@ -905,8 +905,9 @@ void TCITransceiver::onMessageReceived(const QString &str)
         printf("%s Cmd_RxEnable : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 2)) break;
         if(args.at(0)=="1") {
-          if (args.at(1) == "false") rx2_ = false;
-          else if (args.at(1) == "true") rx2_ = true;
+          bool enabled {false};
+          if (!TciProtocol::parse_bool (args.at(1), &enabled)) break;
+          rx2_ = enabled;
           if(!tci_Ready) {requested_rx2_ = rx2_; started_rx2_ = rx2_;}
           else if (tci_Ready && busy_rx2_ && requested_rx2_ == rx2_) {
             tci_done4();
@@ -959,15 +960,22 @@ void TCITransceiver::onMessageReceived(const QString &str)
       case Cmd_Version:
         printf("%s CmdVersion : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 1)) break;
-        if(args.at(0)=="ExpertSDR3") ESDR3 = true;
-        else if (args.at(0)=="Thetis") HPSDR = true;
+        if (TciProtocol::equals_ascii_case_insensitive (args.at (0), QLatin1String {"ExpertSDR3"})) {
+          ESDR3 = true;
+          tx_top_ = true;
+        }
+        else if (TciProtocol::equals_ascii_case_insensitive (args.at (0), QLatin1String {"Thetis"})) {
+          HPSDR = true;
+        }
         stream_channels_supported_ = has_required_args (args, 2)
           && TciStream::protocol_has_channels (args.at (1));
         break;
       case Cmd_Device:
         printf("%s CmdDevice : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if (!has_required_args (args, 1)) break;
-        if((args.at(0)=="SunSDR2DX" || args.at(0)=="SunSDR2PRO") && !ESDR3) tx_top_ = false;
+        if ((TciProtocol::equals_ascii_case_insensitive (args.at (0), QLatin1String {"SunSDR2DX"})
+             || TciProtocol::equals_ascii_case_insensitive (args.at (0), QLatin1String {"SunSDR2PRO"}))
+            && !ESDR3) tx_top_ = false;
         printf ("tx_top_:%d\n",tx_top_);
         break;
       case Cmd_Ready:
@@ -1602,6 +1610,15 @@ void TCITransceiver::frequency_established (RigFrequency::Path path)
   else rx_unconfirmed_ = 0;
 }
 
+void TCITransceiver::do_cancel_key_down ()
+{
+  // The server may be about to key the radio. Split is turned off next, which would put that
+  // transmission on VFO A. While busy_PTT_ is set, do_ptt (false) sends nothing even if the
+  // confirmation has just come in.
+  if (commander_ && requested_PTT_ && (!PTT_ || busy_PTT_))
+    sendTextMessage (CmdTrx + SmDP + rx_ + SmCM + "false" + SmTZ);
+}
+
 void TCITransceiver::do_ptt (bool on)
 {
   TRACE_CAT ("TCITransceiver", on << state ());
@@ -1665,15 +1682,14 @@ void TCITransceiver::do_ptt (bool on)
     if (on != PTT_) {
       if (!inConnected && !error_.isEmpty()) throw error {error_};
       else if (busy_PTT_ || !tci_Ready || !_power_) return;
-      else busy_PTT_ = true;
+      // The server can select the microphone if the requested stream has stopped.
+      if (on && tci_audio_ && !stream_audio_)
+        throw error {tr ("TCI audio stream is not active")};
+      busy_PTT_ = true;
       requested_PTT_ = on;
-      if (ESDR3) {
-        const QString cmd = CmdTrx + SmDP + rx_ + SmCM + (on ? "true" : "false") + SmCM + "tci"+ SmTZ;
-        sendTextMessage(cmd);
-      } else {
-        const QString cmd = CmdTrx + SmDP + rx_ + SmCM + (on ? "true" : "false") + SmTZ;
-        sendTextMessage(cmd);
-      }
+      auto cmd = CmdTrx + SmDP + rx_ + SmCM + (on ? "true" : "false");
+      if (on && tci_audio_) cmd += SmCM + "tci";
+      sendTextMessage (cmd + SmTZ);
       mysleep3(1000);
       busy_PTT_ = false;
       if (requested_PTT_ == PTT_) {
@@ -1939,75 +1955,16 @@ void TCITransceiver::do_poll ()
 
 auto TCITransceiver::get_mode (bool requested) -> MODE
 {
-  MODE m {UNK};
-  if (requested) {
-    if ("am" == requested_mode_)
-    {
-      m = AM;
-    }
-    else if ("cw" == requested_mode_)
-    {
-      m = CW;
-    }
-    else if ("wfm" == requested_mode_)
-    {
-      m = FM;
-    }
-    else if ("nfm" == requested_mode_)
-    {
-      m = DIG_FM;
-    }
-    else if ("lsb" == requested_mode_)
-    {
-      m = LSB;
-    }
-    else if ("usb" == requested_mode_)
-    {
-      m = USB;
-    }
-    else if ("digl" == requested_mode_)
-    {
-      m = DIG_L;
-    }
-    else if ("digu" == requested_mode_)
-    {
-      m = DIG_U;
-    }
-  } else {
-    if ("am" == mode_)
-    {
-      m = AM;
-    }
-    else if ("cw" == mode_)
-    {
-      m = CW;
-    }
-    else if ("wfm" == mode_)
-    {
-      m = FM;
-    }
-    else if ("nfm" == mode_)
-    {
-      m = DIG_FM;
-    }
-    else if ("lsb" == mode_)
-    {
-      m = LSB;
-    }
-    else if ("usb" == mode_)
-    {
-      m = USB;
-    }
-    else if ("digl" == mode_)
-    {
-      m = DIG_L;
-    }
-    else if ("digu" == mode_)
-    {
-      m = DIG_U;
-    }
-  }
-  return m;
+  auto const& mode = requested ? requested_mode_ : mode_;
+  if ("am" == mode) return AM;
+  if ("cw" == mode) return CW;
+  if ("wfm" == mode) return FM;
+  if ("nfm" == mode) return DIG_FM;
+  if ("lsb" == mode) return LSB;
+  if ("usb" == mode) return USB;
+  if ("digl" == mode) return DIG_L;
+  if ("digu" == mode) return DIG_U;
+  return UNK;
 }
 
 QString TCITransceiver::mode_to_command (QString m_string) const
@@ -2090,6 +2047,10 @@ void TCITransceiver::do_modulator_start (TxEvidence::TxRequest const& request)
   if (m_state != Idle) {
     throw error {tr ("TCI modulator not Idle")};
   }
+  bool const timed = !request.tuning && request.mode != QStringLiteral ("JTTY");
+  auto const period_ms = 1000.0 * request.tr_period_s;
+  if (timed && !(period_ms >= 1.0 && period_ms <= std::numeric_limits<int>::max ()))
+    throw error {tr ("Invalid TCI transmit period")};
   m_quickClose = false;
   m_txMode = request.mode;
   m_jttyLastProgress = {};
@@ -2124,10 +2085,10 @@ void TCITransceiver::do_modulator_start (TxEvidence::TxRequest const& request)
   m_ic = 0;
   m_silentFrames = 0;
   m_state = Active;
-  if (!m_tuning)
+  if (timed)
     {
       qint64 const ms0 = utc_msecs () % 86400000;
-      unsigned const mstr = ms0 % int (1000.0 * m_period);
+      unsigned const mstr = ms0 % int (period_ms);
       if (mstr > delay_ms)
         m_ic = qint64 (mstr - delay_ms) * (audioSampleRate / 1000);
       if (m_ic == 0 && request.synchronize)
@@ -2148,7 +2109,7 @@ void TCITransceiver::do_modulator_start (TxEvidence::TxRequest const& request)
   m_tciFinalSnapshotEmitted = false;
   printf ("%s TCI modulator mode=%s period=%.3f startdelay_ms=%u ASR=%u m_ic=%lld s_Frames=%lld synchronize=%d m_tuning=%d State=%d\n",
           QDateTime::fromMSecsSinceEpoch (m_tciStartMsecs, Qt::UTC).toString ("hh:mm:ss.zzz").toStdString ().c_str (),
-          m_txMode.toStdString ().c_str (), m_period, delay_ms, audioSampleRate,
+          m_txMode.toStdString ().c_str (), m_TRperiod, delay_ms, audioSampleRate,
           static_cast<long long> (m_ic), static_cast<long long> (m_silentFrames),
           request.synchronize, m_tuning, m_state);
   if (m_txMode == "JTTY" && !m_tuning && !m_jttyDrainTimer->isActive ()) m_jttyDrainTimer->start ();

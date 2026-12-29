@@ -60,9 +60,23 @@ if [ "$qt_major" = 6 ]; then
     -DWSJTX_QT_RELEASE_METADATA_DIR="$metadata"
   )
 fi
+qt_ads_dir="$ARMHF_SYSROOT$LINUX_QT_ADS_PREFIX/lib/cmake/qtadvanceddocking-qt${qt_major}"
+if [ ! -f "$qt_ads_dir/qtadvanceddocking-qt${qt_major}Config.cmake" ]; then
+  ads_qt_args=()
+  if [ "$qt_major" = 6 ]; then
+    ads_qt_args=(--qt-prefix "$ARMHF_SYSROOT$ARMHF_QT6_PREFIX" --qt-host-path "$ARMHF_QT6_HOST_PREFIX")
+  fi
+  .github/scripts/build-qt-ads.sh \
+    --qt-major "$qt_major" \
+    "${ads_qt_args[@]}" \
+    --prefix "$LINUX_QT_ADS_PREFIX" \
+    --staging-prefix "$ARMHF_SYSROOT$LINUX_QT_ADS_PREFIX" \
+    --toolchain-file /work/.github/cmake/armhf-toolchain.cmake
+fi
 started="$(date +%s)"
 cmake -S . -B wsjtx-build \
   "${qt_args[@]}" \
+  -D"qtadvanceddocking-qt${qt_major}_DIR=$qt_ads_dir" \
   -DBoost_USE_STATIC_LIBS=ON \
   -DBOOST_ROOT="$ARMHF_SYSROOT$LINUX_BOOST_PREFIX" \
   -DBOOST_INCLUDEDIR="$ARMHF_SYSROOT$LINUX_BOOST_PREFIX/include" \

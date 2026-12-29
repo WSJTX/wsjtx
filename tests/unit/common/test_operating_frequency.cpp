@@ -88,6 +88,58 @@ private slots:
     QCOMPARE (rig.commands.last ().target, Radio::Frequency {1});
   }
 
+  void aRefusedDialGoesBack_data ()
+  {
+    QTest::addColumn<bool> ("reconnected");
+    QTest::addColumn<qint64> ("correction");
+    QTest::newRow ("same connection") << false << qint64 (0);
+    QTest::newRow ("same connection, Doppler correction") << false << qint64 (300);
+    QTest::newRow ("restored on a new connection") << true << qint64 (0);
+  }
+
+  void aRefusedDialGoesBack ()
+  {
+    QFETCH (bool, reconnected);
+    QFETCH (qint64, correction);
+    Owner frequency;
+    connectOwner (frequency);
+    IndependentRig rig;
+    frequency.setDesiredCorrection (correction, -correction);
+    QVERIFY (frequency.requestNominal (7074000, std::ref (rig)));
+    rig.establish (frequency, 0);
+    QVERIFY (frequency.requestNominal (70154000, std::ref (rig)));
+    if (reconnected)
+      {
+        frequency.setConnectionGeneration (2);
+        frequency.retry (2);
+        rig.appliedRx = 14100000;            // the new connection's own frequency
+        QVERIFY (frequency.requestNominal (70154000, std::ref (rig)));
+      }
+    int const refused = rig.commands.size () - 1;
+    // the order in which the answers arrive, here for the first attempt and one retry
+    for (int attempt = 0; attempt < 2; ++attempt)
+      {
+        rig.result (frequency, refused, Outcome::Pending, Basis::Retained);
+        RigFrequency::Result answer {rig.commands.at (refused), Outcome::Deferred, Basis::Retained, rig.appliedRx};
+        answer.retry = true;
+        frequency.handleResult (answer);
+        QCOMPARE (frequency.dialAfterRefusal (answer), Radio::Frequency {0});   // deferred, not refused
+        answer.refused = true;
+        QCOMPARE (frequency.dialAfterRefusal (answer), Radio::Frequency {7074000});
+      }
+    RigFrequency::Result answer {rig.commands.at (refused), Outcome::Deferred, Basis::Retained, rig.appliedRx};
+    answer.retry = answer.refused = true;
+    QVERIFY (frequency.requestNominal (7074000, std::ref (rig)));
+    QCOMPARE (rig.commands.size (), refused + 2);
+    QCOMPARE (rig.commands.last ().target, Radio::Frequency (7074000 + correction));
+    // a late answer about the refused dial does not undo the newer choice
+    frequency.handleResult (answer);
+    QCOMPARE (frequency.dialAfterRefusal (answer), Radio::Frequency {0});
+    rig.establish (frequency, refused + 1);
+    QCOMPARE (frequency.rx (), Radio::Frequency {7074000});
+    QVERIFY (!frequency.recoveryRequired ());
+  }
+
   void cfomCorrectionDeferredDuringStopTail_data ()
   {
     QTest::addColumn<qint64> ("initialCorrection");
@@ -290,6 +342,41 @@ private slots:
         QCOMPARE (rig.commands.at (0).target, rf);
         QCOMPARE (frequency.rx (), rf);
         QCOMPARE (frequency.remembered (), rf);
+      }
+  }
+
+  // A radio IQ slice is new at every connection: the saved dial is sent to it at start-up whatever
+  // the Monitor options say, and only then.
+  void aNewSliceGetsTheSavedDialAtStartup_data ()
+  {
+    QTest::addColumn<bool> ("newSlice");
+    QTest::addColumn<bool> ("monitorAtStartup");
+    QTest::newRow ("new slice, Monitor on") << true << true;
+    QTest::newRow ("new slice, Monitor off") << true << false;
+    QTest::newRow ("ordinary rig, Monitor on") << false << true;
+  }
+
+  void aNewSliceGetsTheSavedDialAtStartup ()
+  {
+    QFETCH (bool, newSlice);
+    QFETCH (bool, monitorAtStartup);
+    Owner frequency {rf};
+    IndependentRig rig;
+    auto context = automatic;
+    context.restore = false;
+    context.newSlice = newSlice;
+    context.monitorAtStartup = monitorAtStartup;
+    connectOwner (frequency);
+    frequency.reconcile (offline, initial, context, std::ref (rig));
+    QCOMPARE (rig.commands.size (), newSlice ? 1 : 0);
+    if (newSlice)
+      {
+        QCOMPARE (rig.commands.at (0).target, rf);
+        QCOMPARE (frequency.rx (), rf);
+      }
+    else
+      {
+        QCOMPARE (frequency.rx (), intermediate);
       }
   }
 

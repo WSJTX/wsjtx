@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "ModeSpectrumProfile.hpp"
+#include "DockWorkspace.hpp"
 #include "ui_mainwindow.h"
 #include "widegraph.h"
 #include "fastgraph.h"
@@ -41,19 +42,17 @@ void MainWindow::reconcileModeSpectrumProfile ()
 
   if (profile.primary == PrimarySpectrum::Fast)
     {
-      m_wideGraph->hide ();
-      if (m_fastGraph->isMinimized ()) m_fastGraph->showNormal ();
-      else m_fastGraph->show ();
+      DockWorkspace::hide (m_wideGraphDock);
+      DockWorkspace::ensureVisible (m_fastGraphDock);
     }
   else
     {
-      m_fastGraph->hide ();
-      if (m_wideGraph->isMinimized ()) m_wideGraph->showNormal ();
-      else m_wideGraph->show ();
+      DockWorkspace::hide (m_fastGraphDock);
+      DockWorkspace::ensureVisible (m_wideGraphDock);
     }
 
-  if (profile.echoSupplement) m_echoGraph->show ();
-  else m_echoGraph->hide ();
+  if (profile.echoSupplement) DockWorkspace::ensureVisible (m_echoGraphDock);
+  else DockWorkspace::hide (m_echoGraphDock);
 }
 
 void MainWindow::requestModeChange (ModeEntry::Request request, std::function<void()> setup)
@@ -62,6 +61,7 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
   if (setup) m_modeSetupContinuations.insert (identity, std::move (setup));
   while (auto operation = m_modeEntries.takeNext ())
     {
+      auto const previous_mode = m_mode;
       bool const leaving_fst4w = m_mode == "FST4W" && operation->request.mode != "FST4W";
       m_modeSetupActive = true;
       m_modeSetupMode = operation->request.mode;
@@ -72,6 +72,10 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       if (configured)
         {
           m_modeEntries.accept (operation->identity);
+          if (m_mode != previous_mode && m_mode != "Echo" && m_mode != "Q65"
+              && m_mode != "JT65" && m_mode != "JT4" && m_mode != "CW"
+              && m_astroController.doppler_tracking ())
+            m_astroController.set_tracking_selected (false);
           cancelDialSteps ();
           m_pendingModeRetune.cancel ();
           if (leaving_fst4w)
@@ -283,8 +287,8 @@ void MainWindow::setupFST4W()
   m_wideGraph->setPeriod(m_TRperiod,6912);
   m_wideGraph->setTxFreq(ui->WSPRfreqSpinBox->value());
   m_wideGraph->setRxFreq(ui->sbFST4W_RxFreq->value());
-  m_wideGraph->setTol(ui->sbFST4W_FTol->value());
   ui->sbFtol->setValue(100);
+  m_wideGraph->setTol(ui->sbFST4W_FTol->value());
   switch_mode (Modes::FST4W);
   statusChanged();
 }
@@ -350,8 +354,8 @@ void MainWindow::setupFT8()
       // longer valid in SuperFox/Hound (where the target comes from the
       // Active Stations widget via the $VERIFY$ flow).  Erase them so the
       // user-trap surface is gone.  Reported by AF8C, 2026-05-03.
-      ui->decodedTextBrowser->erase ();
-      ui->decodedTextBrowser2->erase ();
+      bandActivityDisplay ()->erase ();
+      rxFrequencyDisplay ()->erase ();
     }
     on_sbSubmode_valueChanged(ui->sbSubmode->value());
     ui->cbHoldTxFreq->setChecked (HoldTxFreqStatus);
@@ -383,19 +387,19 @@ void MainWindow::setupFT8()
   ui->cbAutoSeq->setChecked(true);
   m_TRperiod=15.0;
   ui->sbFtol->setValue (m_settings->value ("Ftol_SF", 50).toInt()); // restore last used Ftol parameter
-  ui->rh_decodes_headings_label->setText("  UTC   dB   DT Freq    " + tr ("Message"));
+  ui->rh_decodes_widget->setHeadings ("  UTC   dB   DT Freq    " + tr ("Message"));
   m_wideGraph->setPeriod(m_TRperiod,m_nsps);
   if (!m_tci_audio) {
     m_modulator->setTRPeriod(m_TRperiod); // TODO - not thread safe
     m_detector->setTRPeriod(m_TRperiod); // marshals to the audio thread
   }
-  ui->rh_decodes_title_label->setText(tr ("Rx Frequency"));
+  ui->rh_decodes_widget->setTitle (tr ("Rx Frequency"));
   if(SpecOp::FOX==m_specOp) {
-    ui->lh_decodes_title_label->setText(tr ("Stations calling DXpedition %1").arg (m_config.my_callsign()));
-    ui->lh_decodes_headings_label->setText( "Call         Grid   dB  Freq   Dist Age Cont Score");
+    ui->lh_decodes_widget->setTitle (tr ("Stations calling DXpedition %1").arg (m_config.my_callsign()));
+    ui->lh_decodes_widget->setHeadings ( "Call         Grid   dB  Freq   Dist Age Cont Score");
   } else {
-    ui->lh_decodes_title_label->setText(tr ("Band Activity"));
-    ui->lh_decodes_headings_label->setText( "  UTC   dB   DT Freq    " + tr ("Message"));
+    ui->lh_decodes_widget->setTitle (tr ("Band Activity"));
+    ui->lh_decodes_widget->setHeadings ( "  UTC   dB   DT Freq    " + tr ("Message"));
   }
 
   applyModeUiState({ModeUiControl::TxFirst, ModeUiControl::TxFrequency,
@@ -406,12 +410,10 @@ void MainWindow::setupFT8()
                     ModeUiControl::Respond, ModeUiControl::CqOnly});
   setTxButtonsEnabled(true);
   setTxFirstModeEnabled (true);
-  ui->cbAutoSeq->setEnabled(true);
   if(SpecOp::FOX==m_specOp) {
     ui->txFirstCheckBox->setChecked(true);
     setTxFirstModeEnabled (false);
     ui->cbHoldTxFreq->setChecked(true);
-    ui->cbAutoSeq->setEnabled(false);
     m_wideGraph->setSuperFox(false);
     if(m_config.superFox()) {
       ui->TxFreqSpinBox->setValue(750);            //SuperFox transmits at 750 Hz
@@ -434,7 +436,6 @@ void MainWindow::setupFT8()
     ui->houndButton->setChecked(true);
     ui->txFirstCheckBox->setChecked(false);
     setTxFirstModeEnabled (false);
-    ui->cbAutoSeq->setEnabled(false);
     if(ui->tabWidget->currentIndex() == fox_queue_tab_index) {
       ui->tabWidget->setCurrentIndex(standard_messages_tab_index);
     }
@@ -846,8 +847,8 @@ void MainWindow::setupCW()
     }
   m_wideGraph->setRxFreq(ui->RxFreqSpinBox_2->value());
   m_wideGraph->setTol(ui->sbFtol_2->value());
-  m_fastGraph->hide();
-  m_wideGraph->showNormal();
+  DockWorkspace::hide (m_fastGraphDock);
+  DockWorkspace::ensureVisible (m_wideGraphDock);
   setDecodeHeadings("", "");
   updateJttyPttStateLabel();
   refreshJttyMacroControls ();   // each live-entry mode has its own macro sets
@@ -1084,7 +1085,7 @@ void MainWindow::setupEcho()
   m_bFastMode=false;
   m_bFast9=false;
   WSPR_config(true);
-  ui->lh_decodes_headings_label->setText("  UTC    Hour    Level  Doppler  Width  Dgrd     N     Q     DF    SNR   dBerr   TS  EchoMsg");
+  ui->lh_decodes_widget->setHeadings ("  UTC    Hour    Level  Doppler  Width  Dgrd     N     Q     DF    SNR   dBerr   TS  EchoMsg");
   applyModeUiState({ModeUiControl::ClearAverage});
   setFastModeControls(false);
   ui->sbEchoAvg->values ({1, 2, 5, 10, 20, 50, 100});
@@ -1125,7 +1126,7 @@ void MainWindow::setupFreqCal()
   }
   setup_status_bar (true);
 //                               18:15:47      0  1  1500  1550.349     0.100    3.5   10.2
-  ui->lh_decodes_headings_label->setText("  UTC      Freq CAL Offset  fMeas       DF     Level   S/N");
+  ui->lh_decodes_widget->setHeadings ("  UTC      Freq CAL Offset  fMeas       DF     Level   S/N");
   ui->measure_check_box->setChecked (false);
   {
     QSignalBlocker const range {ui->freqcal_range_check_box};

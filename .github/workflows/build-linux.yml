@@ -530,7 +530,7 @@ jobs:
     needs: resolve-image
     if: inputs.arch == 'armhf'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     # Keep JavaScript actions on the host: the runner's x86_64 Node runtime
     # cannot execute in the ARMv7 container. Every explicit container mounts
     # the checkout at /work so CTest paths stay valid in test-armhf.

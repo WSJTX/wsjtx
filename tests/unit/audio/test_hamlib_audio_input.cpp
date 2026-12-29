@@ -40,6 +40,7 @@
 #include "Audio/AudioDeviceInfo.hpp"
 #include "Audio/AudioDevice.hpp"
 #include "Audio/HamlibAudioInput.hpp"
+#include "Audio/IqStreamRate.hpp"
 #include "DecDataMutex.hpp"
 #include "Detector/Detector.hpp"
 #include "Transceiver/HamlibStreamSession.hpp"
@@ -140,7 +141,7 @@ namespace
     static constexpr rig_model_t model = RIG_MAKE_MODEL (RIG_DUMMY, 999);
     static NetworkCredentialRig * active;
     rig_caps caps {};
-    confparams options[3] {};
+    confparams options[4] {};
     QMap<QString, QByteArray> values;
     RIG * configured_rig {nullptr};
     bool reject {false};
@@ -159,6 +160,7 @@ namespace
       caps.port_type = port;
       initialize = caps.rig_init;
       caps.rig_init = [] (RIG * rig) -> int {
+        active->configured_rig = rig;
         auto const result = active->initialize (rig);
         if (result == RIG_OK)
           static_cast<hamlib_port_t *> (rig_data_pointer (rig, RIG_PTRX_RIGPORT))->type.rig
@@ -175,11 +177,14 @@ namespace
       };
       if (username) add ("net_username", 101);
       if (password) add ("net_password", 102);
+#if HAVE_HAMLIB_STREAM_API
+      if (port == RIG_PORT_CUSTOM) add ("k4_password_file", 103);
+#endif
       caps.cfgparams = options;
-      caps.set_conf = [] (RIG * rig, token_t token, char const * value) -> int {
-        active->configured_rig = rig;
+      caps.set_conf = [] (RIG *, token_t token, char const * value) -> int {
         if (active->reject) return -RIG_ESECURITY;
-        active->values[token == 101 ? "net_username" : "net_password"] = value;
+        for (auto const& option : active->options)
+          if (option.name && option.token == token) active->values[option.name] = value;
         return RIG_OK;
       };
       active = this;
@@ -469,13 +474,58 @@ private slots:
     QTRY_COMPARE (sink.pcm, pcmSamples ({100, -100}));
   }
 
-  void icomNetworkConnectionIsConfigurableWithoutOpeningRadio ()
+#if HAVE_HAMLIB_STREAM_API
+  void k4NetworkUsesNetworkEndpointAndRequiresCatForAudioTx ()
   {
+    NetworkCredentialRig backend {false, true, RIG_PORT_CUSTOM};
+    QCOMPARE (backend.registration, RIG_OK);
+    backend.caps.macro_name = "RIG_MODEL_K4NET";
+    QFile settings {configuration_directory_->filePath ("hamlib_settings.json")};
+    QVERIFY (settings.open (QFile::WriteOnly));
+    auto removeSettings = qScopeGuard ([&] {settings.remove ();});
+    QByteArray const config {R"({"config":{"k4_password_file":"fixture-key-file"}})"};
+    QCOMPARE (settings.write (config), config.size ());
+    settings.close ();
+    static Transceiver::logger_type logger {boost::log::keywords::channel = "TEST"};
+    auto parameters = netrigctlParameters (QStringLiteral ("192.0.2.1:9204"));
+    parameters.hamlib_audio_rx = true;
+    {
+      HamlibTransceiver rx {&logger, backend.model, parameters};
+      QCOMPARE (backend.endpoint (), parameters.network_port.toLatin1 ());
+      QCOMPARE (backend.values.value ("k4_password_file"), QByteArray {"fixture-key-file"});
+      QVERIFY (!backend.values.contains ("net_password"));
+    }
+    parameters.hamlib_audio_tx = true;
+    auto failure = [&] () -> QString {
+      try { HamlibTransceiver rig {&logger, backend.model, parameters}; }
+      catch (std::exception const& error) { return QString::fromUtf8 (error.what ()); }
+      return {};
+    };
+    QVERIFY (failure ().contains ("CAT PTT"));
+    parameters.ptt_type = TransceiverFactory::PTT_method_CAT;
+    QCOMPARE (failure (), QString {});
+    QVERIFY (settings.open (QFile::WriteOnly | QFile::Truncate));
+    QByteArray const overridePtt {R"({"config":{"ptt_type":"None"}})"};
+    QCOMPARE (settings.write (overridePtt), overridePtt.size ());
+    settings.close ();
+    QVERIFY (failure ().contains ("CAT PTT"));
+    backend.caps.macro_name = "RIG_MODEL_OTHER";
+    QVERIFY (failure ().contains ("Unsupported CAT type"));
+  }
+#endif
+
+  void networkConnectionsAreConfigurableWithoutOpeningRadio ()
+  {
+    bool const integration = qEnvironmentVariableIntValue ("WSJTX_TEST_HAMLIB_INTEGRATION") == 1;
 #if HAVE_HAMLIB_STREAM_API
     static Transceiver::logger_type logger {
       boost::log::keywords::channel = "TEST"};
     TransceiverFactory::Transceivers registry;
     HamlibTransceiver::register_transceivers (&logger, &registry);
+    auto restoreDebug = qScopeGuard ([] {
+      rig_set_debug_callback (nullptr, nullptr);
+      rig_set_debug (RIG_DEBUG_NONE);
+    });
     auto const network = registry.constFind (QStringLiteral ("Icom IC-9700 (Network)"));
     QVERIFY (network != registry.constEnd ());
     QCOMPARE (network->port_type_, TransceiverFactory::Capabilities::network);
@@ -490,9 +540,59 @@ private slots:
     auto parameters = netrigctlParameters (QStringLiteral ("192.0.2.1:50001"));
     HamlibTransceiver rig {&logger, network->model_number_, parameters};
     QVERIFY (rig.streamSession ());
-    rig_set_debug_callback (nullptr, nullptr);
-    rig_set_debug (RIG_DEBUG_NONE);
+    if (!integration) return;
+
+#if HAVE_HAMLIB_IQ_API && defined (RIG_MODEL_SMARTSDR_IQ)
+    QCOMPARE (network->model_number_, 3096u);
+    auto const k4 = registry.value (QStringLiteral ("Elecraft K4 network (experimental)"));
+    QCOMPARE (k4.model_number_, 2990u);
+    QVERIFY (!k4.has_network_credentials_);
+    std::unique_ptr<RIG, decltype (&rig_cleanup)> elecraft {rig_init (k4.model_number_), rig_cleanup};
+    QVERIFY (elecraft);
+    QVERIFY (rig_token_lookup (elecraft.get (), "k4_password_file") != RIG_CONF_END);
+    auto const flex = registry.value (QStringLiteral ("FlexRadio SmartSDR"));
+    QCOMPARE (flex.model_number_, 23013u);
+    for (auto const& radio : {*network, k4, flex})
+      {
+        QCOMPARE (radio.port_type_, TransceiverFactory::Capabilities::network);
+        QVERIFY (radio.has_CAT_PTT_);
+        QVERIFY (radio.may_have_hamlib_audio_rx_);
+        QVERIFY (radio.may_have_hamlib_audio_tx_);
+        QVERIFY (!radio.may_have_radio_iq_);
+      }
+    auto const iq = registry.value (QStringLiteral ("FlexRadio (Receive IQ)"));
+    QCOMPARE (iq.model_number_, 23014u);
+    QVERIFY (iq.may_have_radio_iq_);
+    // A saved dial uses the full RF frequency for radio-side transverters.
+    for (auto model : {RIG_MODEL_SMARTSDR_A, RIG_MODEL_SMARTSDR, RIG_MODEL_SMARTSDR_IQ})
+      {
+        auto const * caps = rig_get_caps (model);
+        QVERIFY (caps);
+        for (auto ranges : {caps->rx_range_list1, caps->rx_range_list2})
+          {
+            QVERIFY (rig_get_range (ranges, 432174000., RIG_MODE_ALL));
+            QVERIFY (rig_get_range (ranges, 10368100000., RIG_MODE_ALL));
+          }
+      }
+    std::unique_ptr<RIG, decltype (&rig_cleanup)> receiver {rig_init (iq.model_number_), rig_cleanup};
+    QVERIFY (receiver);
+    QVERIFY (rig_token_lookup (receiver.get (), "iq_center") != RIG_CONF_END);
+    auto stream = receiver->caps->stream_caps;
+    QVERIFY (stream);
+    while (stream->formats && stream->type != RIG_STREAM_TYPE_IQ_RX) ++stream;
+    QVERIFY (stream->formats & RIG_STREAM_FORMAT_IQ_CF32);
+    QCOMPARE (stream->channels[0], 1);
+    for (auto hz : IqStreamRate::rates_hz)
+      {
+        auto rate = stream->sample_rates;
+        while (*rate && *rate != hz) ++rate;
+        QCOMPARE (*rate, hz);
+      }
 #else
+    QFAIL ("The integration profile requires Hamlib IQ and the dedicated SmartSDR IQ model");
+#endif
+#else
+    QVERIFY2 (!integration, "The integration profile requires Hamlib streaming");
     QSKIP ("Direct Hamlib network audio is disabled in this build.");
 #endif
   }
@@ -1772,5 +1872,5 @@ private slots:
 #endif
 };
 
-QTEST_MAIN (TestHamlibAudioInput)
+QTEST_GUILESS_MAIN (TestHamlibAudioInput)
 #include "test_hamlib_audio_input.moc"

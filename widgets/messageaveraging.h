@@ -21,10 +21,12 @@ public:
   ~MessageAveraging();
   void displayAvg(QString const&);
   void changeFont (QFont const&);
+  void write_settings ();
 
 private:
+  void closeEvent (QCloseEvent *) override;
+  void keyPressEvent (QKeyEvent *) override;
   void read_settings ();
-  void write_settings ();
   void setContentFont (QFont const&);
   QSettings * settings_;
 

@@ -1,4 +1,5 @@
 #include "qsymonitor.h"
+#include "WindowGeometryGuard.hpp"
 #include "ui_qsymonitor.h"
 #include "SettingsGroup.hpp"
 #include "Configuration.hpp"
@@ -8,6 +9,8 @@
 #include <QSettings>
 #include <QObject>
 #include <QCloseEvent>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QThread>
 #include <QLabel>
 #include <QWidget>
@@ -43,13 +46,15 @@ void QSYMonitor::getQSYData(QString value)
 
 void QSYMonitor::read_settings ()
 {
+  if (!isWindow ()) return;
   SettingsGroup g (settings_, "QSYMonitor");
-  move (settings_->value ("window/pos", pos ()).toPoint ());
-  restoreGeometry(settings_->value("geometry").toByteArray());
+  if (!WindowGeometryGuard::restore (*this, settings_->value ("geometry").toByteArray ()))
+    WindowGeometryGuard::restorePosition (*this, settings_->value ("window/pos"));
 }
 
 void QSYMonitor::write_settings ()
 {
+  if (!isWindow ()) return;
   SettingsGroup g (settings_, "QSYMonitor");
   settings_->setValue ("window/pos", pos ());
   settings_->setValue ("geometry", saveGeometry());
@@ -64,8 +69,18 @@ void QSYMonitor::changeFont (QFont const& font)
 
 void QSYMonitor::closeEvent (QCloseEvent * e)
 {
-  write_settings();
-  e->accept();                 // was ignore
+  write_settings ();
+  QWidget::closeEvent (e);
+}
+
+void QSYMonitor::keyPressEvent (QKeyEvent * event)
+{
+  if (isWindow () && event->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
+    }
+  QWidget::keyPressEvent (event);
 }
 
 void QSYMonitor::on_clearButton_clicked()

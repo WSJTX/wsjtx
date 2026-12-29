@@ -17,6 +17,7 @@ set (wsjt_qt_CXXSRCS
   DecDataMutex.cpp
   helper_functions.cpp
   qt_helpers.cpp
+  widgets/WindowGeometryGuard.cpp
   widgets/Theme.cpp
   widgets/MessageBox.cpp
   widgets/SuggestedFrequenciesDialog.cpp
@@ -64,6 +65,22 @@ set (wsjt_qt_CXXSRCS
   Transceiver/HamlibStreamSession.hpp
   Transceiver/HamlibTransceiver.cpp
   Transceiver/HamlibStreamSessionFailure.cpp
+  Audio/IqChannelizer.cpp
+  Audio/IqSpectrum.cpp
+  Audio/IqTimeAnchor.cpp
+  Audio/IqReceivePipeline.cpp
+  Audio/IqReceiveWriter.cpp
+  Audio/IqMultiChannelRx.cpp
+  Audio/IqMultiDecoder.cpp
+  Audio/IqDecodeMerge.cpp
+  Audio/IqDecodeText.cpp
+  Audio/IqCenter.cpp
+  Audio/IqHuntSlots.cpp
+  Audio/IqHuntQueue.cpp
+  Audio/IqHuntRun.cpp
+  Audio/IqHuntScheduler.cpp
+  Audio/IqMultiChannelHub.cpp
+  Transceiver/HamlibIqReceiver.cpp
   Transceiver/TCITransceiver.cpp
   Transceiver/HRDMessage.cpp
   Transceiver/HRDTransceiver.cpp
@@ -128,6 +145,7 @@ set (wsjt_qt_CXXSRCS
   item_delegates/SQLiteDateTimeDelegate.cpp
   models/CabrilloLog.cpp
   logbook/AD1CCty.cpp
+  logbook/AdifLog.cpp
   logbook/WorkedBefore.cpp
   logbook/Multiplier.cpp
   Network/NetworkAccessManager.cpp
@@ -207,6 +225,8 @@ set (wsjtx_CXXSRCS
   Modulator/Modulator.cpp
   Detector/Detector.cpp
   widgets/logqso.cpp
+  widgets/CentralLayout.cpp
+  widgets/DecodePane.cpp
   widgets/displaytext.cpp
   getfile.cpp
   Audio/soundout.cpp
@@ -220,6 +240,9 @@ set (wsjtx_CXXSRCS
   widgets/JttyMacroSets.cpp
   widgets/JttyMacroEditor.cpp
   widgets/widegraph.cpp
+  widgets/DockWorkspace.cpp
+  widgets/IqWaterfall.cpp
+  widgets/IqHuntPanel.cpp
   widgets/echograph.cpp
   widgets/echoplot.cpp
   widgets/fastgraph.cpp
@@ -227,9 +250,11 @@ set (wsjtx_CXXSRCS
   widgets/about.cpp
   widgets/UpdateBanner.cpp
   widgets/UpdateDialog.cpp
+  widgets/AstroController.cpp
   widgets/astro.cpp
   widgets/messageaveraging.cpp
   widgets/activeStations.cpp
+  widgets/CallRosterSpotDialog.cpp
   widgets/CallRosterWidget.cpp
   widgets/colorhighlighting.cpp
   WSPR/WsprTxScheduler.cpp
@@ -251,9 +276,11 @@ set (wsjtx_CXXSRCS
   Ft8MtdDecodeCoordinator.cpp
   FastDecode.cpp
   widgets/SpecOpLabel.cpp
+  widgets/MainWindowHelp.hpp
   widgets/mainwindow.cpp
   widgets/mainwindow_band.cpp
   widgets/mainwindow_call_roster.cpp
+  widgets/mainwindow_companions.cpp
   widgets/mainwindow_modes.cpp
   widgets/mainwindow_jtty.cpp
   widgets/mainwindow_jtty_receive.cpp
@@ -695,6 +722,7 @@ set (wsjt_FSRCS
   lib/ft8var/jt65_mod5.f90
   lib/ft8var/jt65_mod9.f90
   lib/ft8var/msgparservar.f90
+  lib/ft8var/osd174_91_pair_score.f90
   lib/ft8var/osd174_91var.f90
   lib/ft8var/partint.f90
   lib/ft8var/partintft8.f90

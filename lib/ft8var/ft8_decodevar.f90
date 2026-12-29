@@ -66,7 +66,7 @@ contains
 
     use omp_lib
     use ft8_codec_context, only: get_ft8_codec_state
-    use ft8_mtd_residual, only : mtd_publish_worker,mtd_transform_phase
+    use ft8_mtd_residual, only : mtd_publish_worker,mtd_transform_phase,mtd_max_candidates
     use decode_completion_module, only : write_decode_progress
 
     use ft8_mod1, only : ndecodes,allmessages,allsnrs,allfreq,odd,even,nmsg, &
@@ -92,7 +92,7 @@ contains
     real, intent(inout) :: residual(180000)
     complex, intent(inout) :: spectrum(0:96000)
     real, intent(inout) :: sync_spectra(NH1,NHSYM)
-    real candidate(4,460)
+    real, allocatable :: candidate(:,:)
     real qual !ft8md
     integer, intent(in) :: nQSOProgress,nfqso,nft8rxfsens,nftx,nfa,nfb,         &
          ncandthin,ndtcenter,nsec,napwid,nthr,numthreads,progress_generation
@@ -134,7 +134,7 @@ contains
 
     codec => this%knowledge
     if(.not.associated(codec)) codec => get_ft8_codec_state()
-    allocate(tmpcqsig(numcqsig))
+    allocate(tmpcqsig(numcqsig),candidate(4,mtd_max_candidates))
     allocate(osd_ws)
     oddtmp%lstate=.false.
     eventmp%lstate=.false.

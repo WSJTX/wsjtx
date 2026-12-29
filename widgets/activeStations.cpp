@@ -1,9 +1,11 @@
 #include "activeStations.h"
+#include "WindowGeometryGuard.hpp"
 
 #include <QSettings>
 #include <QApplication>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QScrollBar>
 #include <QStackedWidget>
 #include <QTableView>
 #include <QTextBlock>
@@ -23,6 +25,7 @@
 #include <utility>
 
 #include "CallRosterWidget.hpp"
+#include "PanelControlRow.hpp"
 #include "SettingsGroup.hpp"
 #include "Theme.hpp"
 #include "qt_helpers.hpp"
@@ -33,6 +36,32 @@
 
 namespace
 {
+  // QStackedLayout reports its preferred height as the minimum for a given
+  // width. Only the visible page's controls need space above or below its list.
+  class StationPagesLayout final : public QVBoxLayout
+  {
+  public:
+    explicit StationPagesLayout (QStackedWidget * stack)
+      : QVBoxLayout {stack->parentWidget ()}, stack_ {stack}
+    {
+      setContentsMargins (0, 0, 0, 0);
+      addWidget (stack);
+    }
+
+    int minimumHeightForWidth (int width) const override
+    {
+      auto * page = stack_->currentWidget ();
+      if (!page) return -1;
+      page->ensurePolished ();
+      auto const margins = page->contentsMargins ();
+      return page->layout ()->minimumHeightForWidth (width - margins.left () - margins.right ())
+        + margins.top () + margins.bottom ();
+    }
+
+  private:
+    QStackedWidget * stack_;
+  };
+
   QVector<QDate> sortedDays (QSet<QDate> const& days)
   {
     return DaysCalendar::sorted (days);
@@ -51,21 +80,31 @@ ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget 
   settings_ {settings},
   ui(new Ui::ActiveStations)
 {
-  auto * rootLayout = new QVBoxLayout {this};
-  rootLayout->setContentsMargins (0, 0, 0, 0);
-  rootLayout->setSpacing (0);
-
   m_stack = new QStackedWidget {this};
   m_stack->setObjectName (QStringLiteral ("activeStationsStack"));
-  rootLayout->addWidget (m_stack);
+  new StationPagesLayout {m_stack};
 
   m_callRoster = new CallRosterWidget {settings_, font, m_stack, rosterModel};
   m_callRoster->setObjectName (QStringLiteral ("callRosterWidget"));
   m_stack->addWidget (m_callRoster);
 
   m_legacyPage = new QWidget {m_stack};
+  m_legacyPage->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Ignored);
   m_legacyPage->setObjectName (QStringLiteral ("legacyActiveStationsPage"));
   ui->setupUi (m_legacyPage);
+  if (!isWindow ())
+    {
+      ui->verticalLayout->setContentsMargins (4, 4, 4, 4);
+      auto * filters = new PanelControlRow;
+      for (auto * control : {static_cast<QWidget *> (ui->sbMaxAge), static_cast<QWidget *> (ui->cbWantedOnly),
+                             static_cast<QWidget *> (ui->cbReadyOnly)})
+        {
+          ui->gridLayout_2->removeWidget (control);
+          filters->addControl (control);
+        }
+      filters->addStretch ();
+      ui->gridLayout_2->addLayout (filters, 0, 0, 1, 6);
+    }
   m_stack->addWidget (m_legacyPage);
 
   setWindowTitle (QApplication::applicationName () + " - " + tr ("Active Stations"));
@@ -76,9 +115,14 @@ ActiveStations::ActiveStations(QSettings * settings, QFont const& font, QWidget 
 
   auto * list = ui->RecentStationsPlainTextEdit;
   list->setReadOnly (true);
+  list->setLineWrapMode (QPlainTextEdit::NoWrap);
+  connect (list->horizontalScrollBar (), &QScrollBar::valueChanged, this,
+           [this] (int offset) { ui->header_label2->move (-offset, 0); });
   list->setTextInteractionFlags (Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
   list->setAccessibleName (tr ("Active stations"));
   list->viewport ()->installEventFilter (this);
+  list->viewport ()->setMouseTracking (true);
+  connect (list->verticalScrollBar (), &QScrollBar::valueChanged, this, [this] {updateHover ();});
   ui->sbMaxAge->setAccessibleName (tr ("Maximum age (T/R periods)"));
   ui->sbMaxRecent->setAccessibleName (tr ("Maximum stations"));
   ui->label->setBuddy (ui->rate);
@@ -119,6 +163,7 @@ void ActiveStations::keyPressEvent (QKeyEvent * event)
 void ActiveStations::changeFont (QFont const& font)
 {
   ui->header_label2->setStyleSheet (font_as_stylesheet (font));
+  fitStationHeader ();
   ui->RecentStationsPlainTextEdit->setStyleSheet (font_as_stylesheet (font));
   if (m_callRoster) m_callRoster->changeFont (font);
   updateGeometry ();
@@ -150,7 +195,7 @@ void ActiveStations::read_settings ()
   if (isWindow ())
     {
       auto const geom = settings_->value ("window/geometry").toByteArray ();
-      if (!geom.isEmpty ()) restoreGeometry (geom);
+      WindowGeometryGuard::restore (*this, geom);
     }
   ui->sbMaxRecent->setValue(settings_->value("MaxRecent",10).toInt());
   ui->sbMaxAge->setValue(settings_->value("MaxAge",10).toInt());
@@ -221,17 +266,31 @@ void ActiveStations::setupUi(DisplayMode mode) {
   ui->label->setVisible(numbered);
   ui->rate->setVisible(numbered);
 
-  if (m_stack)
+  fitStationHeader ();
+  auto * page = standard ? static_cast<QWidget *> (m_callRoster) : m_legacyPage;
+  bool const changed = m_stack->currentWidget () != page;
+  bool const focusList = isWindow () ? changed || !focusWidget ()
+                                    : changed && isAncestorOf (QApplication::focusWidget ());
+  if (changed)
     {
-      auto * page = standard ? static_cast<QWidget *> (m_callRoster) : m_legacyPage;
-      bool const focusList = isWindow () && (m_stack->currentWidget () != page || !focusWidget ());
+      // Hidden controls must not set the minimum width of the other page.
+      m_stack->currentWidget ()->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Ignored);
+      page->setSizePolicy (QSizePolicy::Preferred, QSizePolicy::Preferred);
       m_stack->setCurrentWidget (page);
-      if (focusList)
-        {
-          if (standard) m_callRoster->tableView ()->setFocus ();
-          else ui->RecentStationsPlainTextEdit->setFocus ();
-        }
     }
+  if (focusList) focusStationList ();
+}
+
+void ActiveStations::fitStationHeader ()
+{
+  ui->header_label2->adjustSize ();
+  ui->headerViewport->setFixedHeight (ui->header_label2->height ());
+}
+
+void ActiveStations::focusStationList ()
+{
+  if (showingRoster ()) m_callRoster->tableView ()->setFocus ();
+  else ui->RecentStationsPlainTextEdit->setFocus ();
 }
 
 void ActiveStations::displayRecentStations(DisplayMode mode, QString const& t)
@@ -241,11 +300,13 @@ void ActiveStations::displayRecentStations(DisplayMode mode, QString const& t)
 
   ui->RecentStationsPlainTextEdit->setPlainText(t);
   applyLineFormatting ();
+  updateHover ();
 }
 
 void ActiveStations::refreshThemeColors ()
 {
   applyLineFormatting ();
+  updateHover ();
   if (m_callRoster) m_callRoster->refreshThemeColors ();
 }
 
@@ -288,6 +349,12 @@ bool ActiveStations::eventFilter(QObject *watched, QEvent *event)
 {
   // Moving the text cursor to read or copy a decode must never call a station.
   auto *list = ui->RecentStationsPlainTextEdit;
+  if (watched == list->viewport() && (event->type() == QEvent::MouseMove || event->type() == QEvent::Leave))
+    {
+      m_hovering = event->type() == QEvent::MouseMove;
+      if (m_hovering) m_hoverPos = static_cast<QMouseEvent *>(event)->pos();
+      updateHover ();
+    }
   bool const doubleClick = event->type() == QEvent::MouseButtonDblClick;
   if (watched != list->viewport() || (!doubleClick && event->type() != QEvent::MouseButtonPress))
     return QWidget::eventFilter(watched, event);
@@ -313,11 +380,54 @@ bool ActiveStations::eventFilter(QObject *watched, QEvent *event)
 void ActiveStations::setClickOK(bool b)
 {
   m_clickOK=b;
+  updateHover ();
+}
+
+// Highlight the whole row under the pointer while a click there would call it.
+void ActiveStations::updateHover ()
+{
+  auto * list = ui->RecentStationsPlainTextEdit;
+  QList<QTextEdit::ExtraSelection> marks;
+  if (m_hovering && m_clickOK)
+    {
+      auto const cursor = list->cursorForPosition (m_hoverPos);
+      if (!cursor.block ().text ().isEmpty () && m_hoverPos.y () <= list->cursorRect (cursor).bottom ())
+        {
+          QTextEdit::ExtraSelection mark;
+          mark.cursor = cursor;
+          mark.cursor.clearSelection ();
+          // The Active group: a floating window that has not got the focus
+          // would otherwise mark the row in a barely visible gray.
+          auto const palette = list->palette ();
+          auto colour = palette.color (QPalette::Active, QPalette::Highlight);
+          if (Theme::systemContrast ())
+            {
+              auto const system = Theme::systemColors (QPalette::Highlight, QPalette::HighlightedText);
+              colour = system.background;
+              mark.format.setForeground (system.foreground);
+            }
+          else if (Theme::nightRendering ())
+            {
+              // Red text on a translucent red is hard to read: invert instead.
+              mark.format.setForeground (palette.color (QPalette::Active, QPalette::HighlightedText));
+            }
+          else
+            {
+              colour.setAlpha (90);
+            }
+          mark.format.setBackground (colour);
+          mark.format.setProperty (QTextFormat::FullWidthSelection, true);
+          marks << mark;
+        }
+    }
+  list->setExtraSelections (marks);
+  list->viewport ()->setCursor (marks.isEmpty () ? Qt::IBeamCursor : Qt::PointingHandCursor);
 }
 
 void ActiveStations::erase()
 {
   ui->RecentStationsPlainTextEdit->clear();
+  updateHover ();
 }
 
 bool ActiveStations::readyOnly()
@@ -424,6 +534,22 @@ void ActiveStations::setBandChanges(int n)
 void ActiveStations::setArrlDigiMode (bool enabled)
 {
   if (m_callRoster) m_callRoster->setArrlDigiMode (enabled);
+}
+
+void ActiveStations::setStationContext (QString const& myCall, QString const& myGrid,
+                                        QString const& band, QString const& mode, bool arrlDigi)
+{
+  if (m_callRoster) m_callRoster->setStationContext (myCall, myGrid, band, mode, arrlDigi);
+}
+
+void ActiveStations::setBandLookup (std::function<QString (quint64)> lookup)
+{
+  if (m_callRoster) m_callRoster->setBandLookup (std::move (lookup));
+}
+
+void ActiveStations::setMqttShare (HeardByMqttShare * share)
+{
+  if (m_callRoster) m_callRoster->setMqttShare (share);
 }
 
 void ActiveStations::saveSettings ()

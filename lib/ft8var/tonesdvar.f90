@@ -1,19 +1,20 @@
-subroutine tonesdvar(msgd,lcq,knowledge)
+subroutine tonesdvar(msgd,lcq,bank,knowledge)
 
   use packjt77, only: pack77_state
   use ft8_codec_context, only: get_ft8_codec_state
-  use ft8var_codec_context, only: genft8sdvar_for_state
+  use ft8var_codec_context, only: genft8sdvar_for_state,ft8var_legacy_rr73_tones
+  use ft8var_work_types, only: ft8_period_report_templates,ft8_hint_rr73,ft8_hint_grid
 
-  use ft8_mod1, only : csyncsd,csyncsdcq,itone76,idtone76,msgsd76, &
-       idtone76_valid,csyncsd_valid,csyncsdcq_valid
+  use ft8_mod1, only : csyncsd,csyncsdcq,csyncsd_valid,csyncsdcq_valid
   complex, allocatable :: csig0(:)
   character, intent(in) :: msgd*37
   character msg37*37,msgsent37*37,c1*12,c2*12,grid*6
-  character*4 rpt(75)
+  character*4 rpt(ft8_hint_grid-1)
   integer itone(79),itone1(79)
   integer*1 msgbits(77)
   logical(1), intent(in) :: lcq
   logical(1) lgrid,lr73,valid_first
+  type(ft8_period_report_templates), intent(out) :: bank
   type(pack77_state), target, optional, intent(inout) :: knowledge
   type(pack77_state), pointer :: codec
 
@@ -26,18 +27,11 @@ subroutine tonesdvar(msgd,lcq,knowledge)
            'R-15','R-16','R-17','R-18','R-19','R-20','R-21','R-22','R-23','R-24', &
            'R-25','R-26','RRR ','RR73','73  '/
 
-! taken from ft8_mod1
-!    integer itone76(76,79),idtone76(76,58)
-!    character*37 msgsd76(76)
-!    complex csyncsd(0:18,32),csyncsdcq(0:71,32)
-
   codec => get_ft8_codec_state()
   if(present(knowledge)) codec => knowledge
   lgrid=.false.; lr73=.false.
   valid_first=.false.
-  idtone76(1:76,1:58)=0
-  itone76(1:76,1:79)=0
-  idtone76_valid(1:76)=.false.
+  bank%valid=.false.
   if(lcq) then
     csyncsdcq_valid=.false.
   else
@@ -61,10 +55,10 @@ subroutine tonesdvar(msgd,lcq,knowledge)
     if(lgrid) then; grid=msgd(ispc2+1:ispc3-1); if(len_trim(grid).ne.4) grid='AA00'
     else; grid='AA00'
     endif
-    do i=1,75
+    do i=1,size(rpt)
       msg37='                                     '
       msg37=trim(c1)//' '//trim(c2)//' '//trim(rpt(i))
-      msgsd76(i)=msg37
+      bank%messages(i)=msg37
       i3=-1; n3=-1
       call genft8sdvar_for_state(codec,msg37,i3,n3,msgsent37,msgbits,itone)
       if(i3.lt.0) cycle
@@ -72,22 +66,19 @@ subroutine tonesdvar(msgd,lcq,knowledge)
         itone1=itone
         valid_first=.true.
       endif
-      idtone76(i,1:29)=itone(8:36)
-      idtone76(i,30:58)=itone(44:72)
-      itone76(i,1:79)=itone(1:79)
-      idtone76_valid(i)=.true.
-    enddo
-      msg37='                                     '
-      msg37=trim(c1)//' '//trim(c2)//' '//trim(grid)
-      msgsd76(76)=msg37
-      i3=-1; n3=-1
-      call genft8sdvar_for_state(codec,msg37,i3,n3,msgsent37,msgbits,itone)
-      if(i3.ge.0) then
-        idtone76(76,1:29)=itone(8:36)
-        idtone76(76,30:58)=itone(44:72)
-        itone76(76,1:79)=itone(1:79)
-        idtone76_valid(76)=.true.
+      bank%tones(:,i)=itone
+      bank%valid(i)=.true.
+      if(i.eq.ft8_hint_rr73) then
+        call ft8var_legacy_rr73_tones(msgbits,bank%legacy_rr73_tones)
       endif
+    enddo
+    msg37=trim(c1)//' '//trim(c2)//' '//trim(grid)
+    bank%messages(ft8_hint_grid)=msg37
+    call genft8sdvar_for_state(codec,msg37,i3,n3,msgsent37,msgbits,itone)
+    if(i3.ge.0) then
+      bank%tones(:,ft8_hint_grid)=itone
+      bank%valid(ft8_hint_grid)=.true.
+    endif
   endif
 
   if(.not.lcq .and. .not.valid_first) return

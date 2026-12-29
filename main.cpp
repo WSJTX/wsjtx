@@ -12,6 +12,7 @@
 
 #include <QApplication>
 #include <QAction>
+#include <QScopeGuard>
 #include <QActionGroup>
 #include <QProcessEnvironment>
 #include <QTemporaryFile>
@@ -53,7 +54,6 @@
 #include "HamlibLibraryFiles.hpp"
 #include "Logger.hpp"
 #include "PerformanceTrace.hpp"
-#include "prerelease_expiry.h"
 #include "revision_utils.hpp"
 #include "MetaDataRegistry.hpp"
 #include "qt_helpers.hpp"
@@ -61,13 +61,15 @@
 #include "SettingsGroup.hpp"
 //#include "TraceFile.hpp"
 #include "WSJTXLogging.hpp"
+#include "ApplicationPaths.hpp"
+#include "GuiTestTrace.hpp"
 #include "MultiSettings.hpp"
 #include "widgets/Theme.hpp"
 #include "widgets/mainwindow.h"
 #include "Audio/AudioInputSource.hpp"
 #include "Audio/soundout.h"
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
-#include <QUuid>
+#include "tests/integration/GuiTestWorkspace.hpp"
 #include "BestSPApplicationTestController.hpp"
 #include "WaitFeaturesApplicationTestController.hpp"
 #include "OperatingBandApplicationTestController.hpp"
@@ -187,6 +189,11 @@ namespace
 
   void report_unexpected_modal (QWidget const& modal)
   {
+    if (ApplicationPaths::managed ())
+      {
+        std::cerr << "Unexpected modal window class=" << modal.metaObject ()->className () << std::endl;
+        return;
+      }
     std::cerr << "WSJT-X startup smoke: unexpected modal window:"
               << " class=" << modal.metaObject ()->className ()
               << " objectName=\"" << diagnostic_text (modal.objectName ()).toStdString () << '"'
@@ -279,13 +286,18 @@ namespace
   {
     for (int i = 1; i < argc; ++i)
       {
-        if (QByteArray {argv[i]} == QByteArrayLiteral ("--test-mode")) return true;
+        auto const option = QByteArray {argv[i]};
+        if (option == "--test-mode" || option == "--startup-smoke-test") return true;
+#ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+        if (option.startsWith ("--") && option.endsWith ("-test")) return true;
+#endif
       }
     return false;
   }
 }
 
-int main(int argc, char *argv[])
+static int run_application (int argc, char *argv[], bool& startup_smoke_test,
+                            std::unique_ptr<QTemporaryDir>& owned_workspace)
 {
   PerformanceTrace::begin_run ("startup", "initial");
   PerformanceTrace::Phase process_bootstrap {"process.bootstrap"};
@@ -298,13 +310,13 @@ int main(int argc, char *argv[])
   if (test_mode_requested (argc, argv)) QStandardPaths::setTestModeEnabled (true);
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
   QApplication::setAttribute (Qt::AA_EnableHighDpiScaling);
+  QApplication::setAttribute (Qt::AA_UseHighDpiPixmaps);
 #endif
 
-  auto const env = QProcessEnvironment::systemEnvironment ();
+  Q_UNUSED (owned_workspace)
 
   ExceptionCatchingApplication a(argc, argv);
   Theme theme {a};
-  bool startup_smoke_test {false};
   bool automated_test {false};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
   bool live_audio_test {false};
@@ -390,6 +402,9 @@ int main(int argc, char *argv[])
       parser.addOption (startup_smoke_test_option);
 
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+      QCommandLineOption contest_log_test_option {"contest-log-test",
+        "Check QSO count updates after reopening the Cabrillo log in an isolated instance."};
+      parser.addOption (contest_log_test_option);
       QCommandLineOption live_audio_test_option (
         QStringList {} << "live-audio-test",
         "Feed a WAV fixture through the live receive path.", "wav-path");
@@ -508,7 +523,9 @@ int main(int argc, char *argv[])
       if (!parser.parse (a.arguments ()))
         {
 #if defined (Q_OS_WIN)
-          MessageBox::critical_message (nullptr, "Command line error", parser.errorText ());
+          if (qEnvironmentVariableIsSet ("WSJT_TEST_ROOT"))
+            std::cerr << "Invalid GUI test arguments" << std::endl;
+          else MessageBox::critical_message (nullptr, "Command line error", parser.errorText ());
 #else
           std::cerr << parser.errorText ().toLocal8Bit ().constData () << std::endl;
 #endif
@@ -548,6 +565,9 @@ int main(int argc, char *argv[])
 
       startup_smoke_test = parser.isSet (startup_smoke_test_option);
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+      bool const contest_log_test = parser.isSet (contest_log_test_option);
+      startup_smoke_test = startup_smoke_test || contest_log_test;
+      bool const companion_test = startup_smoke_test && qEnvironmentVariableIsSet ("WSJT_COMPANION_PANELS_TEST");
       live_audio_test = parser.isSet (live_audio_test_option);
       jtty_live_audio_test = parser.isSet (jtty_live_audio_test_option);
       jtty_tx_loopback_test = parser.isSet (jtty_tx_loopback_test_option);
@@ -730,37 +750,40 @@ int main(int argc, char *argv[])
 
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
       bool const scripted_radio_test = best_sp_test || wait_features_test || operating_band_test || update_check_test;
-      if (scripted_radio_test || qso_completion_test || fox_hound_exchange_test)
-        a.setApplicationName (a.applicationName () + (qso_completion_test ? " - QsoCompletion-"
-                              : fox_hound_exchange_test ? " - FoxHound-"
-                              : update_check_test ? " - UpdateCheck-"
-                              : operating_band_test ? " - OperatingBand-"
-                              : wait_features_test ? " - WaitFeatures-" : " - BestSP-")
-                              + QUuid::createUuid ().toString (QUuid::WithoutBraces));
-      auto scripted_test_environment = scripted_radio_test
-        || qso_completion_test || fox_hound_exchange_test
-        ? std::make_unique<BestSPTestEnvironment> () : nullptr;
+      if (scripted_radio_test || qso_completion_test || fox_hound_exchange_test || companion_test
+          || contest_log_test || (automated_test && qEnvironmentVariableIsSet ("WSJT_TEST_ROOT")))
+        {
+          auto const name = a.applicationName ();
+          GuiTest::selectProfile (owned_workspace);
+#ifdef Q_OS_LINUX
+          // The Q65 fixture exercises the native INI inside the launcher's private HOME.
+          if (startup_smoke_test && name.startsWith ("WSJT-X - CTEST-Q65-")
+              && qEnvironmentVariableIsSet ("WSJT_TEST_NATIVE_PROFILE"))
+            {
+              ApplicationPaths::profile.clear ();
+              a.setApplicationName (name);
+            }
 #endif
-      // now we have the application name we can open the logging and settings
-      WSJTXLogging lg;
-      LOG_INFO (program_title (revision ()) << " - Program startup");
-      process_bootstrap.finish ();
-      PerformanceTrace::milestone ("logging.ready");
-      PerformanceTrace::Phase process_prepare {"process.prepare"};
+        }
+#endif
+      auto const env = QProcessEnvironment::systemEnvironment ();
       // Take the instance lock BEFORE the settings are opened: opening them
       // backs up and may restore the settings file, which must never happen
       // underneath a running instance of the same rig name.
 
       // find the temporary files path
-      QDir temp_dir {QStandardPaths::writableLocation (QStandardPaths::TempLocation)};
+      QDir temp_dir {ApplicationPaths::managed () ? ApplicationPaths::profile
+                     : QStandardPaths::writableLocation (QStandardPaths::TempLocation)};
       Q_ASSERT (temp_dir.exists ()); // sanity check
 
       // disallow multiple instances with same instance key
-      auto const instance_lock_path = temp_dir.absoluteFilePath (a.applicationName () + ".lock");
+      auto const instance_lock_path = temp_dir.absoluteFilePath (ApplicationPaths::managed () ? QString {"instance.lock"} : a.applicationName () + ".lock");
+      GuiTestTrace::phase ("instance.acquire");
       QLockFile instance_lock {instance_lock_path};
       instance_lock.setStaleLockTime (0);
       while (!instance_lock.tryLock ())
         {
+          if (automated_test) throw std::runtime_error {"Cannot acquire the test instance lock"};
           if (QLockFile::LockFailedError == instance_lock.error ())
             {
               switch (query_lock_file_recovery (instance_lock, instance_lock_path))
@@ -797,20 +820,24 @@ int main(int argc, char *argv[])
             }
         }
 
-      QString settings_file;
-#ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
-      std::unique_ptr<QTemporaryDir> qso_test_directory;
-      if (qso_completion_test || fox_hound_exchange_test)
-        {
-          qso_test_directory = std::make_unique<QTemporaryDir> (
-            QDir::tempPath () + "/wsjtx-qso-completion-XXXXXX");
-          if (!qso_test_directory->isValid ())
-            throw std::runtime_error {"Cannot create a temporary QSO test directory"};
-          settings_file = qso_test_directory->filePath ("settings.ini");
-        }
-#endif
+      GuiTestTrace::phase ("instance.acquired");
+      WSJTXLogging lg;
+      LOG_INFO (program_title (revision ()) << " - Program startup");
+      process_bootstrap.finish ();
+      PerformanceTrace::milestone ("logging.ready");
+      PerformanceTrace::Phase process_prepare {"process.prepare"};
+      auto const settings_file = ApplicationPaths::managed ()
+        ? ApplicationPaths::config () + "/settings.ini" : QString {};
       MultiSettings multi_settings {parser.value (cfg_option), settings_file};
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+      if (ApplicationPaths::managed () && (multi_settings.settings ()->fileName () != settings_file
+          || multi_settings.settings ()->status () != QSettings::NoError || QFileInfo::exists (settings_file + ".lock")))
+        throw std::runtime_error {"Invalid initial test settings sync"};
+      if (companion_test)
+        multi_settings.settings ()->setValue ("MainWindow/LiveCQViewDisplayed", true);
+      auto const release_radio = qScopeGuard ([operating_band_test] {
+        if (operating_band_test) OperatingBandApplicationTestController::stopFixtures ();
+      });
       if (scripted_radio_test)
         {
           auto const error = operating_band_test
@@ -831,7 +858,6 @@ int main(int argc, char *argv[])
         }
       if (fox_hound_exchange_test)
         {
-          qputenv ("WSJT_QMAP_SHARED_MEMORY_KEY", a.applicationName ().toUtf8 ());
           auto * settings = multi_settings.settings ();
           auto const error = BestSPApplicationTestController::prepareSettings (settings);
           if (!error.isEmpty ()) throw std::runtime_error {error.toStdString ()};
@@ -863,12 +889,13 @@ int main(int argc, char *argv[])
 
       // Create a unique writeable temporary directory in a suitable location
       bool temp_ok {false};
-      QString unique_directory {ExceptionCatchingApplication::applicationName ()};
+      QString unique_directory {ApplicationPaths::managed () ? QString {"scratch"} : a.applicationName ()};
       do
         {
           if (!temp_dir.mkpath (unique_directory)
               || !temp_dir.cd (unique_directory))
             {
+              if (automated_test) throw std::runtime_error {"Cannot create test scratch directory"};
               MessageBox::critical_message (nullptr,
                                             a.translate ("main", "Failed to create a temporary directory"),
                                             a.translate ("main", "Path: \"%1\"").arg (temp_dir.absolutePath ()));
@@ -876,6 +903,7 @@ int main(int argc, char *argv[])
             }
           if (!temp_dir.isReadable () || !(temp_ok = QTemporaryFile {temp_dir.absoluteFilePath ("test")}.open ()))
             {
+              if (automated_test) throw std::runtime_error {"Cannot write test scratch directory"};
               auto button =  MessageBox::critical_message (nullptr,
                                                            a.translate ("main", "Failed to create a usable temporary directory"),
                                                            a.translate ("main", "Another application may be locking the directory"),
@@ -919,20 +947,29 @@ int main(int argc, char *argv[])
       }
 
       // create writeable data directory if not already there
-      auto writeable_data_dir = QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
+      auto writeable_data_dir = QDir {ApplicationPaths::data ()};
       if (!writeable_data_dir.mkpath ("."))
         {
+          if (automated_test) throw std::runtime_error {"Cannot create test data directory"};
           MessageBox::critical_message (nullptr, a.translate ("main", "Failed to create data directory"),
                                         a.translate ("main", "path: \"%1\"").arg (writeable_data_dir.absolutePath ()));
           throw std::runtime_error {"Failed to create data directory"};
         }
 
-      // set up SQLite database
+      GuiTestTrace::phase ("database.open");
       if (!QSqlDatabase::drivers ().contains ("QSQLITE"))
         {
           throw std::runtime_error {"Failed to find SQLite Qt driver"};
         }
       auto db = QSqlDatabase::addDatabase ("QSQLITE");
+      auto const close_database = qScopeGuard ([&db, automated_test] {
+        if (!automated_test) return;
+        auto const connection = db.connectionName ();
+        db.close ();
+        db = QSqlDatabase {};
+        QSqlDatabase::removeDatabase (connection);
+        GuiTestTrace::phase ("database.closed");
+      });
       db.setDatabaseName (writeable_data_dir.absoluteFilePath ("db.sqlite"));
       if (!db.open ())
         {
@@ -943,7 +980,14 @@ int main(int argc, char *argv[])
       // on system crash or application crash
       // db.exec ("PRAGMA synchronous=OFF"); // system crash risk
       // db.exec ("PRAGMA journal_mode=MEMORY"); // application crash risk
-      QSqlQuery {db}.exec ("PRAGMA locking_mode=EXCLUSIVE");
+      {
+        QSqlQuery policy {db};
+        bool const applied = policy.exec ("PRAGMA locking_mode=EXCLUSIVE");
+        if (ApplicationPaths::managed () && (!applied || !policy.next () || policy.value (0).toString () != "exclusive"
+            || QFileInfo {db.databaseName ()}.canonicalFilePath () != writeable_data_dir.absoluteFilePath ("db.sqlite")))
+          throw std::runtime_error {"Cannot verify exclusive test database"};
+      }
+      GuiTestTrace::phase ("database.ready");
       process_prepare.finish ();
 
       int result;
@@ -955,8 +999,6 @@ int main(int argc, char *argv[])
       bool qso_completion_succeeded {false};
       bool fox_hound_exchange_succeeded {false};
 #endif
-      auto const prerelease_expiration = QDateTime::fromSecsSinceEpoch (WSJT_PRERELEASE_EXPIRY, Qt::UTC);
-      bool prerelease_notice_pending = WSJT_PRERELEASE_EXPIRY > 0;
       auto const original_font = a.font ();
       auto const apply_application_appearance = [&] {
         auto font = original_font;
@@ -1011,6 +1053,7 @@ int main(int argc, char *argv[])
               sys_lg.push_record (boost::move (rec));
             }
 
+          GuiTestTrace::phase ("decoder.open");
           auto const sessionStatus = decoderSession.open (DecoderIpc::memoryName (instance_lock_path),
                                                         instance_lock_path + QStringLiteral (".decoder"));
           if (DecoderIpc::Status::Ok != sessionStatus)
@@ -1142,6 +1185,7 @@ int main(int argc, char *argv[])
               settings->setValue ("Configuration/clear_DXgrid", !qso_keep_grid);
             }
 #endif
+          GuiTestTrace::phase ("window.construct");
           MainWindow w(temp_dir, &multi_settings, decoderSession, downSampleFactor, splash.get (), env,
                        automated_test, hamlib_update, theme, std::move (audio_input),
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
@@ -1181,26 +1225,6 @@ int main(int argc, char *argv[])
           w.show();
           PerformanceTrace::milestone ("ui.show_returned");
           smoke_phase ("MainWindow shown");
-          if (prerelease_notice_pending)
-            {
-              prerelease_notice_pending = false;
-              QTimer::singleShot (0, &w, [&w, automated_test, prerelease_expiration] {
-                if (!automated_test)
-                  {
-                    auto const expiration_date = QLocale::c ().toString (
-                      prerelease_expiration.date (), "MMMM d, yyyy");
-                    MessageBox::critical_message (
-                      &w,
-                      "This is a pre-release version of WSJT-X " + version (false) + " made\n"
-                      "available for testing purposes.  By design it will\n"
-                      "be nonfunctional after " + expiration_date + ".");
-                  }
-                if (!automated_test && QDateTime::currentDateTimeUtc () >= prerelease_expiration)
-                  {
-                    w.close ();
-                  }
-              });
-            }
 #ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
           std::unique_ptr<LiveAudioTestController> live_audio_controller;
           std::unique_ptr<ReceiveHandoffTestController> receive_handoff_controller;
@@ -1353,7 +1377,7 @@ int main(int argc, char *argv[])
                     ? parser.value (mode_option).toUpper () : QStringLiteral ("JTTY");
                   if (!parser.isSet (mode_option)) w.set_mode_from_command_line ("FT8");
                 }
-              QTimer::singleShot (1000, &w, [&a, &w, &smoke_phase, &startup_smoke_ready, expectedMmttyMode] {
+              QTimer::singleShot (1000, &w, [&, expectedMmttyMode] {
                 smoke_phase ("event loop reached");
                 if (auto *modal = QApplication::activeModalWidget ())
                   {
@@ -1410,6 +1434,17 @@ int main(int argc, char *argv[])
                     }
                   smoke_phase ("mode actions exclusive");
                 }
+#ifdef WSJT_ENABLE_LIVE_AUDIO_TEST
+                if (contest_log_test || companion_test)
+                  if (auto const error = companion_test ? w.checkCompanionPanelsTest () : w.checkContestLogTest ();
+                      !error.isEmpty ())
+                    {
+                      std::cerr << error.toStdString () << std::endl;
+                      w.close ();
+                      a.exit (EXIT_FAILURE);
+                      return;
+                    }
+#endif
                 if (w.close ())
                   {
                     smoke_phase ("close accepted");
@@ -1425,7 +1460,9 @@ int main(int argc, char *argv[])
             }
           if (splash) splash->raise ();
           QObject::connect (&a, SIGNAL (lastWindowClosed()), &a, SLOT (quit()));
+          GuiTestTrace::phase ("event-loop.enter");
           result = a.exec();
+          GuiTestTrace::phase ("event-loop.exit");
           PerformanceTrace::milestone ("event_loop.exit");
           if (startup_smoke_test && !startup_smoke_ready)
             {
@@ -1475,6 +1512,7 @@ int main(int argc, char *argv[])
         }
       while (!multi_settings.exit () && !result && !automated_test);
 
+      GuiTestTrace::phase (result ? "scenario.failed" : "scenario.passed");
       // clean up lazily initialized resources
       jtty_release_fft_resources ();
       {
@@ -1488,11 +1526,24 @@ int main(int argc, char *argv[])
       fftwf_forget_wisdom ();
       fftwf_cleanup ();
 
-      temp_dir.removeRecursively (); // clean up temp files
-      if (startup_smoke_test && !result)
+      if (automated_test)
         {
-          smoke_phase ("cleanup complete");
-          std::cout << "WSJT-X startup smoke test passed" << std::endl;
+          decoderSession.detach ();
+          GuiTestTrace::phase ("decoder.detached");
+          if (ApplicationPaths::managed ())
+            multi_settings.settings ()->setValue ("GuiTest/CompletedRun", env.value ("WSJT_TEST_ID"));
+          auto const status = multi_settings.finalize ();
+          if (status != MultiSettings::Finalization::Complete)
+            {
+              std::cerr << (status == MultiSettings::Finalization::SyncFailed
+                            ? "Final settings sync failed" : "Exit backup failed") << std::endl;
+              result = EXIT_FAILURE;
+            }
+        }
+      if (!temp_dir.removeRecursively () && automated_test)
+        {
+          std::cerr << "Scratch cleanup failed" << std::endl;
+          result = EXIT_FAILURE;
         }
       return result;
     }
@@ -1502,7 +1553,10 @@ int main(int argc, char *argv[])
         {
           MessageBox::critical_message (nullptr, "Fatal error", e.what ());
         }
-      std::cerr << "Error: " << e.what () << '\n';
+      auto message = QString::fromLocal8Bit (e.what ());
+      if (ApplicationPaths::managed ())
+        message.replace (ApplicationPaths::profile, "<profile>").replace (QDir::homePath (), "<home>");
+      std::cerr << "Error: " << message.toStdString () << '\n';
     }
   catch (...)
     {
@@ -1514,4 +1568,19 @@ int main(int argc, char *argv[])
       throw;			// hoping the runtime might tell us more about the exception
     }
   return -1;
+}
+
+int main (int argc, char *argv[])
+{
+  bool smoke {false};
+  std::unique_ptr<QTemporaryDir> workspace;
+  int result = run_application (argc, argv, smoke, workspace);
+  GuiTestTrace::phase (result ? "application.failed" : "application.complete");
+  if (GuiTestTrace::failed || (workspace && !workspace->remove ())) result = EXIT_FAILURE;
+  if (smoke && !result)
+    {
+      std::cerr << "WSJT-X startup smoke: cleanup complete" << std::endl;
+      std::cout << "WSJT-X startup smoke test passed" << std::endl;
+    }
+  return result;
 }

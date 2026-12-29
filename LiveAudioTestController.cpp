@@ -30,7 +30,9 @@ extern dec_data_t& dec_data;
 #include <QLabel>
 #include <QProgressBar>
 #include <QRegularExpression>
+#include <QSpinBox>
 #include <QStandardPaths>
+#include "ApplicationPaths.hpp"
 #include <QStatusBar>
 #include <QEvent>
 #include <QMetaObject>
@@ -905,7 +907,7 @@ void LiveAudioTestController::prepareJttyWhenReady ()
   auto * savePath = m_window->findChild<QLabel *> ("save_path_display_label");
   auto * saveDecoded = m_window->findChild<QAction *> ("actionSave_decoded");
   auto * unsplitLog = m_window->findChild<QAction *> ("actionDon_t_split_ALL_TXT");
-  QDir const dataDirectory {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
+  QDir const dataDirectory {ApplicationPaths::data ()};
   if (!savePath || !saveDecoded || !unsplitLog) {
     fail (tr ("JTTY recording or logging controls were not found."));
     return;
@@ -950,6 +952,11 @@ void LiveAudioTestController::prepareJttyInput ()
   m_jttyCheckStage = JttyCheckStage::Live;
   auto const mailboxError = m_window->checkLiveAudioTestJttyMailboxOverflow ();
   if (!mailboxError.isEmpty ()) { fail (mailboxError); return; }
+  // Both the generated fixture and the captured transmission use a 1500 Hz tone.
+  auto * receive = m_window->findChild<QSpinBox *> ("RxFreqSpinBox_2");
+  if (!receive) { fail (tr ("JTTY receive frequency control was not found.")); return; }
+  receive->setValue (1500);
+  if (receive->value () != 1500) { fail (tr ("Cannot tune the JTTY fixture.")); return; }
   auto * lowerCase = m_window->findChild<QAbstractButton *> ("cbLowerCase");
   if (!lowerCase) { fail (tr ("JTTY display options were not found.")); return; }
   lowerCase->setChecked (false);

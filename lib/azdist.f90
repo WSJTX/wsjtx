@@ -60,6 +60,7 @@ subroutine azdist(MyGrid,HisGrid,utch,nAz,nEl,nDmiles,nDkm,nHotAz,nHotABetter)
   if(abs(dlat1+dlat2).lt.eps .and. abs(difflong-180.0).lt.eps) then
 ! Antipodes
      Dkm=20400
+     Dmiles=Dkm/1.609344
      go to 900
   endif
 

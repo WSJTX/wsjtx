@@ -44,7 +44,9 @@ class StreamingImageTests(unittest.TestCase):
                 self.assertTrue(required.isdisjoint(self.image_inputs(profile)))
 
     def test_image_installs_resampling_and_builds_before_writing_its_manifest(self):
-        self.assertIn("libsamplerate0-dev", DOCKERFILE)
+        for package in ("libsamplerate0-dev", "libopus-dev"):
+            self.assertIn(package, DOCKERFILE)
+            self.assertIn(package, WORKFLOW)
         build = "/usr/local/share/wsjtx-ci/build-hamlib-streaming-linux.sh"
         manifest = "/usr/local/bin/write-wsjtx-ci-manifest"
         self.assertIn(build, DOCKERFILE)

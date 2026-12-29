@@ -92,6 +92,16 @@ becomes visible when you check *Doppler tracking*.
 
 image::Astronomical_data.png[align="center",alt="Astronomical data"]
 
+You can close *Astronomical Data* during an EME QSO. Doppler tracking
+continues, and the *Doppler* menu on the main window's status bar lets
+you reopen the window or select *Stop Doppler tracking*. You can also
+stop tracking by unchecking *Doppler tracking* in the window.
+
+Tracking continues when switching between Q65, JT65, JT4, Echo and CW.
+Switching to another mode stops tracking. If you exit _WSJT-X_ with
+*Astronomical Data* closed, the next session starts with tracking off
+and remembers your choice of method.
+
 Five different types of Doppler tracking are provided:
 
 - Select *Full Doppler to DX Grid* if you know your QSO partner's locator

@@ -3,11 +3,14 @@
 
 #include <QComboBox>
 
+class Bands;
+
 class BandComboBox
   : public QComboBox
 {
 public:
   explicit BandComboBox (QWidget * = nullptr);
+  void updateMinimumWidth (Bands const&);
 
 private:
   void showPopup () override;

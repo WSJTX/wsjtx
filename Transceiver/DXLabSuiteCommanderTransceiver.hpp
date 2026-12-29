@@ -4,6 +4,7 @@
 #include <memory>
 
 #include <QByteArray>
+#include <QDeadlineTimer>
 
 #include "TransceiverFactory.hpp"
 #include "PollingTransceiver.hpp"
@@ -26,6 +27,8 @@ class DXLabSuiteCommanderTransceiver final
 
 public:
   static constexpr qint64 max_reply_bytes {64 * 1024};
+  static constexpr int socket_wait_ms {30000};
+  static constexpr unsigned max_reply_timeouts {4};
   static constexpr unsigned commander_stabilize_polls {10};
   static constexpr int commander_mode_stabilize_ms {5000};
 
@@ -46,8 +49,9 @@ public:
 
   static ReplyReadResult read_bounded_reply (QTcpSocket * socket,
                                              qint64 max_bytes = max_reply_bytes,
-                                             int wait_timeout_ms = 30000,
-                                             unsigned max_timeouts = 4);
+                                             int wait_timeout_ms = socket_wait_ms,
+                                             unsigned max_timeouts = max_reply_timeouts,
+                                             QDeadlineTimer deadline = QDeadlineTimer::Forever);
 
   static void register_transceivers (logger_type *, TransceiverFactory::Transceivers *, unsigned id);
 
@@ -70,10 +74,13 @@ protected:
   int mode_stabilize_ms () const override;
 
 private:
+  void send_frequency (Frequency, QDeadlineTimer = QDeadlineTimer::Forever);
+  Frequency query_frequency (QDeadlineTimer = QDeadlineTimer::Forever);
+  void poll_state (Frequency);
   MODE query_mode ();
-  void simple_command (QString const&);
-  QString command_with_reply (QString const&);
-  bool write_to_port (QString const&);
+  void simple_command (QString const&, QDeadlineTimer = QDeadlineTimer::Forever);
+  QString command_with_reply (QString const&, QDeadlineTimer = QDeadlineTimer::Forever);
+  bool write_to_port (QString const&, QDeadlineTimer);
   QString frequency_to_string (Frequency) const;
   Frequency string_to_frequency (QString) const;
 

@@ -68,29 +68,3 @@ macro (set_build_type)
   set (WSJT_RELEASE_CHANNEL "${_WSJT_RELEASE_CHANNEL}" CACHE STRING "Build release channel: DEVEL, BETA, RC, or GA." FORCE)
   message (STATUS "Building ${PROJECT_NAME} v${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}${BUILD_TYPE_REVISION}")
 endmacro ()
-
-function (wsjt_prerelease_expiry channel source_dir expiry_out)
-  if (channel STREQUAL "GA")
-    set (${expiry_out} 0 PARENT_SCOPE)
-    return ()
-  endif ()
-  set (build_epoch "$ENV{SOURCE_DATE_EPOCH}")
-  if (NOT build_epoch MATCHES "^[0-9]*$")
-    message (FATAL_ERROR "SOURCE_DATE_EPOCH must be a Unix time; got \"${build_epoch}\".")
-  endif ()
-  if (build_epoch STREQUAL "" AND GIT_EXECUTABLE AND EXISTS "${source_dir}/.git")
-    execute_process (
-      COMMAND "${GIT_EXECUTABLE}" -c "safe.directory=${source_dir}" -C "${source_dir}" log -1 --format=%ct
-      OUTPUT_VARIABLE build_epoch
-      OUTPUT_STRIP_TRAILING_WHITESPACE
-      ERROR_QUIET)
-  endif ()
-  if (NOT build_epoch MATCHES "^[0-9]+$" AND ARGC GREATER 3)
-    set (build_epoch "${ARGV3}")
-  elseif (NOT build_epoch MATCHES "^[0-9]+$")
-    string (TIMESTAMP build_epoch "%s" UTC)
-  endif ()
-  # The last second (UTC) of the 90th day after the build date.
-  math (EXPR expiry "(${build_epoch} / 86400 + 91) * 86400 - 1")
-  set (${expiry_out} "${expiry}" PARENT_SCOPE)
-endfunction ()

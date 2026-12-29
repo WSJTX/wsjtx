@@ -2,18 +2,19 @@ subroutine ft8sdvar(s8,srr,itone,msgd,msg37,lft8sd,lcq,knowledge)
 
   use packjt77, only: pack77_state
   use ft8_codec_context, only: get_ft8_codec_state
-  use ft8var_codec_context, only: genft8sdvar_for_state
+  use ft8var_codec_context, only: genft8sdvar_for_state,ft8var_legacy_rr73_tones
 
   use ft8_mod1, only : mycall
   real, intent(in) :: s8(0:7,79)
   real s8_1(0:7,79)
   character msgd*37,msg37*37,msg372*37,msgsent37*37,c1*12,c2*12
-  character*37 msg4(4)
-  integer idtone4(4,58),itone4(4,79)
+  character(len=37) :: messages(5)
+  integer :: template_tones(79,size(messages)),data_tones(58,size(messages))
   integer itone(79),itonedem(58),idtone(58),ip1(1)
   integer*1 msgbits(77)
   logical(1), intent(in) :: lcq
-  logical(1) lft8sd,lmatched(58),valid4(4)
+  logical(1) lft8sd,lmatched(58)
+  logical :: valid(size(messages))
   type(pack77_state), target, optional, intent(inout) :: knowledge
   type(pack77_state), pointer :: codec
 
@@ -35,13 +36,11 @@ subroutine ft8sdvar(s8,srr,itone,msgd,msg37,lft8sd,lcq,knowledge)
       return
     endif
     if(len_trim(c1).lt.3 .or. len_trim(c2).lt.3 .or. c2.eq.trim(mycall)) return
-    do i=1,4
-      msg4(i)='                                     '
-      if(i.eq.1) msg4(i)=msgd
-      if(i.eq.2) msg4(i)=trim(c1)//' '//trim(c2)//' RRR'
-      if(i.eq.3) msg4(i)=trim(c1)//' '//trim(c2)//' RR73'
-      if(i.eq.4) msg4(i)=trim(c1)//' '//trim(c2)//' 73'
-    enddo
+    messages(1)=msgd
+    messages(2)=trim(c1)//' '//trim(c2)//' RRR'
+    messages(3)=trim(c1)//' '//trim(c2)//' RR73'
+    messages(4)=trim(c1)//' '//trim(c2)//' 73'
+    messages(5)=messages(3)
   endif
 
   if(lcq) then
@@ -52,17 +51,19 @@ subroutine ft8sdvar(s8,srr,itone,msgd,msg37,lft8sd,lcq,knowledge)
     idtone(1:29)=itone(8:36)
     idtone(30:58)=itone(44:72)
   else
-    valid4=.false.
+    valid=.false.
+    template_tones=0
     do i=1,4
-      msg372=msg4(i)
-      i3=-1; n3=-1
-      call genft8sdvar_for_state(codec,msg372,i3,n3,msgsent37,msgbits,itone)
+      call genft8sdvar_for_state(codec,messages(i),i3,n3,msgsent37,msgbits,template_tones(:,i))
       if(i3.lt.0) cycle
-      valid4(i)=.true.
-      idtone4(i,1:29)=itone(8:36)
-      idtone4(i,30:58)=itone(44:72)
-      itone4(i,1:79)=itone(1:79)
+      valid(i)=.true.
+      if(i.eq.3) then
+        call ft8var_legacy_rr73_tones(msgbits,template_tones(:,5))
+        valid(5)=.true.
+      endif
     enddo
+    data_tones(1:29,:)=template_tones(8:36,:)
+    data_tones(30:58,:)=template_tones(44:72,:)
   endif
 
   do i=1,58
@@ -79,11 +80,11 @@ subroutine ft8sdvar(s8,srr,itone,msgd,msg37,lft8sd,lcq,knowledge)
     if(nmatch1.gt.26) then; lft8sd=.true.; msg37=msgd; return; endif
   else
     nmatchditer1=0; nbaseiter1=0; ncrcpatyiter1=0;
-    do i=1,4
-      if(.not.valid4(i)) cycle
+    do i=1,size(messages)
+      if(.not.valid(i)) cycle
       nmatch1=0; nbase1=0; ncrcpaty1=0
       do k=1,58
-        if(idtone4(i,k).eq.itonedem(k)) then
+        if(data_tones(k,i).eq.itonedem(k)) then
           nmatch1=nmatch1+1; if(k.lt.23) nbase1=nbase1+1; if(k.gt.25) ncrcpaty1=ncrcpaty1+1 ! CRC+parity
         endif
       enddo
@@ -94,9 +95,9 @@ subroutine ft8sdvar(s8,srr,itone,msgd,msg37,lft8sd,lcq,knowledge)
     if(imax.eq.0) return
     if(srr.gt.3.0 .and. nbaseiter1.lt.12) return ! prevent false decodes from the strong signals
     nmatch1=nmatchditer1; ncrcpaty1=ncrcpatyiter1!; nbase1=nbaseiter1
-    idtone(1:58)=idtone4(imax,1:58)
+    idtone(1:58)=data_tones(:,imax)
     if(nmatch1.gt.26 .and. ncrcpaty1.gt.10) then
-      lft8sd=.true.; msg37=msg4(imax); itone(1:79)=itone4(imax,1:79); return
+      lft8sd=.true.; msg37=messages(imax); itone(1:79)=template_tones(:,imax); return
     endif
     do k=1,58
       if(idtone(k).eq.itonedem(k)) lmatched(k)=.true. 
@@ -116,7 +117,7 @@ subroutine ft8sdvar(s8,srr,itone,msgd,msg37,lft8sd,lcq,knowledge)
     enddo
     if(nmatch2.gt.38 .and. ncrcpaty2.gt.19) then
       lft8sd=.true.
-      if(lcq) then; msg37=msgd; else; msg37=msg4(imax); itone(1:79)=itone4(imax,1:79); endif
+      if(lcq) then; msg37=msgd; else; msg37=messages(imax); itone(1:79)=template_tones(:,imax); endif
       return
     endif
 
@@ -132,7 +133,7 @@ subroutine ft8sdvar(s8,srr,itone,msgd,msg37,lft8sd,lcq,knowledge)
     enddo
     if(nmatch3.gt.44 .and. ncrcpaty3.gt.21) then
       lft8sd=.true.
-      if(lcq) then; msg37=msgd; else; msg37=msg4(imax); itone(1:79)=itone4(imax,1:79); endif
+      if(lcq) then; msg37=msgd; else; msg37=messages(imax); itone(1:79)=template_tones(:,imax); endif
       return
     endif
 
@@ -148,7 +149,7 @@ subroutine ft8sdvar(s8,srr,itone,msgd,msg37,lft8sd,lcq,knowledge)
     enddo
     if(nmatch4.gt.47 .and. ncrcpaty4.gt.23) then
       lft8sd=.true.
-      if(lcq) then; msg37=msgd; else; msg37=msg4(imax); itone(1:79)=itone4(imax,1:79); endif
+      if(lcq) then; msg37=msgd; else; msg37=messages(imax); itone(1:79)=template_tones(:,imax); endif
       return
     endif
 
@@ -165,7 +166,7 @@ subroutine ft8sdvar(s8,srr,itone,msgd,msg37,lft8sd,lcq,knowledge)
     if(nmatch5.gt.50 .and. (nmatch1.gt.21 .or. nmatch2.gt.31 .or. nmatch3.gt.38 .or. nmatch4.gt.46) .and. &
        ncrcpaty5.gt.25) then
       lft8sd=.true.
-      if(lcq) then; msg37=msgd; else; msg37=msg4(imax); itone(1:79)=itone4(imax,1:79); endif
+      if(lcq) then; msg37=msgd; else; msg37=messages(imax); itone(1:79)=template_tones(:,imax); endif
       return
     endif
 
@@ -182,7 +183,7 @@ subroutine ft8sdvar(s8,srr,itone,msgd,msg37,lft8sd,lcq,knowledge)
     if(nmatch6.gt.54 .and. (nmatch1.gt.22 .or. nmatch2.gt.27 .or. nmatch3.gt.35 .or. &
        (nmatch2-nmatch1).gt.9 .or. (nmatch3-nmatch2).gt.10) .and. ncrcpaty6.gt.29) then
       lft8sd=.true.
-      if(lcq) then; msg37=msgd; else; msg37=msg4(imax); itone(1:79)=itone4(imax,1:79); endif
+      if(lcq) then; msg37=msgd; else; msg37=messages(imax); itone(1:79)=template_tones(:,imax); endif
       return
     endif
 

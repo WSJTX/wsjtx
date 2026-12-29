@@ -23,6 +23,9 @@ subroutine decode_echo(id2,searching,rxcall)
   equivalence (ipk1,ipk(1))
   data c/' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'/
 
+! A clear can coincide with a fixed tone or a period rejected before decoding.
+  if(nsum.eq.0) p=0.
+
 ! Retrieve params known at time of transmission and saved in id2
   call save_echo_params(nDop,nDopAudio,nfrit,f1,fspread,ndf,itone,id2,-1)
   df=12000.0/NSPS
@@ -33,7 +36,6 @@ subroutine decode_echo(id2,searching,rxcall)
   if(i1.le.0 .or. i1.gt.4096 .or. i2.le.0 .or. i2.gt.4096) return
   nn=i2-i1+1
 
-  if(nclearave.ne.0) p=0.
   nfft=NZ
   df1=12000.0/nfft
   fac=2.0/(32767.0*nfft)

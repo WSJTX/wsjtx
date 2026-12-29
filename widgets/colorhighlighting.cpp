@@ -1,6 +1,10 @@
 #include "colorhighlighting.h"
+#include "WindowGeometryGuard.hpp"
 
 #include <QApplication>
+#include <QKeyEvent>
+#include <QKeySequence>
+#include <QSettings>
 #include <QString>
 
 #include "SettingsGroup.hpp"
@@ -20,11 +24,12 @@ namespace
 }
 
 ColorHighlighting::ColorHighlighting (QSettings * settings, DecodeHighlightingModel const& highlight_model, QWidget * parent)
-  : QDialog {parent}
+  : QWidget {parent}
   , ui {new Ui::ColorHighlighting}
   , settings_ {settings}
 {
   ui->setupUi(this);
+  if (isWindow ()) setWindowFlags (Qt::Dialog);
   setWindowTitle (QApplication::applicationName () + " - Colors");
   read_settings ();
   set_items (highlight_model);
@@ -37,14 +42,32 @@ ColorHighlighting::~ColorHighlighting()
 
 void ColorHighlighting::read_settings ()
 {
+  if (!isWindow ()) return;
   SettingsGroup group {settings_, "ColorScheme"};
-  restoreGeometry (settings_->value ("window/geometry").toByteArray ());
+  WindowGeometryGuard::restore (*this, settings_->value ("window/geometry").toByteArray ());
 }
 
 void ColorHighlighting::write_settings ()
 {
+  if (!isWindow ()) return;
   SettingsGroup group {settings_, "ColorScheme"};
   settings_->setValue ("window/geometry", saveGeometry ());
+}
+
+void ColorHighlighting::closeEvent (QCloseEvent * event)
+{
+  write_settings ();
+  QWidget::closeEvent (event);
+}
+
+void ColorHighlighting::keyPressEvent (QKeyEvent * event)
+{
+  if (isWindow () && event->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
+    }
+  QWidget::keyPressEvent (event);
 }
 
 void ColorHighlighting::set_items (DecodeHighlightingModel const& highlighting_model)

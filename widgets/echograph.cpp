@@ -1,5 +1,8 @@
 #include "echograph.h"
+#include "DockWorkspace.hpp"
+#include "WindowGeometryGuard.hpp"
 #include "commons.h"
+#include <QMainWindow>
 #include <QSettings>
 #include <QApplication>
 #include <QKeyEvent>
@@ -13,6 +16,24 @@
 #include "PerformanceTrace.hpp"
 
 #define NSMAX2 1366
+
+ads::CDockWidget * EchoGraph::addToWorkspace (DockWorkspace& workspace)
+{
+  return workspace.addStandalonePanel (
+      {"echoGraphDock", tr ("Echo Graph"),
+       ads::TopDockWidgetArea | ads::BottomDockWidgetArea,
+       "EchoGraph/geometry", size (), DockWorkspace::FloatingPlacement::ScreenCenter,
+       [this] { saveSettings (); }, DockWorkspace::EscapePolicy::CloseFloatingPanel}, this, *m_settings);
+}
+
+void EchoGraph::showEvent (QShowEvent * event)
+{
+  bool const docked = qobject_cast<QMainWindow *> (window ());
+  setMaximumSize (docked ? QSize {QWIDGETSIZE_MAX, QWIDGETSIZE_MAX} : QSize {2048, 880});
+  ui->echoPlot->setMinimumHeight (docked ? 100 : 200);
+  ui->echoPlot->setMaximumHeight (docked ? QWIDGETSIZE_MAX : 800);
+  QWidget::showEvent (event);
+}
 
 EchoGraph::EchoGraph(QSettings * settings, QWidget *parent) :
   QWidget {parent},
@@ -40,15 +61,14 @@ EchoGraph::EchoGraph(QSettings * settings, QWidget *parent) :
     }
   ui->cbBaseline->setFocusPolicy (Qt::StrongFocus);
   ui->pbColors->setFocusPolicy (Qt::StrongFocus);
-  setMaximumWidth(2048);
-  setMaximumHeight(880);
-  ui->echoPlot->setMaximumHeight(800);
+  setMaximumSize (2048, 880);
+  ui->echoPlot->setMaximumHeight (800);
 
 //Restore user's settings
   m_settings->beginGroup("EchoGraph");
   if (isWindow ())
     {
-      restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+      WindowGeometryGuard::restore (*this, m_settings->value ("geometry", saveGeometry ()).toByteArray ());
     }
   ui->echoPlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
   ui->echoPlot->setPlotGain(m_settings->value("PlotGain", 0).toInt());
@@ -69,7 +89,7 @@ EchoGraph::EchoGraph(QSettings * settings, QWidget *parent) :
 
 EchoGraph::~EchoGraph()
 {
-  saveSettings();
+  if (isWindow ()) saveSettings ();
 }
 
 void EchoGraph::closeEvent (QCloseEvent * e)
@@ -106,9 +126,9 @@ void EchoGraph::saveSettings()
   m_settings->endGroup();
 }
 
-void EchoGraph::setPlotAppearance (bool night, std::optional<QPalette> systemContrast)
+void EchoGraph::setPlotAppearance (Theme::Id theme, std::optional<QPalette> systemContrast)
 {
-  ui->echoPlot->setPlotAppearance (night, std::move (systemContrast));
+  ui->echoPlot->setPlotAppearance (theme, std::move (systemContrast));
 }
 
 void EchoGraph::plotSpec()

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "BestSPApplicationTestController.hpp"
+#include "GuiTestTrace.hpp"
 
 #include <cstdlib>
 #include <algorithm>
@@ -30,6 +31,8 @@
 #include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
+#include "ApplicationPaths.hpp"
+#include "tests/integration/GuiTestWorkspace.hpp"
 #include <QStatusBar>
 #include <QTextBlock>
 #include <QTextBrowser>
@@ -214,21 +217,6 @@ void completeScriptedTestDecode (DecoderBackend * backend)
   static_cast<ScriptedDecoderBackend *> (backend)->complete ();
 }
 
-BestSPTestEnvironment::BestSPTestEnvironment ()
-  : settingsPath_ {QDir {QStandardPaths::writableLocation (QStandardPaths::ConfigLocation)}
-      .filePath (QCoreApplication::applicationName () + ".ini")}
-  , dataPath_ {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}
-{
-}
-
-BestSPTestEnvironment::~BestSPTestEnvironment ()
-{
-  if (QDir::isAbsolutePath (settingsPath_)) QFile::remove (settingsPath_);
-  if (QDir::isAbsolutePath (dataPath_)
-      && QFileInfo {dataPath_}.fileName () == QCoreApplication::applicationName ())
-    QDir {dataPath_}.removeRecursively ();
-}
-
 QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
 {
   settings->clear ();
@@ -237,7 +225,11 @@ QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
     {
       QSettings source {restart_source, QSettings::IniFormat};
       source.sync ();
+      if (source.status () != QSettings::NoError || source.allKeys ().isEmpty ())
+        return "Cannot read the saved restart profile.";
       for (auto const& key : source.allKeys ()) settings->setValue (key, source.value (key));
+      for (auto const& key : {"Configuration/SaveDir", "Configuration/AzElDir",
+                              "Configuration/AdifLogFile", "MRUdir"}) settings->remove (key);
     }
   else
     {
@@ -270,8 +262,12 @@ QString BestSPApplicationTestController::prepareSettings (QSettings * settings)
           settings->setValue ("Common/HideEU", true);
         }
     }
+  GuiTestTrace::phase ("seed.sync");
   settings->sync ();
-  QDir const data {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
+  if (settings->status () != QSettings::NoError || QFileInfo::exists (settings->fileName () + ".lock"))
+    return "Cannot synchronize the isolated settings.";
+  GuiTestTrace::phase ("seed.synced");
+  QDir const data {ApplicationPaths::data ()};
   if (!QDir {}.mkpath (data.path ())) return "Cannot create isolated Best S+P data directory.";
   QFile countries {data.filePath ("cty.dat")};
   if (!countries.open (QIODevice::WriteOnly | QIODevice::Text)) return countries.errorString ();
@@ -303,6 +299,7 @@ BestSPApplicationTestController::BestSPApplicationTestController (
 
 void BestSPApplicationTestController::begin ()
 {
+  GuiTestTrace::phase ("controller.begin");
   window_->m_guiTimer.stop ();
   timeout_.start ();
   prepare ();
@@ -474,7 +471,7 @@ bool BestSPApplicationTestController::run ()
           if (!startRequest (14080000, QString {"Migrated %1 with BP %2"}.arg (candidate, bypass ? "on" : "off")))
             return false;
           window_->ui->cbBypass->setChecked (bypass);
-          auto* pane = window_->ui->decodedTextBrowser;
+          auto* pane = window_->bandActivityDisplay ();
           pane->clear ();
           if (!record (payload)) return false;
           if (!require (pane->toPlainText ().contains (payload) == bypass,
@@ -492,7 +489,7 @@ bool BestSPApplicationTestController::run ()
   {
     if (!startRequest (14080000, "Keep callers visible with explicit display exclusions")) return false;
     auto& config = window_->m_config;
-    auto * pane = window_->ui->decodedTextBrowser;
+    auto * pane = window_->bandActivityDisplay ();
     auto * ignore_action = window_->ui->actionHideIgnored;
     auto * cq_only = window_->ui->cbCQonly;
     auto const ignored_before = ignore_action->isChecked ();
@@ -671,7 +668,7 @@ bool BestSPApplicationTestController::workedTodaySelections ()
           if (!startRequest (14080000, QString {"%1 Today with BP %2"}
                              .arg (ignore ? "Ignore" : "Hide", bypass ? "on" : "off"))) return false;
           window_->ui->cbBypass->setChecked (bypass);
-          auto * pane = window_->ui->decodedTextBrowser;
+          auto * pane = window_->bandActivityDisplay ();
           pane->clear ();
           if (!record ("CQ JA1ABC PM95")) return false;
           auto const samples = window_->decodeRuleSamples ();
@@ -824,7 +821,7 @@ bool BestSPApplicationTestController::previewRuleExamples ()
 bool BestSPApplicationTestController::hiddenDecodeAlert ()
 {
   QScopedValueRollback<bool> mute {m_muted, false};
-  auto * pane = window_->ui->decodedTextBrowser;
+  auto * pane = window_->bandActivityDisplay ();
   DecodedText const decode {"120000 -10  0.3 1900 +  K1ABC K8WNT -10"};
   auto display = [&] (bool cqOnly) {
     return pane->displayDecodedText (decode, "K1ABC", "FT4", false, window_->m_logBook,
@@ -940,12 +937,12 @@ bool BestSPApplicationTestController::customRowAndOverlayAcceptanceTest ()
   QColor const custom_row_bg {"#ffd76b"};
 
   auto verify_band_activity_row = [&] (QColor const& expected_row_bg, QString const& stage) {
-    window_->ui->decodedTextBrowser->erase ();
+    window_->bandActivityDisplay ()->erase ();
     if (!startRequest (14080000, stage) || !record ("CQ JA1ABC PM95")) return false;
     window_->setBestSPArmed (false);
     static_cast<ScriptedDecoderBackend *> (backend_)->complete ();
     if (!waitUntil ([this] {return !window_->decoderBusy ();}, "Decoder did not finish.")) return false;
-    auto const block = window_->ui->decodedTextBrowser->document ()->lastBlock ();
+    auto const block = window_->bandActivityDisplay ()->document ()->lastBlock ();
     auto format_at = [&block] (int offset) {
       QTextCursor cursor {block};
       cursor.setPosition (block.position () + offset + 1);
@@ -1069,7 +1066,8 @@ bool BestSPApplicationTestController::customRowAndOverlayAcceptanceTest ()
     QProcess child;
     auto env = QProcessEnvironment::systemEnvironment ();
     env.insert ("QT_QPA_PLATFORM", "offscreen");
-    env.insert ("WSJT_QMAP_SHARED_MEMORY_KEY", "mem_qmap-test_wsjtx_best_sp_v2_restart");
+    if (!require (GuiTest::prepare (env, QDir {env.value ("WSJT_TEST_ROOT")}, "restart"),
+                  "Cannot prepare the restart profile.")) return false;
     env.insert ("WSJT_TEST_DECODE_RULES_V2_RESTART", window_->m_settings->fileName ());
     child.setProcessEnvironment (env);
     child.start (QCoreApplication::applicationFilePath (),
@@ -1137,13 +1135,13 @@ bool BestSPApplicationTestController::verifyRestartedV2Profile ()
   QColor const custom_row_bg {"#ffd76b"};
 
   window_->ui->cbBypass->setChecked (false);
-  window_->ui->decodedTextBrowser->erase ();
+  window_->bandActivityDisplay ()->erase ();
   if (!startRequest (14080000, scenario_) || !record ("CQ JA1ABC PM95")) return false;
   window_->setBestSPArmed (false);
   static_cast<ScriptedDecoderBackend *> (backend_)->complete ();
   if (!waitUntil ([this] {return !window_->decoderBusy ();}, "Restarted decoder did not finish.")) return false;
 
-  auto const block = window_->ui->decodedTextBrowser->document ()->lastBlock ();
+  auto const block = window_->bandActivityDisplay ()->document ()->lastBlock ();
   auto format_at = [&block] (int offset) {
     QTextCursor cursor {block};
     cursor.setPosition (block.position () + offset + 1);
@@ -1264,7 +1262,7 @@ bool BestSPApplicationTestController::competingCQSelections ()
     window_->ui->respondComboBox->setCurrentIndex (
       window_->ui->respondComboBox->findData (static_cast<int> (policy)));
   };
-  auto const activate = [this, &selectPolicy] (bool waitCall) {
+  auto const activate = [this, &selectPolicy] (bool waitCall, bool autoSeq = true) {
     window_->ui->cbAutoSeq->setChecked (true);
     if (waitCall)
       {
@@ -1275,7 +1273,7 @@ bool BestSPApplicationTestController::competingCQSelections ()
                         "The Wait and Call control did not activate its intent.");
       }
     selectPolicy (AutoRespondPolicy::First);
-    window_->ui->respondComboBox->setVisible (true);
+    window_->ui->cbAutoSeq->setChecked (autoSeq);
     window_->activateWindow ();
     window_->ui->autoButton->setFocus ();
     QApplication::processEvents (QEventLoop::ExcludeUserInputEvents);
@@ -1335,28 +1333,47 @@ bool BestSPApplicationTestController::competingCQSelections ()
   if (!require (window_->m_bestSP.armed (), "Inhibited Wait and Call prevented arming.")
       || !complete ("W1AW")) return false;
 
-  for (int const dormant : {0, 1, 2})
+  enum class Pause {Policy, AutoSeq, Swl, ArmWhileOff};
+  struct Scenario {Pause pause; QString description;};
+  Scenario const scenarios[] {
+    {Pause::Policy, "response policy reactivates dormant Pounce"},
+    {Pause::AutoSeq, "Auto Seq reactivates dormant Pounce"},
+    {Pause::Swl, "leaving SWL view reactivates dormant Pounce"},
+    {Pause::ArmWhileOff, "Pounce armed with Auto Seq off activates when restored"}
+  };
+  for (auto const& [pause, description] : scenarios)
     {
-      QString const scenarios[] {"response policy reactivates dormant Pounce",
-                                 "Auto Seq reactivates dormant Pounce",
-                                 "leaving SWL view reactivates dormant Pounce"};
-      if (!startRequest (14080000, scenarios[dormant])) return false;
+      if (!startRequest (14080000, description)) return false;
       window_->setBestSPArmed (false);
-      if (!activate (false)) return false;
-      if (dormant == 0) selectPolicy (AutoRespondPolicy::None);
-      else if (dormant == 1) window_->ui->cbAutoSeq->setChecked (false);
-      else window_->ui->actionSWL_Mode->trigger ();
+      if (!activate (false, pause != Pause::ArmWhileOff)) return false;
+      if (pause == Pause::Policy) selectPolicy (AutoRespondPolicy::None);
+      else if (pause == Pause::AutoSeq) window_->ui->cbAutoSeq->setChecked (false);
+      else if (pause == Pause::Swl) window_->ui->actionSWL_Mode->trigger ();
+      auto const * button = window_->ui->autoButton;
+      if (pause == Pause::ArmWhileOff
+          && !require (button->toolTip ().contains ("armed but paused")
+                       && button->accessibleDescription () == button->toolTip (),
+                       "Dormant Pounce was reported as active.")) return false;
       QKeyEvent key {QEvent::KeyPress, Qt::Key_B, Qt::AltModifier};
       QApplication::sendEvent (window_, &key);
       if (!require (pounce && window_->m_bestSP.armed (), "Dormant Pounce prevented arming.")
           || !record ("CQ JA1ABC PM95")) return false;
-      if (dormant == 0) selectPolicy (AutoRespondPolicy::First);
-      else if (dormant == 1) window_->ui->cbAutoSeq->setChecked (true);
-      else window_->ui->actionSWL_Mode->trigger ();
+      if (pause == Pause::Policy) selectPolicy (AutoRespondPolicy::First);
+      else if (pause == Pause::Swl) window_->ui->actionSWL_Mode->trigger ();
+      else window_->ui->cbAutoSeq->setChecked (true);
       if (!feedbackMatches (false, pounceCanceled)) return false;
       scripted->record ("CQ W1AW FN31");
       if (!complete ("W1AW")) return false;
     }
+
+  if (!startRequest (14080000, "Pounce still competes while the lower panel is hidden")) return false;
+  window_->setBestSPArmed (false);
+  if (!activate (false)) return false;
+  window_->ui->lower_panel_widget->hide ();
+  if (!attemptArming (true, pounceRejected)) return false;
+  scripted->record ("CQ W1AW FN31");
+  if (!complete ("W1AW")) return false;
+  window_->ui->lower_panel_widget->show ();
 
   if (!startRequest (14080000, "no eligible winner retains arming across receptions")) return false;
   auto const armedFeedback = window_->ui->pbBestSP->accessibleDescription ();
@@ -1750,13 +1767,29 @@ bool BestSPApplicationTestController::contextAndReplyPaths ()
       if (!startRequest (14080000, policy == AutoRespondPolicy::First
                          ? "direct reply reaches CQ First while Best S+P is armed"
                          : "direct reply reaches CQ Max Distance while Best S+P is armed")) return false;
-      window_->ui->respondComboBox->setVisible (true);
+      window_->ui->cbAutoSeq->setChecked (true);
       window_->ui->respondComboBox->setCurrentIndex (
         window_->ui->respondComboBox->findData (static_cast<int> (policy)));
       window_->genStdMsgs ("-10");
       window_->setTxMsg (6);
       window_->m_bCallingCQ = true;
       window_->ui->autoButton->click ();
+      if (!require (window_->pendingCqAutoRespondIntent (), "No pending CQ in the normal layout.")) return false;
+      window_->ui->actionSWL_Mode->trigger ();
+      if (!require (!window_->pendingCqAutoRespondIntent (), "SWL view allowed a new CQ response.")) return false;
+      window_->ui->actionSWL_Mode->trigger ();
+      if (policy == AutoRespondPolicy::First)
+        {
+          window_->showMinimized ();
+          if (!require (window_->isMinimized (), "Cannot minimize the CQ test window.")) return false;
+        }
+      else
+        {
+          window_->ui->lower_panel_widget->hide ();
+          if (!require (!window_->ui->respondComboBox->isVisible (), "The response control is still visible.")) return false;
+        }
+      if (!require (window_->pendingCqAutoRespondIntent () && window_->m_bestSP.armed (),
+                    "The window layout suppressed pending CQ or canceled Best S+P.")) return false;
       window_->m_autoRespondPeriodState.observePeriod (
         window_->m_dateTimeSeqStart, true, window_->pendingCqAutoRespondIntent (), policy);
       if (!require (window_->m_bestSP.armed ()
@@ -1767,6 +1800,8 @@ bool BestSPApplicationTestController::contextAndReplyPaths ()
                     && window_->m_auto && window_->m_QSOProgress != QsoProgress::Calling,
                     "A directed reply was suppressed instead of reaching the CQ responder.")
           || !complete ("W1AW")) return false;
+      window_->ui->lower_panel_widget->show ();
+      window_->showNormal ();
     }
 
   if (!startRequest (14080000, "configuration rename preserves retained reception")) return false;

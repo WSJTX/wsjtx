@@ -3,6 +3,8 @@
 #include <QTest>
 
 #include "MultiSettings.hpp"
+#include "SettingsBackup.hpp"
+#include <QSettings>
 
 class TestMultiSettingsPermissions final
   : public QObject
@@ -10,6 +12,36 @@ class TestMultiSettingsPermissions final
   Q_OBJECT
 
 private slots:
+  void closingFlushesTheLastValueOnce ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    auto const path = directory.filePath ("settings.ini");
+    MultiSettings settings {{}, path};
+    settings.settings ()->setValue ("Configuration/MyCall", "K1ABC");
+    QCOMPARE (settings.finalize (), MultiSettings::Finalization::Complete);
+    QVERIFY (!QFileInfo::exists (path + ".lock"));
+    auto const backups = SettingsBackup::backups (path);
+    QCOMPARE (backups.size (), 1);
+    QVERIFY (SettingsBackup::file_holds_value (backups.first (), "MyCall", "K1ABC"));
+    QVERIFY (QFile::remove (backups.first ()));
+    QCOMPARE (settings.finalize (), MultiSettings::Finalization::Complete);
+    QVERIFY (SettingsBackup::backups (path).isEmpty ());
+  }
+
+  void closingReportsBackupFailure ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+    auto const path = directory.filePath ("settings.ini");
+    MultiSettings settings {{}, path};
+    QFile obstacle {SettingsBackup::backup_directory (path)};
+    QVERIFY (obstacle.open (QFile::WriteOnly));
+    settings.settings ()->setValue ("Configuration/MyCall", "K1ABC");
+    QCOMPARE (settings.finalize (), MultiSettings::Finalization::BackupFailed);
+    QVERIFY (SettingsBackup::file_holds_value (path, "MyCall", "K1ABC"));
+  }
+
   void settingsFileIsOwnerOnly ()
   {
 #ifndef Q_OS_WIN

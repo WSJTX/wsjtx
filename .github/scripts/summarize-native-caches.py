@@ -7,7 +7,7 @@ import os
 
 
 LABELS = {
-    "qt": "Qt", "libusb": "libusb", "portaudio": "PortAudio", "fftw": "FFTW",
+    "qt": "Qt", "qt-ads": "Qt-ADS", "libusb": "libusb", "portaudio": "PortAudio", "fftw": "FFTW",
     "boost": "Boost", "hamlib": "Hamlib",
 }
 

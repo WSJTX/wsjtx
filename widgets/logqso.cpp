@@ -1,4 +1,5 @@
 #include "logqso.h"
+#include "WindowGeometryGuard.hpp"
 
 #include <QLocale>
 #include <QString>
@@ -132,7 +133,7 @@ LogQSO::~LogQSO ()
 void LogQSO::loadSettings ()
 {
   m_settings->beginGroup ("LogQSO");
-  restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+  WindowGeometryGuard::restore (*this, m_settings->value ("geometry", saveGeometry ()).toByteArray ());
   ui->cbTxPower->setChecked (m_settings->value ("SaveTxPower", false).toBool ());
   ui->cbComments->setChecked (m_settings->value ("SaveComments", false).toBool ());
   ui->cbPropMode->setChecked (m_settings->value ("SavePropMode", false).toBool ());

@@ -1,7 +1,7 @@
 #ifndef COLORHIGHLIGHTING_H_
 #define COLORHIGHLIGHTING_H_
 
-#include <QDialog>
+#include <QWidget>
 #include <QScopedPointer>
 
 class QSettings;
@@ -12,7 +12,7 @@ namespace Ui {
 }
 
 class ColorHighlighting final
-: public QDialog
+: public QWidget
 {
   Q_OBJECT;
 
@@ -23,6 +23,8 @@ class ColorHighlighting final
   Q_SLOT void set_items (DecodeHighlightingModel const&);
 
  private:
+  void closeEvent (QCloseEvent *) override;
+  void keyPressEvent (QKeyEvent *) override;
   void read_settings ();
   void write_settings ();
 

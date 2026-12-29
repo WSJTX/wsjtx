@@ -16,14 +16,14 @@ module ft8_mod1
   complex csync(0:6,32),csynce(0:18,32),csyncsd(0:18,32),         &
        csyncsdcq(0:57,32),csynccq(0:7,32),ctwkw(11,32),ctwkn(11,32),      &
        ctwk256(256)
-  character*37 allmessages(200),msgsd76(76),msg(56),msgroot,msgincall(174)
+  character*37 allmessages(200),msg(56),msgroot,msgincall(174)
   character(len=12), private :: lasthcall=''
   character mycall12_0*12,mycall12_00*12,hiscall12_0*12,     &
        hisgrid4*4,hisgrid*6 !ft8md w3sz added hisgrid
   character(len=12) :: mycall,hiscall,mybcall,hisbcall
   real allfreq(200),windowc1(0:54),windowx(0:200),pivalue,facx,twopi,     &
        facc1,dt,sumxdtt(24),avexdt,xdtincall(174)
-  integer itone76(76,79),idtone76(76,58),itone56(56,79),idtone56(56,58),  &
+  integer itone56(56,79),idtone56(56,58),                                 &
        idtone25(25,58),allsnrs(200),apsym(58),idtonemyc(58),mcq(29),      &
        mrrr(19),m73(19),naptypes(0:5,27),icos7(0:6),                    &
        graymap(0:7),nappasses(0:5),nmsg,ndecodes,nlasttx,mycalllen1,      &
@@ -41,7 +41,7 @@ module ft8_mod1
   logical, private :: result_overflow=.false.
   logical(1) lapmyc,lagcc,lagccbail,lhound,lenabledxcsearch,              &
        lwidedxcsearch,lmultinst,lskiptx1,ltxing
-  logical(1) idtone25_valid(25),idtone56_valid(56),idtone76_valid(76)
+  logical(1) idtone25_valid(25),idtone56_valid(56)
   logical(1) csyncsd_valid,csyncsdcq_valid,idtonecqdx_valid
   data maskincallthr/0,30,45,55,65,75,85,90,95,100,105,110,115,120,125,   &
        130,135,140,145,150,155,160,165,170,175/
@@ -121,7 +121,6 @@ module ft8_mod1
   data avexdt/0.0/
   data idtone25_valid/25*.false./
   data idtone56_valid/56*.false./
-  data idtone76_valid/76*.false./
   data idtonecqdx_valid/.false./
   data csyncsd_valid/.false./
   data csyncsdcq_valid/.false./
@@ -639,7 +638,6 @@ contains
     ncandallthr=0
     idtone25_valid=.false.
     idtone56_valid=.false.
-    idtone76_valid=.false.
     idtonecqdx_valid=.false.
     csyncsd_valid=.false.
     csyncsdcq_valid=.false.

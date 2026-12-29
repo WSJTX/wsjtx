@@ -24,6 +24,16 @@ namespace
     return QStringLiteral ("%1 km").arg (distanceKm);
   }
 
+  QString formatAccessibleSpotAge (qint64 ageSeconds)
+  {
+    if (ageSeconds < 60)
+      {
+        return CallRosterModel::tr ("less than 1 minute");
+      }
+    qint64 const mins = ageSeconds / 60;
+    return CallRosterModel::tr ("%n minute(s)", "", int (mins));
+  }
+
   int wantedSortRank (CallRosterEntry const& e)
   {
     bool const newDxcc = e.workedDxccOnBandKnown && !e.workedDxccOnBand;
@@ -62,6 +72,7 @@ QString CallRosterModel::columnTitle (Column column)
     case Call: return tr ("Call");
     case Calling: return tr ("Calling");
     case Snr: return tr ("SNR");
+    case Spot: return tr ("Spot");
     case Freq: return tr ("Freq");
     case Grid: return tr ("Grid");
     case Dxcc: return tr ("DXCC");
@@ -101,6 +112,29 @@ QString CallRosterModel::formatAge (qint64 ageSeconds)
   return QStringLiteral ("%1h%2m").arg (hrs).arg (remMins, 2, 10, QLatin1Char ('0'));
 }
 
+QString CallRosterModel::formatSpot (int snr, qint64 ageSeconds)
+{
+  if (ageSeconds < 0) ageSeconds = 0;
+  QString const ageText = ageSeconds < 60
+    ? QStringLiteral ("<1m")
+    : QStringLiteral ("%1m").arg (ageSeconds / 60);
+  return QStringLiteral ("%1/%2").arg (signedSnr (snr), ageText);
+}
+
+QString CallRosterModel::baseMode (QString const& raw)
+{
+  auto mode = raw.trimmed ().toUpper ();
+  if (auto const dash = mode.indexOf (QLatin1Char ('-')); dash > 0) mode.truncate (dash);
+  static QStringList const bases {
+    QStringLiteral ("Q65"), QStringLiteral ("JT4"), QStringLiteral ("JT65"), QStringLiteral ("JT9")};
+  for (auto const& base : bases)
+    {
+      if (mode.size () == base.size () + 1 && mode.startsWith (base) && mode.back ().isLetter ())
+        return base;
+    }
+  return mode;
+}
+
 QString CallRosterModel::normalizeCall (QString const& call)
 {
   return call.trimmed ().toUpper ();
@@ -126,10 +160,13 @@ QVariant CallRosterModel::headerData (int section, Qt::Orientation orientation, 
     {
       return columnTitle (static_cast<Column> (section));
     }
-  if (role == Qt::ToolTipRole)
+  if (role == Qt::ToolTipRole || role == Qt::AccessibleDescriptionRole)
     {
       switch (static_cast<Column> (section))
         {
+        case Spot:
+          return tr ("Latest PSK Reporter report of your signal by this station (dB / age). "
+                     "Blank means no recent report; not all stations upload.");
         case Grid: return tr ("Maidenhead grid (* = new on band)");
         case Dxcc: return tr ("DXCC entity (* = new on band)");
         case TxSlot: return tr ("Station's transmit slot (Even = 1st, Odd = 2nd)");
@@ -149,10 +186,13 @@ QVariant CallRosterModel::data (QModelIndex const& index, int role) const
       return {};
     }
 
-  auto const& e = rows_.at (index.row ());
+  auto const& row = rows_.at (index.row ());
+  auto const& e = row.entry;
   auto const col = static_cast<Column> (index.column ());
   qint64 const now = nowMs_ > 0 ? nowMs_ : QDateTime::currentMSecsSinceEpoch ();
   qint64 const ageSecs = e.lastHeardMs > 0 ? qMax<qint64> (0, (now - e.lastHeardMs) / 1000) : 0;
+  bool const hasSpot = spotsEnabled_ && row.spot.has_value () && isSpotWithinWindow (*row.spot, now);
+  bool const spotRecent = hasSpot && isSpotRecent (*row.spot, now);
   bool const isNewDxcc = e.workedDxccOnBandKnown && !e.workedDxccOnBand && !e.dxccName.isEmpty ();
   bool const isNewGrid = e.workedGridOnBandKnown && !e.workedGridOnBand && !e.grid.isEmpty ();
 
@@ -164,6 +204,9 @@ QVariant CallRosterModel::data (QModelIndex const& index, int role) const
         case Call: return e.call;
         case Calling: return e.calling;
         case Snr: return signedSnr (e.snr);
+        case Spot:
+          if (!hasSpot) return {};
+          return formatSpot (row.spot->snr, qMax<qint64> (0, (now - row.spot->whenMs) / 1000));
         case Freq: return QString::number (e.audioFreq);
         case Grid: return isNewGrid ? (QLatin1Char ('*') + e.grid) : e.grid;
         case Dxcc: return isNewDxcc ? (QLatin1Char ('*') + e.dxccName) : e.dxccName;
@@ -189,6 +232,11 @@ QVariant CallRosterModel::data (QModelIndex const& index, int role) const
           return e.workedCallOnBand ? tr ("%1, worked before").arg (e.call) : e.call;
         case Calling:
           return e.directedToMe ? tr ("Calling you, %1").arg (e.calling) : e.calling;
+        case Spot:
+          if (!hasSpot) return {};
+          return tr ("Heard you at %1 dB, %2 ago")
+            .arg (signedSnr (row.spot->snr),
+                  formatAccessibleSpotAge (qMax<qint64> (0, (now - row.spot->whenMs) / 1000)));
         case Grid:
           return isNewGrid ? tr ("%1, new grid on band").arg (e.grid) : e.grid;
         case Dxcc:
@@ -211,6 +259,11 @@ QVariant CallRosterModel::data (QModelIndex const& index, int role) const
         case Call: return e.call;
         case Calling: return e.calling;
         case Snr: return e.snr;
+        case Spot:
+          if (!hasSpot) return {};
+          // Sort primarily by SNR (higher = better), tie-break by recency.
+          return (static_cast<qint64> (row.spot->snr) + 1000LL) * 100000000000LL
+                 + (row.spot->whenMs / 1000);
         case Freq: return e.audioFreq;
         case Grid: return e.grid;
         case Dxcc: return e.dxccName;
@@ -241,6 +294,7 @@ QVariant CallRosterModel::data (QModelIndex const& index, int role) const
         case Distance:
         case Points:
           return int (Qt::AlignRight | Qt::AlignVCenter);
+        case Spot:
         case TxSlot:
           return int (Qt::AlignHCenter | Qt::AlignVCenter);
         default:
@@ -250,6 +304,7 @@ QVariant CallRosterModel::data (QModelIndex const& index, int role) const
     case Qt::FontRole:
       {
         bool const bold = e.directedToMe
+          || (col == Spot && spotRecent)
           || (col == Grid && isNewGrid)
           || (col == Dxcc && isNewDxcc)
           || (col == Status && !e.wantedRuleNames.isEmpty ())
@@ -268,7 +323,7 @@ QVariant CallRosterModel::data (QModelIndex const& index, int role) const
     case Qt::BackgroundRole:
     case Qt::ForegroundRole:
       {
-        auto const colors = cellColors (e, col);
+        auto const colors = cellColors (e, col, hasSpot, spotRecent);
         auto const color = role == Qt::BackgroundRole ? colors.background : colors.foreground;
         return color.isValid () ? QVariant {color} : QVariant {};
       }
@@ -288,6 +343,15 @@ QVariant CallRosterModel::data (QModelIndex const& index, int role) const
         if (!meta.isEmpty ()) lines << meta.join (QStringLiteral (" • "));
         auto const st = tooltipStatusSummary (e);
         if (!st.isEmpty ()) lines << st;
+        if (hasSpot)
+          {
+            auto const spotTime = QDateTime::fromMSecsSinceEpoch (row.spot->whenMs, Qt::UTC)
+                                    .toString (QStringLiteral ("HH:mm:ss 'UTC'"));
+            auto line = tr ("Heard you: %1 dB at %2 (%3 %4)")
+                          .arg (signedSnr (row.spot->snr), spotTime, row.spot->band, row.spot->mode);
+            if (spotsFeedDegraded_) line += tr (" — spot feed unavailable");
+            lines << line;
+          }
         return lines.join (QLatin1Char ('\n'));
       }
 
@@ -297,6 +361,10 @@ QVariant CallRosterModel::data (QModelIndex const& index, int role) const
       return e.decodeId;
     case CallableRole:
       return e.callable;
+    case HasSpotRole:
+      return hasSpot;
+    case SpotRecentRole:
+      return spotRecent;
     case ReadyRole:
       return e.readyToCall || e.directedToMe;
     case WorkedOnBandRole:
@@ -324,6 +392,50 @@ void CallRosterModel::setMaxAgeSeconds (int seconds)
   pruneStations (nowMs_);
 }
 
+void CallRosterModel::setSpotMaxAgeSeconds (int seconds)
+{
+  spotMaxAgeSeconds_ = qMax (30, seconds);
+}
+
+void CallRosterModel::setSpotsEnabled (bool enabled)
+{
+  if (spotsEnabled_ == enabled) return;
+  spotsEnabled_ = enabled;
+  if (!enabled)
+    {
+      spotsByContext_.clear ();
+      spotsFeedDegraded_ = false;
+      for (auto& row : rows_)
+        {
+          row.spot.reset ();
+          row.lastDisplayedSpotMin = -1;
+          row.lastDisplayedSpotRecent = false;
+        }
+    }
+  if (!rows_.isEmpty ())
+    {
+      emit dataChanged (index (0, Spot), index (rows_.size () - 1, Spot),
+                        {Qt::DisplayRole, Qt::AccessibleTextRole, Qt::ToolTipRole,
+                         Qt::ForegroundRole, Qt::FontRole, SortRole, HasSpotRole, SpotRecentRole});
+    }
+}
+
+void CallRosterModel::setSpotsFeedDegraded (bool degraded)
+{
+  if (spotsFeedDegraded_ == degraded) return;
+  spotsFeedDegraded_ = degraded;
+  qint64 const now = nowMs_ > 0 ? nowMs_ : QDateTime::currentMSecsSinceEpoch ();
+  for (auto& row : rows_)
+    {
+      row.lastDisplayedSpotRecent = spotsEnabled_ && row.spot.has_value () && isSpotRecent (*row.spot, now);
+    }
+  if (!rows_.isEmpty ())
+    {
+      emit dataChanged (index (0, Spot), index (rows_.size () - 1, Spot),
+                        {Qt::ForegroundRole, Qt::FontRole, Qt::ToolTipRole, SpotRecentRole});
+    }
+}
+
 void CallRosterModel::setUseDecodeHighlights (bool enabled)
 {
   if (useDecodeHighlights_ == enabled) return;
@@ -345,6 +457,35 @@ void CallRosterModel::setUseMiles (bool miles)
                         {Qt::DisplayRole});
       emit dataChanged (index (0, 0), index (rows_.size () - 1, ColumnCount - 1),
                         {Qt::ToolTipRole});
+    }
+}
+
+void CallRosterModel::setActiveBand (QString const& band)
+{
+  setActiveContext (band, activeMode_);
+}
+
+void CallRosterModel::setActiveMode (QString const& mode)
+{
+  setActiveContext (activeBand_, mode);
+}
+
+void CallRosterModel::setActiveContext (QString const& band, QString const& mode)
+{
+  auto const trimmedBand = band.trimmed ();
+  auto const normalizedMode = baseMode (mode);
+  bool const bandChanged = trimmedBand != activeBand_;
+  bool const modeChanged = normalizedMode != activeMode_;
+  if (!bandChanged && !modeChanged) return;
+  activeBand_ = trimmedBand;
+  activeMode_ = normalizedMode;
+  if (bandChanged)
+    {
+      clearStations ();
+    }
+  else
+    {
+      reattachSpots ();
     }
 }
 
@@ -375,7 +516,7 @@ void CallRosterModel::upsertDecode (CallRosterEntry const& incoming, qint64 proc
   if (it != rowByCall_.constEnd ())
     {
       int const row = it.value ();
-      auto& existing = rows_[row];
+      auto& existing = rows_[row].entry;
       if (stamp < existing.lastHeardMs) return;
       existing.calling = incoming.calling;
       existing.message = incoming.message;
@@ -425,13 +566,27 @@ void CallRosterModel::upsertDecode (CallRosterEntry const& incoming, qint64 proc
       existing.senderHighlightStyle = incoming.senderHighlightStyle;
       existing.wantedRuleNames = incoming.wantedRuleNames;
 
+      if (auto spot = lookupSpot (key, nowMs_))
+        {
+          rows_[row].spot = spot;
+          rows_[row].lastDisplayedSpotMin = qMax<qint64> (0, (nowMs_ - spot->whenMs) / 1000) / 60;
+          rows_[row].lastDisplayedSpotRecent = isSpotRecent (*spot, nowMs_);
+        }
+
       emit dataChanged (index (row, 0), index (row, ColumnCount - 1));
       return;
     }
 
-  auto rowData = incoming;
-  rowData.call = key;
-  rowData.lastHeardMs = stamp;
+  RowData rowData;
+  rowData.entry = incoming;
+  rowData.entry.call = key;
+  rowData.entry.lastHeardMs = stamp;
+  rowData.spot = lookupSpot (key, nowMs_);
+  if (rowData.spot.has_value ())
+    {
+      rowData.lastDisplayedSpotMin = qMax<qint64> (0, (nowMs_ - rowData.spot->whenMs) / 1000) / 60;
+      rowData.lastDisplayedSpotRecent = isSpotRecent (*rowData.spot, nowMs_);
+    }
   oldestStationMs_ = rows_.isEmpty () ? stamp : qMin (oldestStationMs_, stamp);
 
   int const newRow = rows_.size ();
@@ -441,10 +596,62 @@ void CallRosterModel::upsertDecode (CallRosterEntry const& incoming, qint64 proc
   endInsertRows ();
 }
 
+void CallRosterModel::recordSpot (HeardByReport const& report, QString const& band)
+{
+  if (!spotsEnabled_) return;
+  auto const receiverKey = normalizeCall (report.receiver);
+  if (receiverKey.isEmpty () || report.when <= 0) return;
+
+  qint64 const nowMs = nowMs_ > 0 ? nowMs_ : QDateTime::currentMSecsSinceEpoch ();
+  if (report.when > nowMs / 1000 + kFutureSpotToleranceSeconds) return;
+  qint64 const whenMs = report.when * 1000LL;
+  QString const effectiveBand = band.trimmed ();
+  QString const effectiveMode = baseMode (report.mode);
+  auto const ctxKey = spotContextKey (effectiveBand, effectiveMode);
+  auto& ctxMap = spotsByContext_[ctxKey];
+  auto existingIt = ctxMap.find (receiverKey);
+  if (existingIt != ctxMap.end () && existingIt->whenMs > whenMs)
+    {
+      return; // ignore out-of-order older spot
+    }
+
+  SpotRecord rec;
+  rec.snr = report.snr;
+  rec.whenMs = whenMs;
+  rec.band = effectiveBand;
+  rec.frequency = report.frequency;
+  rec.mode = effectiveMode;
+  ctxMap.insert (receiverKey, rec);
+
+  if (activeBand_.isEmpty () || effectiveBand != activeBand_) return;
+  if (!activeMode_.isEmpty () && !effectiveMode.isEmpty () && effectiveMode != activeMode_) return;
+
+  auto rowIt = rowByCall_.constFind (receiverKey);
+  if (rowIt != rowByCall_.constEnd ())
+    {
+      int const row = rowIt.value ();
+      auto spot = lookupSpot (receiverKey, nowMs);
+      rows_[row].spot = spot;
+      if (spot.has_value ())
+        {
+          rows_[row].lastDisplayedSpotMin = qMax<qint64> (0, (nowMs - spot->whenMs) / 1000) / 60;
+          rows_[row].lastDisplayedSpotRecent = isSpotRecent (*spot, nowMs);
+        }
+      else
+        {
+          rows_[row].lastDisplayedSpotMin = -1;
+          rows_[row].lastDisplayedSpotRecent = false;
+        }
+      emit dataChanged (index (row, Spot), index (row, Spot),
+                        {Qt::DisplayRole, Qt::AccessibleTextRole, Qt::ToolTipRole,
+                         Qt::ForegroundRole, Qt::FontRole, SortRole, HasSpotRole, SpotRecentRole});
+    }
+}
+
 void CallRosterModel::refreshPresentation (std::function<void (CallRosterEntry&)> const& refresh)
 {
   if (rows_.isEmpty ()) return;
-  for (auto& row : rows_) refresh (row);
+  for (auto& row : rows_) refresh (row.entry);
   emit dataChanged (index (0, Call), index (rows_.size () - 1, ColumnCount - 1));
 }
 
@@ -452,11 +659,59 @@ void CallRosterModel::tick (qint64 nowMs)
 {
   nowMs_ = nowMs;
 
+  // Prune expired spots from cache.
+  qint64 const spotCutoffMs = nowMs - static_cast<qint64> (spotMaxAgeSeconds_) * 1000LL;
+  for (auto ctxIt = spotsByContext_.begin (); ctxIt != spotsByContext_.end (); )
+    {
+      auto& map = ctxIt.value ();
+      for (auto it = map.begin (); it != map.end (); )
+        {
+          if (it->whenMs < spotCutoffMs) it = map.erase (it);
+          else ++it;
+        }
+      if (map.isEmpty ()) ctxIt = spotsByContext_.erase (ctxIt);
+      else ++ctxIt;
+    }
+
   pruneStations (nowMs);
   if (rows_.isEmpty ()) return;
 
+  // Emit Spot updates only when a row's displayed minute, freshness tier, or
+  // presence actually changes, keeping the view and screen readers calm.
+  int firstSpotChanged = -1;
+  int lastSpotChanged = -1;
+  for (int i = 0; i < rows_.size (); ++i)
+    {
+      auto& row = rows_[i];
+      if (!row.spot.has_value ()) continue;
+      if (!isSpotWithinWindow (*row.spot, nowMs))
+        {
+          row.spot.reset ();
+          row.lastDisplayedSpotMin = -1;
+          row.lastDisplayedSpotRecent = false;
+          if (firstSpotChanged < 0) firstSpotChanged = i;
+          lastSpotChanged = i;
+          continue;
+        }
+      qint64 const mins = qMax<qint64> (0, (nowMs - row.spot->whenMs) / 1000) / 60;
+      bool const recent = isSpotRecent (*row.spot, nowMs);
+      if (mins != row.lastDisplayedSpotMin || recent != row.lastDisplayedSpotRecent)
+        {
+          row.lastDisplayedSpotMin = mins;
+          row.lastDisplayedSpotRecent = recent;
+          if (firstSpotChanged < 0) firstSpotChanged = i;
+          lastSpotChanged = i;
+        }
+    }
+
   emit dataChanged (index (0, Age), index (rows_.size () - 1, Age),
                     {Qt::DisplayRole, SortRole});
+  if (firstSpotChanged >= 0)
+    {
+      emit dataChanged (index (firstSpotChanged, Spot), index (lastSpotChanged, Spot),
+                        {Qt::DisplayRole, Qt::AccessibleTextRole, Qt::ToolTipRole,
+                         Qt::ForegroundRole, Qt::FontRole, SortRole, HasSpotRole, SpotRecentRole});
+    }
 }
 
 void CallRosterModel::pruneStations (qint64 nowMs)
@@ -467,7 +722,7 @@ void CallRosterModel::pruneStations (qint64 nowMs)
   oldestStationMs_ = nowMs;
   for (int row = rows_.size () - 1; row >= 0;)
     {
-      auto const heardMs = rows_.at (row).lastHeardMs;
+      auto const heardMs = rows_.at (row).entry.lastHeardMs;
       if (heardMs >= rowCutoffMs)
         {
           oldestStationMs_ = qMin (oldestStationMs_, heardMs);
@@ -475,7 +730,7 @@ void CallRosterModel::pruneStations (qint64 nowMs)
           continue;
         }
       auto const last = row;
-      while (row > 0 && rows_.at (row - 1).lastHeardMs < rowCutoffMs) --row;
+      while (row > 0 && rows_.at (row - 1).entry.lastHeardMs < rowCutoffMs) --row;
       beginRemoveRows ({}, row, last);
       rows_.remove (row, last - row + 1);
       rebuildIndex ();
@@ -494,15 +749,27 @@ void CallRosterModel::clearStations ()
   endResetModel ();
 }
 
+void CallRosterModel::clearAll ()
+{
+  spotsByContext_.clear ();
+  clearStations ();
+}
+
 CallRosterEntry const * CallRosterModel::entryAt (int row) const
 {
   if (row < 0 || row >= rows_.size ()) return nullptr;
-  return &rows_.at (row);
+  return &rows_.at (row).entry;
 }
 
 CallRosterEntry const * CallRosterModel::entryForCall (QString const& call) const
 {
   return entryAt (rowByCall_.value (normalizeCall (call), -1));
+}
+
+std::optional<CallRosterModel::SpotRecord> CallRosterModel::spotAt (int row) const
+{
+  if (row < 0 || row >= rows_.size ()) return std::nullopt;
+  return rows_.at (row).spot;
 }
 
 void CallRosterModel::rebuildIndex ()
@@ -511,8 +778,31 @@ void CallRosterModel::rebuildIndex ()
   rowByCall_.reserve (rows_.size ());
   for (int i = 0; i < rows_.size (); ++i)
     {
-      rowByCall_.insert (rows_.at (i).call, i);
+      rowByCall_.insert (rows_.at (i).entry.call, i);
     }
+}
+
+void CallRosterModel::reattachSpots ()
+{
+  if (rows_.isEmpty ()) return;
+  qint64 const now = nowMs_ > 0 ? nowMs_ : QDateTime::currentMSecsSinceEpoch ();
+  for (auto& row : rows_)
+    {
+      row.spot = lookupSpot (row.entry.call, now);
+      if (row.spot.has_value ())
+        {
+          row.lastDisplayedSpotMin = qMax<qint64> (0, (now - row.spot->whenMs) / 1000) / 60;
+          row.lastDisplayedSpotRecent = isSpotRecent (*row.spot, now);
+        }
+      else
+        {
+          row.lastDisplayedSpotMin = -1;
+          row.lastDisplayedSpotRecent = false;
+        }
+    }
+  emit dataChanged (index (0, Spot), index (rows_.size () - 1, Spot),
+                    {Qt::DisplayRole, Qt::AccessibleTextRole, Qt::ToolTipRole,
+                     Qt::ForegroundRole, Qt::FontRole, SortRole, HasSpotRole, SpotRecentRole});
 }
 
 QString CallRosterModel::statusSummary (CallRosterEntry const& e) const
@@ -541,7 +831,8 @@ QStringList CallRosterModel::wantedReasons (CallRosterEntry const& e) const
   return reasons;
 }
 
-StateColors CallRosterModel::cellColors (CallRosterEntry const& e, Column col) const
+StateColors CallRosterModel::cellColors (CallRosterEntry const& e, Column col,
+                                         bool hasSpot, bool spotRecent) const
 {
   StateColors colors;
   if (e.directedToMe) colors = {palette_.directedBg, palette_.directedFg};
@@ -576,5 +867,63 @@ StateColors CallRosterModel::cellColors (CallRosterEntry const& e, Column col) c
     {
       colors.foreground = palette_.newGridFg;
     }
+  else if (col == Spot && hasSpot)
+    {
+      if (spotRecent && palette_.spotFg.isValid ())
+        {
+          colors.foreground = palette_.spotFg;
+        }
+      else if (!spotRecent && palette_.spotStaleFg.isValid ())
+        {
+          colors.foreground = palette_.spotStaleFg;
+        }
+    }
   return colors;
+}
+
+bool CallRosterModel::isSpotWithinWindow (SpotRecord const& s, qint64 nowMs) const
+{
+  return s.whenMs > 0
+         && (nowMs - s.whenMs) <= static_cast<qint64> (spotMaxAgeSeconds_) * 1000LL
+         && (s.whenMs - nowMs) <= static_cast<qint64> (kFutureSpotToleranceSeconds) * 1000LL;
+}
+
+bool CallRosterModel::isSpotRecent (SpotRecord const& s, qint64 nowMs) const
+{
+  if (spotsFeedDegraded_ || !isSpotWithinWindow (s, nowMs)) return false;
+  int const freshSecs = qMin (kFreshSpotMaxAgeSeconds, spotMaxAgeSeconds_);
+  return (nowMs - s.whenMs) <= static_cast<qint64> (freshSecs) * 1000LL;
+}
+
+QString CallRosterModel::spotContextKey (QString const& band, QString const& mode)
+{
+  return band + QLatin1Char ('|') + mode;
+}
+
+std::optional<CallRosterModel::SpotRecord> CallRosterModel::lookupSpot (
+  QString const& normalizedCall, qint64 nowMs) const
+{
+  if (!spotsEnabled_ || activeBand_.isEmpty ()) return std::nullopt;
+  if (!activeMode_.isEmpty ())
+    {
+      auto ctxIt = spotsByContext_.constFind (spotContextKey (activeBand_, activeMode_));
+      if (ctxIt != spotsByContext_.constEnd ())
+        {
+          auto cIt = ctxIt->constFind (normalizedCall);
+          if (cIt != ctxIt->constEnd () && isSpotWithinWindow (*cIt, nowMs)) return *cIt;
+        }
+      return std::nullopt;
+    }
+  std::optional<SpotRecord> best;
+  auto const bandPrefix = activeBand_ + QLatin1Char ('|');
+  for (auto ctxIt = spotsByContext_.constBegin (); ctxIt != spotsByContext_.constEnd (); ++ctxIt)
+    {
+      if (!ctxIt.key ().startsWith (bandPrefix)) continue;
+      auto cIt = ctxIt->constFind (normalizedCall);
+      if (cIt != ctxIt->constEnd () && isSpotWithinWindow (*cIt, nowMs))
+        {
+          if (!best || cIt->whenMs > best->whenMs) best = *cIt;
+        }
+    }
+  return best;
 }

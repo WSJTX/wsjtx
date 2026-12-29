@@ -1,4 +1,5 @@
 #include "AbstractLogWindow.hpp"
+#include "WindowGeometryGuard.hpp"
 
 #include <algorithm>
 #include <QSettings>
@@ -7,6 +8,8 @@
 #include <QTableView>
 #include <QHeaderView>
 #include <QAction>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QSqlTableModel>
 #include <QItemSelectionModel>
 #include <QItemSelection>
@@ -136,15 +139,39 @@ AbstractLogWindow::AbstractLogWindow (QString const& settings_key, QSettings * s
 
 AbstractLogWindow::~AbstractLogWindow ()
 {
+  write_settings ();
+}
+
+void AbstractLogWindow::write_settings ()
+{
+  if (!isWindow ()) return;
   SettingsGroup g {m_->settings_, m_->settings_key_};
   m_->settings_->setValue ("window/geometry", saveGeometry ());
 }
 
+void AbstractLogWindow::closeEvent (QCloseEvent * event)
+{
+  write_settings ();
+  QWidget::closeEvent (event);
+}
+
+void AbstractLogWindow::keyPressEvent (QKeyEvent * event)
+{
+  if (isWindow () && event->matches (QKeySequence::Cancel))
+    {
+      close ();
+      return;
+    }
+  QWidget::keyPressEvent (event);
+}
+
 void AbstractLogWindow::set_log_view (QTableView * log_view)
 {
-  // do this here because we know the UI must be setup before this
-  SettingsGroup g {m_->settings_, m_->settings_key_};
-  restoreGeometry (m_->settings_->value ("window/geometry").toByteArray ());
+  if (isWindow ())
+    {
+      SettingsGroup g {m_->settings_, m_->settings_key_};
+      WindowGeometryGuard::restore (*this, m_->settings_->value ("window/geometry").toByteArray ());
+    }
   m_->log_view_ = log_view;
   set_log_view_font (m_->configuration_->decoded_text_font ());
   log_view->setSortingEnabled (true);

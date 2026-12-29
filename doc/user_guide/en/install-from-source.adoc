@@ -52,6 +52,9 @@ All platforms require:
 * a Fortran compiler, normally `gfortran`
 * FFTW 3, including the single-precision `libfftw3f` library
 * Boost, libusb, and PortAudio
+* Qt Advanced Docking System (Qt-ADS) built for the selected Qt major version
+  (either a matching system package or a private static prefix built with
+  `.github/scripts/build-qt-ads.sh`)
 * the Hamlib revision selected by the project's CI configuration
 
 CMake enables developer tests and User Guide generation by default. User Guide
@@ -286,6 +289,23 @@ If the CI pin or either compatibility patch changes, remove or rename
 `hamlib-src` and `hamlib-prefix`, then repeat this section. A shallow clone
 made for an older tag may not contain the new revision.
 
+=== Build Qt-ADS
+
+Build the pinned static Qt-ADS archive into its own prefix using the helper
+script from the _WSJT-X_ checkout:
+
+[source,bash]
+----
+cd ~/wsjtx-dev/src
+.github/scripts/build-qt-ads.sh \
+  --qt-major 6 \
+  --windows-api-floor 0x0A00 \
+  --prefix "$HOME/wsjtx-dev/qt-ads-prefix"
+----
+
+Pass `--qt-major 5` and a separate prefix if you are configuring an optional
+Qt 5.15 build.
+
 === Configure and build _WSJT-X_
 
 Return to the source tree and configure a local developer build. The normal
@@ -297,7 +317,7 @@ cd ~/wsjtx-dev/src
 OMNIRIG=$(cygpath "C:/Program Files (x86)/Afreet/OmniRig/OmniRig.exe")
 
 cmake -G "MSYS Makefiles" -S . -B build \
-  -DCMAKE_PREFIX_PATH="$HOME/wsjtx-dev/hamlib-prefix" \
+  -DCMAKE_PREFIX_PATH="$HOME/wsjtx-dev/hamlib-prefix;$HOME/wsjtx-dev/qt-ads-prefix" \
   -DCMAKE_INSTALL_PREFIX=C:/WSJT \
   -DOMNIRIG_TYPE_LIB="$OMNIRIG" \
   -DCMAKE_Fortran_FLAGS="-fallow-argument-mismatch -std=legacy" \
@@ -319,7 +339,7 @@ The important options are:
 | Option | Purpose
 
 | `CMAKE_PREFIX_PATH`
-| Locates the Hamlib installation built above.
+| Locates the Hamlib and Qt-ADS installations built above.
 
 | `CMAKE_INSTALL_PREFIX`
 | Selects the destination used by the install target.
@@ -467,6 +487,8 @@ For Windows build failures, check the following:
   runtime DLLs.
 * `~/wsjtx-dev/hamlib-prefix` contains `include/hamlib/rig.h`,
   `lib/libhamlib.dll.a`, and `bin/libhamlib-4.dll`.
+* `~/wsjtx-dev/qt-ads-prefix` contains `lib/libqtadvanceddocking-qt6_static.a`
+  and `lib/cmake/qtadvanceddocking-qt6/qtadvanceddocking-qt6Config.cmake`.
 
 After fixing a configuration error, rerun the configure command.
 
@@ -549,7 +571,7 @@ NOTE: Check `qtpaths6 --qt-version` after installing. Stable Debian and Ubuntu
       those systems, either build Qt 6.12.1 into a private prefix with
       `.github/scripts/build-qt6.sh` (see `doc/design/qt6-sdk.md`) and include
       that prefix in `CMAKE_PREFIX_PATH`, or install the Qt 5.15 packages
-      (`qtbase5-dev qttools5-dev qtmultimedia5-dev libqt5serialport5-dev
+      (`qtbase5-dev qtbase5-private-dev qttools5-dev qtmultimedia5-dev libqt5serialport5-dev
       libqt5websockets5-dev libqt5sql5-sqlite libqt5multimedia5-plugins`) and
       configure a separate build directory with `-DWSJTX_QT_MAJOR=5`. On
       rolling distributions that already ship Qt 6.12 or later (such as Arch
@@ -625,6 +647,29 @@ make install-strip
 If the CI-selected revision changes, remove or rename `hamlib-src` and
 `hamlib-prefix`, then repeat this section.
 
+=== Build Qt-ADS
+
+Build the pinned static Qt-ADS archive into the same workspace (skip this step
+on Linux if your distribution already provides `qtadvanceddocking-qt6` for your
+selected Qt installation):
+
+[source,bash]
+----
+# Linux (add --qt-prefix "$PRIVATE_QT6_PREFIX" if using a private Qt 6 SDK)
+"$WSJTX_SOURCE/.github/scripts/build-qt-ads.sh" \
+  --qt-major 6 \
+  --prefix "$WSJTX_WORKSPACE/qt-ads-prefix"
+
+# macOS with Homebrew Qt 6
+"$WSJTX_SOURCE/.github/scripts/build-qt-ads.sh" \
+  --qt-major 6 \
+  --qt-prefix "$(brew --prefix)" \
+  --deployment-target 14.4 \
+  --prefix "$WSJTX_WORKSPACE/qt-ads-prefix"
+----
+
+Pass `--qt-major 5` (and a separate prefix) when building against Qt 5.15.
+
 === Configure, build, test, and install
 
 These local builds skip manpage generation, which requires additional tools.
@@ -635,7 +680,7 @@ built Qt 6.12 from source, or pass `-DWSJTX_QT_MAJOR=5` for a Qt 5.15 build):
 [source,bash]
 ----
 cmake -S "$WSJTX_SOURCE" -B "$WSJTX_WORKSPACE/wsjtx-build" \
-  -DCMAKE_PREFIX_PATH="$WSJTX_WORKSPACE/hamlib-prefix" \
+  -DCMAKE_PREFIX_PATH="$WSJTX_WORKSPACE/hamlib-prefix;$WSJTX_WORKSPACE/qt-ads-prefix" \
   -DWSJT_SKIP_MANPAGES=ON \
   -DCMAKE_INSTALL_PREFIX="$HOME/wsjtx-prefix"
 cmake --build "$WSJTX_WORKSPACE/wsjtx-build"
@@ -650,7 +695,7 @@ and libraries without picking up keg-only `qt@5`) and select Homebrew's
 [source,bash]
 ----
 cmake -S "$WSJTX_SOURCE" -B "$WSJTX_WORKSPACE/wsjtx-build" \
-  -DCMAKE_PREFIX_PATH="$WSJTX_WORKSPACE/hamlib-prefix;$(brew --prefix)" \
+  -DCMAKE_PREFIX_PATH="$WSJTX_WORKSPACE/hamlib-prefix;$WSJTX_WORKSPACE/qt-ads-prefix;$(brew --prefix)" \
   -DCMAKE_Fortran_COMPILER="$(brew --prefix gcc)/bin/gfortran" \
   -DWSJT_SKIP_MANPAGES=ON \
   -DCMAKE_INSTALL_PREFIX="$HOME/wsjtx-prefix"

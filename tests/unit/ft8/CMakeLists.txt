@@ -33,6 +33,16 @@ wsjt_link_common_fortran (test_ft8_mtd_residual)
 
 add_test (NAME test_ft8_mtd_residual COMMAND test_ft8_mtd_residual)
 
+add_executable (test_ft8_qso_candidates test_ft8_qso_candidates.f90)
+target_include_directories (test_ft8_qso_candidates PRIVATE ${CMAKE_BINARY_DIR})
+wsjt_link_common_fortran (test_ft8_qso_candidates)
+add_test (NAME test_ft8_qso_candidates COMMAND test_ft8_qso_candidates)
+
+add_executable (test_ft8_rr73_hints
+  test_ft8_rr73_hints.f90)
+wsjt_link_common_fortran (test_ft8_rr73_hints)
+add_test (NAME test_ft8_rr73_hints COMMAND test_ft8_rr73_hints)
+
 add_executable (test_ft8_symbol_spectrum
   test_ft8_symbol_spectrum.f90)
 wsjt_link_common_fortran (test_ft8_symbol_spectrum)
@@ -123,6 +133,17 @@ if (TARGET wsjt_fort_omp)
   set_tests_properties (test_ft8_sync_fft_concurrent PROPERTIES
     ENVIRONMENT "OMP_DYNAMIC=FALSE;OMP_NUM_THREADS=4;OMP_THREAD_LIMIT=4"
     PROCESSORS 4
+    TIMEOUT 30)
+
+  add_executable (test_ft8_cq_sync test_ft8_cq_sync.f90)
+  target_include_directories (test_ft8_cq_sync PRIVATE
+    ${WSJT_FORTRAN_OPENMP_MODULE_DIR})
+  target_link_libraries (test_ft8_cq_sync PRIVATE
+    wsjt_fort_omp wsjt_fortran_openmp)
+  add_test (NAME test_ft8_cq_sync COMMAND test_ft8_cq_sync)
+  set_tests_properties (test_ft8_cq_sync PROPERTIES
+    ENVIRONMENT "OMP_DYNAMIC=FALSE;OMP_NUM_THREADS=2;OMP_THREAD_LIMIT=2"
+    PROCESSORS 2
     TIMEOUT 30)
 
   add_executable (test_ft8var_subtract_concurrent

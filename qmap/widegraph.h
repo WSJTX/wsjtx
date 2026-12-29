@@ -60,7 +60,6 @@ public slots:
 
 protected:
   virtual void keyPressEvent( QKeyEvent *e );
-  void resizeEvent(QResizeEvent* event);
 
 private slots:
   void on_freqSpanSpinBox_valueChanged(int arg1);

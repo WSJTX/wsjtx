@@ -62,14 +62,6 @@ WideGraph::~WideGraph()
   delete ui;
 }
 
-void WideGraph::resizeEvent(QResizeEvent* )                    //resizeEvent()
-{
-  if(!size().isValid()) return;
-  int w = size().width();
-  int h = size().height();
-  ui->labFreq->setGeometry(QRect(w-256,h-100,227,41));
-}
-
 void WideGraph::saveSettings()
 {
   //Save user's settings

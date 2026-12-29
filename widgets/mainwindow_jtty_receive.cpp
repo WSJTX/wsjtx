@@ -108,19 +108,20 @@ struct MainWindow::JttyReceiveState {
         return Results::EchoOptions {};
 #endif
       },
-      [&window] { return window.m_config.spot_to_psk_reporter(); }
+      [&window] { return window.m_config.spot_to_psk_reporter(); },
+      [&window] { return window.m_operatingFrequency.rx(); }
     };
     Results::Effects const effects {
       [&window](Results::Pane pane) {
         auto* browser = pane == Results::Pane::All
-          ? window.ui->decodedTextBrowser : window.ui->decodedTextBrowser2;
+          ? window.bandActivityDisplay () : window.rxFrequencyDisplay ();
         browser->insertLineSpacer(MainWindow::tr("JTTY review"));
       },
       [&window](Results::Pane pane, JttyReceiveLine& line,
                 JttyReceiveLine::Presentation const& presentation,
                 JttyReceiveLine::Options const& options) {
         auto* browser = pane == Results::Pane::All
-          ? window.ui->decodedTextBrowser : window.ui->decodedTextBrowser2;
+          ? window.bandActivityDisplay () : window.rxFrequencyDisplay ();
         renderLine(browser, presentation, options, line, pane == Results::Pane::All);
       },
       [&window](QString const& text) {
@@ -139,6 +140,10 @@ struct MainWindow::JttyReceiveState {
         if (!window.m_psk_Reporter.addRemoteStation(spot.sender, spot.grid, spot.frequency,
                                                    spot.mode, spot.snr, spot.time))
           window.showStatusMessage(MainWindow::tr("PSK Reporter spot queue full; oldest spot dropped"));
+      },
+      [&window](qint64 messageId, QDateTime const& start, quint32 frequency, qint32 snr,
+                QString const& text, bool complete, bool offAir) {
+        window.postJttyText(messageId, start, frequency, snr, text, complete, offAir);
       }
     };
     if (source != DecodeSource::Review && window.m_mode == "JTTY") {
@@ -163,7 +168,7 @@ int MainWindow::jttySnrForSelectedWord(QString const& word, bool leftPane) const
 void MainWindow::refreshJttyReceiveLines()
 {
   JttyReceiveLine::Options const options {ui->cbLowerCase->isChecked()};
-  for (auto* pane : {ui->decodedTextBrowser, ui->decodedTextBrowser2}) {
+  for (auto* pane : {bandActivityDisplay (), rxFrequencyDisplay ()}) {
     auto* scroll = pane->verticalScrollBar();
     bool const atEnd = scroll->value() == scroll->maximum();
     auto const anchor = pane->cursorForPosition(QPoint(1, 1));
