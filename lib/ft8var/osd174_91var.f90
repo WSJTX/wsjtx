@@ -82,6 +82,7 @@ integer :: pending, rows(3,batch_size)
 real :: distances(batch_size)
 integer :: tails(batch_size,3),tail_mask(3,K),initial_mask(3)
 integer, parameter :: lanes=16, nplanes=5
+integer*1, parameter :: sign_bit=ibset(0_1,7)
 integer*1 :: plane(K,nplanes),counts(lanes),prefix(nplanes),bitdiff(lanes)
 integer :: low,high,byte
 integer, parameter :: flip(0:NHEADBITS)=[0,(shiftl(1,i),i=0,NHEADBITS-1)]
@@ -191,7 +192,9 @@ do iorder=1,nord
             do byte=1,nplanes
                ! Plain bit arithmetic vectorizes on baseline x86-64, which has no popcount.
                bitdiff=ieor(prefix(byte),plane(low:low+lanes-1,byte))
-               bitdiff=bitdiff-iand(shiftr(bitdiff,1),85_1)
+               ! Bias the packed two-bit counts (0 to 170) into the signed byte range.
+               bitdiff=ieor(bitdiff,sign_bit)-iand(shiftr(bitdiff,1),85_1)
+               bitdiff=ieor(bitdiff,sign_bit)
                bitdiff=iand(bitdiff,51_1)+iand(shiftr(bitdiff,2),51_1)
                counts=counts+iand(bitdiff+shiftr(bitdiff,4),15_1)
             enddo
