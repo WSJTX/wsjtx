@@ -8,9 +8,13 @@
 #
 # C & C++ setup
 #
+if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+  # Configuration-specific flags such as -Wno-error must follow this default.
+  string (APPEND CMAKE_CXX_FLAGS " -Werror")
+endif ()
 add_compile_options (
   "$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wall;-Wextra>"
-  "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Werror;-Wall;-Wextra;-fexceptions;-frtti>"
+  "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Wall;-Wextra;-fexceptions;-frtti>"
   )
 
 if (WIN32 AND WSJTX_QT_MAJOR STREQUAL "6")
@@ -86,8 +90,8 @@ else ()
   add_link_options ("$<$<AND:${_wsjt_executable},$<CONFIG:Release,MinSizeRel>>:LINKER:--gc-sections>")
 endif ()
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  # Avoid loading libraries used only by our static dependencies.
-  add_link_options ("$<${_wsjt_executable}:LINKER:--as-needed>")
+  # Drop unused dependencies unless a configuration overrides this with --no-as-needed.
+  string (APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,--as-needed")
 endif ()
 unset (_wsjt_executable)
 
