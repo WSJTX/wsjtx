@@ -415,6 +415,12 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
         }
       if (!rigctl.isEmpty ())
         {
+          if (qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_OFFSET_CHANGE"))
+            {
+              // The application's radio refuses frequencies above 200 MHz; the test asks rigctld directly.
+              rigctl = refusingProxy ().start (rigctl.section (':', 1).toUShort ());
+              if (rigctl.isEmpty ()) return "Cannot start the refusing proxy.";
+            }
           settings->setValue ("Configuration/Rig", "Hamlib NET rigctl");
           settings->setValue ("Configuration/CATNetworkPort", rigctl);
         }
@@ -626,6 +632,7 @@ void OperatingBandApplicationTestController::finishTransverterStartup ()
       });
       poll.start (100);
       wait.exec ();
+      poll.stop ();
       auto const after = window_->m_operatingFrequency.snapshot ();
       auto const command_after = radio_frequency ();
       // The radio's frequency for this dial must have moved by the offset change.
@@ -635,6 +642,10 @@ void OperatingBandApplicationTestController::finishTransverterStartup ()
                 << " expected=" << dial << " pendingRx=" << after.pendingRx
                 << " recoveryRequired=" << after.recoveryRequired << "\n";
       followed = followed && moved;
+      bool const checked = !followed || window_->m_mode != "FT8" || refusedStationOffset ();
+      // Before the radio goes away, so that closing the rig at exit finds nothing to wait for.
+      stopFixtures ();
+      if (!checked) return;
       finish (followed, followed
               ? "After a station offset change the dial stayed and the radio moved by the difference."
               : "After a station offset change the radio did not follow: the dial and the radio disagree.");
@@ -643,6 +654,76 @@ void OperatingBandApplicationTestController::finishTransverterStartup ()
   finish (kept, kept
           ? "The saved transverter dial survived startup."
           : "The saved transverter dial did not survive startup: the radio's IF replaced it.");
+}
+
+// The operator enters a station offset that puts the radio on a frequency it refuses. The dial is
+// unchanged, so there is no dial to go back to.
+bool OperatingBandApplicationTestController::refusedStationOffset ()
+{
+  scenario_ = "refused station offset";
+  auto& config = window_->m_config;
+  auto * ui = window_->ui.data ();
+  auto const dial = window_->m_operatingFrequency.rx ();
+  auto const good = config.stations ()->offset (dial);
+  auto const bad = good + 60000000;
+  auto const setOffset = [&] (Radio::FrequencyDelta offset) {
+    auto const before = config.stations ()->offset (dial);
+    config.stations ()->station_list ({{QStringLiteral ("3cm"), offset, {}}});
+    return window_->reapplyDialAfterStationOffsetChange (dial, before);
+  };
+  auto const ask = [] (char const * question) {
+    QTcpSocket socket;
+    socket.connectToHost (QHostAddress::LocalHost, qEnvironmentVariable ("WSJT_OPERATING_BAND_RIGCTL").section (':', 1).toUShort ());
+    if (!socket.waitForConnected (1000)) return QByteArray {};
+    socket.write (question);
+    return socket.waitForReadyRead (2000) ? socket.readLine ().trimmed () : QByteArray {};
+  };
+  auto const radio_before = ask ("f\n");
+
+  // Stopped so that no period can start between Enable Tx and the refusal.
+  window_->m_guiTimer.stop ();
+  if (!require (window_->setAutoTxEnabled (true, MainWindow::TxControlOrigin::Local) && window_->m_auto,
+                "Enable Tx did not switch on.")) return false;
+  if (!require (setOffset (bad), "The new offset was not sent.")) return false;
+  if (!waitUntil ([&] {return config.refused_rx_frequency () == dial + bad;},
+                  "The refusal was not noticed.")) return false;
+  if (!require (config.is_transceiver_online () && !window_->m_operatingFrequency.recoveryRequired ()
+                && window_->m_operatingFrequency.rx () == dial,
+                "The refusal closed rig control or moved the dial.")) return false;
+  if (!require (window_->statusBar ()->currentMessage ().contains ("Tx is held")
+                && window_->tx_status_label.text ().contains ("Tx is held"),
+                "The operator was not told.")) return false;
+  if (!require (!window_->m_auto && !ui->autoButton->isChecked (), "Enable Tx stayed on.")) return false;
+
+  ui->tuneButton->click ();
+  bool const tuning = window_->m_tune || ui->tuneButton->isChecked ();
+  bool const enabled = window_->setAutoTxEnabled (true, MainWindow::TxControlOrigin::Local);
+  config.transceiver_ptt (true);
+  window_->statusBar ()->clearMessage ();
+  auto const refusals = refusingProxy ().refused;
+  if (!waitUntil ([&] {return refusingProxy ().refused >= refusals + 2;},
+                  "The request was not retried.")) return false;
+  if (!require (!tuning && !enabled, "Tune or Enable Tx started while Tx was held.")) return false;
+  if (!require (ask ("t\n") == "0", "The radio was keyed.")) return false;
+  if (!require (window_->statusBar ()->currentMessage ().isEmpty (), "A retry was reported again.")) return false;
+
+  if (!require (setOffset (good), "The corrected offset was not sent.")) return false;
+  if (!waitUntil ([&] {return !config.refused_rx_frequency () && config.radio_mode_ready ();},
+                  "Tx stayed held after the offset was corrected.")) return false;
+  if (!require (!window_->m_auto && window_->m_operatingFrequency.rx () == dial && ask ("f\n") == radio_before,
+                "Enable Tx came back by itself, or the dial or the radio moved.")) return false;
+
+  // After a refused band the dial goes back, which ends the hold.
+  scenario_ = "refused band";
+  if (!require (window_->requestBandChange (432065000, MainWindow::FrequencyRequestOrigin::User),
+                "The band change was not requested.")) return false;
+  if (!waitUntil ([&] {return config.refused_rx_frequency () == 432065000;}, "The refusal was not noticed.")) return false;
+  if (!waitUntil ([&] {return !config.refused_rx_frequency ();}, "Tx stayed held after the dial went back.")) return false;
+  if (!require (window_->m_operatingFrequency.rx () == dial && config.radio_mode_ready ()
+                && !window_->statusBar ()->currentMessage ().contains ("Tx is held"),
+                "The dial did not go back, or Tx was reported as held.")) return false;
+  window_->m_guiTimer.start ();
+  return true;
 }
 
 void OperatingBandApplicationTestController::prepare ()

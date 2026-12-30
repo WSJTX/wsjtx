@@ -1025,6 +1025,7 @@ private:
   void startPendingRigTune ();
   void cancelRigTune ();
   void updateRadioModeStatus ();
+  void noteUnresolvedRefusal (Frequency dial);
   void set_mode (QString const& mode, ModeEntry::RetunePolicy = ModeEntry::RetunePolicy::Working);
   void dispatchTxRequest (TxEvidence::TxRequest const& request);
   void beginTxEvidenceSession ();
@@ -1769,6 +1770,7 @@ private:
   // labels in status bar
   QLabel tx_status_label;
   bool m_radioModeStatusVisible {false};
+  std::pair<quint64, QString> m_refusalShown;  // rig connection and text, so that a retry is not reported again
   bool m_pendingRigTune {false};
   bool m_tx_inhibited {false};
   QLabel config_label;

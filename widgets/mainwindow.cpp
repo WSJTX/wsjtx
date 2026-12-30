@@ -1577,6 +1577,12 @@ MainWindow::MainWindow(QDir const& temp_directory,
                      showStatusWarning (message);
                    }
                }
+             if (!m_config.refused_rx_frequency ()) m_refusalShown = {};
+             // No other dial was requested: the radio stays where it is, which is not where the dial
+             // and the station offset say.
+             else if (result.refused && result.request.path == RigFrequency::Path::Rx
+                      && !m_operatingFrequency.snapshot ().pendingRx)
+               noteUnresolvedRefusal (change.after.rx);
              resumeModeRetune ();
            });
   connect (&m_config, &Configuration::frequency_observation, this,
@@ -5611,6 +5617,22 @@ void MainWindow::startPendingRigTune ()
   rigTuneTimer.start (6000);
 }
 
+void MainWindow::noteUnresolvedRefusal (Frequency dial)
+{
+  auto const offset = m_config.stations ()->offset (dial);
+  auto const message = offset
+    ? tr ("Tx is held: the radio does not accept %1 MHz (%2 MHz with the station offset)")
+        .arg (Radio::frequency_MHz_string (dial + offset, 6), Radio::frequency_MHz_string (dial, 6))
+    : tr ("Tx is held: the radio does not accept %1 MHz").arg (Radio::frequency_MHz_string (dial, 6));
+  auto const shown = std::make_pair (m_config.frequency_generation (), message);
+  if (shown == m_refusalShown) return;
+  m_refusalShown = shown;
+  // What was armed must not start by itself when the radio accepts the frequency later.
+  requestTxStop (TxEvidence::TxStopReason::Error);
+  updateRadioModeStatus ();
+  showStatusWarning (message);
+}
+
 void MainWindow::updateRadioModeStatus ()
 {
   bool const unavailable = m_config.rig_unavailable ();
@@ -5631,6 +5653,14 @@ void MainWindow::updateRadioModeStatus ()
         {
           tx_status_label.setText (tr ("Radio not restored yet; Tx is held"));
           details = tr ("Transmission is held until the radio is connected and the antennas, the dial and the mode have been sent to it.");
+        }
+      else if (auto const refused = m_config.refused_rx_frequency ())
+        {
+          tx_status_label.setText (tr ("Radio refused %1 MHz; Tx is held")
+                                   .arg (Radio::frequency_MHz_string (refused, 6)));
+          details = tr ("The radio is not on the frequency that the dial and the station offset call for. "
+                        "Correct the station offset in Settings | Frequencies or choose another band; "
+                        "transmission is held until the radio accepts the frequency.");
         }
       else if (m_config.tx_antenna_hold ())
         {
@@ -13006,7 +13036,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
              && rigFrequencyChangeDecision (RigFrequencyChangePolicy::ChangeKind::NominalQsy).allowed)
       {
         if (m_auto) auto_tx_mode (false);
-        if (!m_config.tx_antenna_hold () && m_config.prepare_radio_mode ())
+        if (!m_config.tx_start_held () && m_config.prepare_radio_mode ())
           {
             m_pendingRigTune = true;
             startPendingRigTune ();
@@ -16459,7 +16489,7 @@ void MainWindow::processBeaconActions (BeaconTx::Controller::Actions actions)
           break;
         case BeaconTx::ActionKind::StartAutomaticTune:
           // Nothing starts the tune while Tx is refused, so the controller must not wait for it.
-          if (m_config.radio_mode_yielded () || m_config.tx_antenna_hold ()) break;
+          if (m_config.radio_mode_yielded () || m_config.tx_start_held ()) break;
           followup = m_beaconTxController.tuneStarted (
             BeaconTx::TuneKind::Automatic, action.planId);
           if (m_beaconTxController.tuneKind () == BeaconTx::TuneKind::Automatic

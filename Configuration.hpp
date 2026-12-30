@@ -526,6 +526,14 @@ public:
   void set_tx_antenna_hold (bool hold);
   bool tx_antenna_hold () const;
 
+  // The radio's own frequency for a receive frequency that it refused, zero when none is refused.
+  // The radio is then not where the dial and the station offset say, so transmission is held
+  // (radio_mode_ready () is false) until it accepts one.
+  Frequency refused_rx_frequency () const;
+
+  // Transmission is held for a reason that preparing the radio mode does not end.
+  bool tx_start_held () const {return tx_antenna_hold () || refused_rx_frequency ();}
+
   // While set, transmission is held (radio_mode_ready () is false): a radio IQ rig is being opened
   // again and what this application had is not yet sent to the new connection. prepare_radio_mode ()
   // is not held: restoring the dial needs it. It does not hold another rig that was

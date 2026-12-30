@@ -2490,6 +2490,58 @@ private slots:
     QCOMPARE (k.failures, 0);
   }
 
+  // A changed station offset can put the radio on a frequency that it refuses.
+  void aRefusedReceiveFrequencyHoldsTransmission ()
+  {
+    auto& d = dialog ();
+    Keying k {*configuration_, d, TransceiverFactory::split_mode_none, 14074000};
+    auto const nominal = RigFrequencyChangePolicy::ChangeKind::NominalQsy;
+    QVERIFY (configuration_->transceiver_frequency (14074000, nominal));
+    k.answer ();
+    QVERIFY (configuration_->radio_mode_ready ());
+
+    d.stations_.station_list ({{QStringLiteral ("20m"), 56000000, {}}});
+    QVERIFY (configuration_->transceiver_frequency (14074000, nominal));
+    auto const refuse = [&] {
+      auto const request = k.commands.last ().frequency_request (RigFrequency::Path::Rx);
+      QCOMPARE (request.target, Radio::Frequency {70074000});
+      RigFrequency::Result result {request, RigFrequency::Outcome::Pending, RigFrequency::Basis::Retained, 14074000};
+      d.handle_frequency_result (result);
+      result.outcome = RigFrequency::Outcome::Deferred;
+      result.refused = true;
+      d.handle_frequency_result (result);
+    };
+    auto const retry = [&] {
+      d.frequency_adapter_.resume_deferred ();
+      d.dispatch_frequencies ();
+    };
+    auto const held = [&] {
+      return configuration_->refused_rx_frequency () == 70074000 && !configuration_->radio_mode_ready ();
+    };
+    refuse ();
+    QVERIFY (held ());
+    auto const sent = k.commands.size ();
+    configuration_->transceiver_ptt (true);
+    configuration_->transceiver_tune (true);
+    QCOMPARE (k.commands.size (), sent);
+    retry ();
+    QVERIFY (held ());
+    refuse ();
+    QVERIFY (held ());
+
+    d.stations_.station_list ({});
+    QVERIFY (configuration_->transceiver_frequency (14074000, nominal));
+    QVERIFY (held ());
+    retry ();
+    k.answer ();
+    QCOMPARE (configuration_->refused_rx_frequency (), Radio::Frequency {0});
+    QVERIFY (configuration_->radio_mode_ready ());
+    configuration_->transceiver_ptt (true);
+    QVERIFY (k.commands.last ().ptt ());
+    configuration_->transceiver_ptt (false);
+    QCOMPARE (k.failures, 0);
+  }
+
   // A mode change that waits for an Rx correction the transceiver defers is
   // held with it. The correction's retry carries no mode, so the mode is sent
   // on its own once the request is established.

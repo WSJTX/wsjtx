@@ -156,7 +156,7 @@ bool MainWindow::prepareAutoTxEnable (TxControlOrigin origin, TxEnableIntent int
 {
   if (!canEnableAutoTx (origin, intent)) return false;
   cancelRigTune ();
-  if (!m_config.tx_antenna_hold () && m_config.prepare_radio_mode ()) return true;
+  if (!m_config.tx_start_held () && m_config.prepare_radio_mode ()) return true;
   updateRadioModeStatus ();
   return false;
 }
@@ -511,7 +511,7 @@ void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
   if (checked) endQsoRepeat (QsoRepeatEnd::Superseded);
   cancelRigTune ();
   bool const recovering_mode = checked && !m_config.radio_mode_ready ();
-  if (checked && (m_config.tx_antenna_hold ()
+  if (checked && (m_config.tx_start_held ()
                   || (origin == TxControlOrigin::Automatic && m_config.radio_mode_yielded ())
                   || !m_config.prepare_radio_mode ()))
     {

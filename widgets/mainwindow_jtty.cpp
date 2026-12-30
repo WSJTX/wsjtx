@@ -99,16 +99,20 @@ void MainWindow::updateJttyDecodeHeadings()
   ui->rh_decodes_widget->setHeadings (prefix + tr ("Message"));
 }
 
-// While the Tx antenna or the restore of a reopened radio holds transmission nothing would be keyed,
-// so nothing is queued either and the text stays in the box. What is already being sent goes on.
+// While the Tx antenna, a refused frequency or the restore of a reopened radio holds transmission
+// nothing would be keyed, so nothing is queued either and the text stays in the box. What is already
+// being sent goes on.
 bool MainWindow::liveEntryTxHeld ()
 {
   bool const sending = m_transmitting || m_jttyTxLifecycle.active ();
-  if (!sending && (m_config.rig_restore_hold () || m_config.tx_antenna_hold ()))
+  if (!sending && (m_config.rig_restore_hold () || m_config.tx_start_held ()))
     {
       updateRadioModeStatus ();
       showStatusWarning (m_config.rig_restore_hold ()
                          ? tr ("Not sent: the radio is being restored. Send it again when that is done.")
+                         : m_config.refused_rx_frequency ()
+                         ? tr ("Not sent: Tx is held because the radio does not accept %1 MHz.")
+                             .arg (Radio::frequency_MHz_string (m_config.refused_rx_frequency (), 6))
                          : tr ("Not sent: Tx is held until the radio reports the Tx antenna chosen for this band."));
       return true;
     }

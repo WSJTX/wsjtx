@@ -962,6 +962,7 @@ public:
   void transceiver_tx_antenna (int);
   bool tx_antenna_hold_ {false};
   bool rig_restore_hold_ {false};
+  Frequency refused_rx_frequency_ {0};
   bool mode_policy_ready () const;
   void transceiver_modulator_start (TxEvidence::TxRequest const&);
   void transceiver_enqueue_jtty_pcm (QByteArray const&, TxAudioQueueEpoch, qint64);
@@ -1111,7 +1112,7 @@ private:
   void set_rig_invariants ();
   bool radio_iq_rig_open () const;
   bool opened_rig_has_radio_iq () const;
-  QString tx_antenna_hold_text () const;
+  QString tx_hold_text () const;
   void update_network_credentials (bool commit_endpoint = false);
   enum class RadioValidationError { none, invalid_ptt_method, invalid_ptt_port, invalid_footswitch_port };
   static bool footswitch_port_clashes (QString const& footswitch_port, QString const& cat_serial_port,
@@ -2234,7 +2235,7 @@ bool Configuration::impl::mode_policy_ready () const
 
 bool Configuration::radio_mode_ready () const
 {
-  return !m_->tx_antenna_hold_ && !rig_restore_hold () && m_->mode_policy_ready ();
+  return !tx_start_held () && !rig_restore_hold () && m_->mode_policy_ready ();
 }
 
 void Configuration::set_rig_restore_hold (bool hold)
@@ -2261,6 +2262,11 @@ void Configuration::set_tx_antenna_hold (bool hold)
 bool Configuration::tx_antenna_hold () const
 {
   return m_->tx_antenna_hold_;
+}
+
+auto Configuration::refused_rx_frequency () const -> Frequency
+{
+  return m_->refused_rx_frequency_;
 }
 
 bool Configuration::radio_mode_yielded () const
@@ -6866,10 +6872,10 @@ void Configuration::impl::on_test_PTT_push_button_clicked (bool checked)
       if (!rig_reported_online ())
         set_test_ptt_state (TestPttState::Opening,
           tr ("Opening the radio. Click Cancel PTT test to cancel."));
-      else if (tx_antenna_hold_)
+      else if (self_->tx_start_held ())
         {
           set_test_ptt_state (TestPttState::Idle,
-            tx_antenna_hold_text ());
+            tx_hold_text ());
         }
       else if (self_->radio_mode_ready ())
         {
@@ -6917,8 +6923,11 @@ void Configuration::impl::prepare_test_ptt ()
     tr ("Cannot prepare the radio mode for the PTT test. Check CAT and wait for transmit activity to stop, then try again."));
 }
 
-QString Configuration::impl::tx_antenna_hold_text () const
+QString Configuration::impl::tx_hold_text () const
 {
+  if (refused_rx_frequency_)
+    return tr ("The radio does not accept %1 MHz. Correct the station offset or choose another band first.")
+      .arg (Radio::frequency_MHz_string (refused_rx_frequency_, 6));
   if (iq_audio_ && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name))
     return tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
                "Choose or confirm it in the Radio IQ Spectrum window first.");
@@ -6936,10 +6945,10 @@ void Configuration::impl::finish_test_ptt_preparation ()
         tr ("The radio mode could not be confirmed. Check the radio mode and CAT settings, then try Test PTT again."));
       return;
     }
-  if (tx_antenna_hold_)
+  if (self_->tx_start_held ())
     {
       set_test_ptt_state (TestPttState::Idle,
-        tx_antenna_hold_text ());
+        tx_hold_text ());
       return;
     }
   if (!self_->radio_mode_ready ()) return;
@@ -8308,6 +8317,7 @@ void Configuration::impl::mark_rig_offline ()
   observed_rig_split_.reset ();
   dispatched_rx_ = {};
   dispatched_tx_ = {};
+  refused_rx_frequency_ = 0;
   mode_awaits_frequency_ = false;
   mode_held_by_deferral_ = false;
   cached_rig_state_.tune (false);
@@ -8989,6 +8999,9 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
   auto send_held_mode = false;
   if (translated->request.path == RigFrequency::Path::Rx)
     {
+      // A retry is pending for a moment, which does not end the refusal.
+      if (translated->refused) refused_rx_frequency_ = result.request.target;
+      else if (translated->outcome == RigFrequency::Outcome::Established) refused_rx_frequency_ = 0;
       if (translated->outcome == RigFrequency::Outcome::Deferred)
         mode_held_by_deferral_ = !radio_mode_policy_.ready () && !radio_mode_policy_.yielded ();
       else if (translated->outcome == RigFrequency::Outcome::Established)
