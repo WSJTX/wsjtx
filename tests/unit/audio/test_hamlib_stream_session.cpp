@@ -116,6 +116,8 @@ namespace
     std::mutex mutex;
     QByteArray pcm;
     size_t writeLimit {65536};
+    QVector<int> endOffsets;
+    int endResult {RIG_OK};
     int writeResult {RIG_OK};
     int closeResult {RIG_OK};
     int writeCalls {0};
@@ -155,9 +157,15 @@ namespace
       };
       caps.stream_write = [] (RIG * rig, rig_stream_t *, void const * data,
                               size_t length, size_t * written, int,
-                              rig_stream_write_info const *) -> int {
+                              rig_stream_write_info const * info) -> int {
         auto& fixture = *static_cast<TxRigFixture *> (HAMLIB_STATE (rig)->obj);
         std::lock_guard<std::mutex> lock {fixture.mutex};
+        if (info && info->flags == RIG_STREAM_TIME_FLAG_EOB && !length)
+          {
+            fixture.endOffsets.append (int (fixture.pcm.size ()));
+            *written = 0;
+            return fixture.endResult;
+          }
         ++fixture.writeCalls;
         *written = std::min (length, fixture.writeLimit);
         fixture.pcm.append (static_cast<char const *> (data), int (*written));
@@ -939,6 +947,64 @@ private slots:
     QVERIFY (!backendOpened);
     session.detach ();
     QCOMPARE (rig_close (rig.get ()), RIG_OK);
+  }
+
+  void networkBurstEnd_data ()
+  {
+    QTest::addColumn<bool> ("proxy");
+    QTest::addColumn<bool> ("cancel");
+    QTest::addColumn<bool> ("failEnd");
+    QTest::newRow ("proxy-retry") << true << false << false;
+    QTest::newRow ("proxy-cancel") << true << true << false;
+    QTest::newRow ("proxy-end-failure") << true << false << true;
+    QTest::newRow ("direct-radio") << false << false << false;
+  }
+
+  void networkBurstEnd ()
+  {
+    QFETCH (bool, proxy);
+    QFETCH (bool, cancel);
+    QFETCH (bool, failEnd);
+    TxRigFixture fixture;
+    QVERIFY (fixture.rig);
+    if (proxy) fixture.caps.rig_model = RIG_MODEL_NETRIGCTL;
+    fixture.writeLimit = 124;
+    QVector<int> endsAtDrain;
+    fixture.drainAction = [&] {
+      std::lock_guard<std::mutex> lock {fixture.mutex};
+      endsAtDrain.append (int (fixture.endOffsets.size ()));
+      return endsAtDrain.size () == 1 ? -RIG_ETIMEOUT : RIG_OK;
+    };
+    if (failEnd) fixture.endResult = -RIG_EIO;
+    QCOMPARE (rig_open (fixture.rig.get ()), RIG_OK);
+    HamlibStreamSession session;
+    session.attach (fixture.rig.get ());
+    QSignalSpy opened {&session, &HamlibStreamSession::audioTxOpened};
+    QSignalSpy drained {&session, &HamlibStreamSession::audioTxDrained};
+    QSignalSpy errors {&session, &HamlibStreamSession::audioTxError};
+    auto const generation = session.requestAudioTx (48000, 1);
+    QTRY_COMPARE (opened.size (), 1);
+    QByteArray const pcm (960, 'a');
+    QCOMPARE (session.writeAudioTx (generation, pcm), qint64 {960});
+    if (cancel)
+      {
+        QTRY_COMPARE (session.pendingAudioTxBytes (generation), qint64 {0});
+      }
+    else
+      {
+        QVERIFY (session.drainAudioTx (generation));
+        QTRY_VERIFY (!drained.isEmpty () || !errors.isEmpty ());
+      }
+    session.detach ();
+    QCOMPARE (rig_close (fixture.rig.get ()), RIG_OK);
+    QCOMPARE (fixture.pcm, pcm);
+    QCOMPARE (fixture.endOffsets, proxy && !cancel ? QVector<int> {960} : QVector<int> {});
+    if (cancel || failEnd)
+      QVERIFY (endsAtDrain.isEmpty ());
+    else
+      QCOMPARE (endsAtDrain, QVector<int> (2, proxy ? 1 : 0));
+    QCOMPARE (errors.size (), failEnd ? 1 : 0);
+    QCOMPARE (drained.size (), cancel || failEnd ? 0 : 1);
   }
 
   void convertedTxPreservesApplicationWriteContract_data ()

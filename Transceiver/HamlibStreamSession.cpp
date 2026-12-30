@@ -83,6 +83,7 @@ namespace
                   int& conversions, QString& summary) override
     {
       rig_ = rig;
+      end_pending_ = false;
       HamlibRigLock lock {rig_};
       auto const count = rig_stream_caps_count (rig_);
       bool supported {false};
@@ -127,6 +128,7 @@ namespace
       auto const rc = rig_stream_write (rig_, stream_, pcm.constData () + offset,
         static_cast<size_t> (pcm.size () - offset), &accepted, timeoutMs, nullptr);
       written = static_cast<qint64> (accepted);
+      if (accepted && rig_->caps->rig_model == RIG_MODEL_NETRIGCTL) end_pending_ = true;
       if (rc == RIG_OK || rc == -RIG_ETIMEOUT) return {};
       return QObject::tr ("Hamlib TX audio write failed: %1")
         .arg (QString::fromLocal8Bit (rigerror (rc)));
@@ -134,6 +136,20 @@ namespace
 
     QString drain (int timeoutMs, bool& drained) override
     {
+      // The TCP drain is passive and may overtake UDP audio. End the
+      // burst once on the data path, after all partial writes complete.
+      if (end_pending_)
+        {
+          rig_stream_write_info end {};
+          end.flags = RIG_STREAM_TIME_FLAG_EOB;
+          char const empty {};
+          size_t accepted {0};
+          auto const result = rig_stream_write (rig_, stream_, &empty, 0, &accepted, timeoutMs, &end);
+          if (result != RIG_OK)
+            return QObject::tr ("Hamlib could not end the TX audio burst: %1")
+              .arg (QString::fromLocal8Bit (rigerror (result)));
+          end_pending_ = false;
+        }
       auto const rc = rig_stream_drain (rig_, stream_, timeoutMs);
       drained = rc == RIG_OK;
       if (drained || rc == -RIG_ETIMEOUT) return {};
@@ -156,6 +172,7 @@ namespace
   private:
     RIG * rig_ {nullptr};
     rig_stream_t * stream_ {nullptr};
+    bool end_pending_ {false};
   };
 }
 
