@@ -376,7 +376,9 @@ namespace DecodeMargin
   void conclude (Result& result)
   {
     result.has_margin = fit_half (result.levels, &result.margin, &result.width);
-    result.has_range = result.has_margin && half_range (result.levels, &result.low, &result.high);
+    // a run stopped before its half steps would give a range too good to be true
+    result.has_range = result.has_margin && half_steps (result.levels, result.step).empty ()
+      && half_range (result.levels, &result.low, &result.high);
   }
 
   struct Sweep::Worker
@@ -422,6 +424,7 @@ namespace DecodeMargin
     auto const length = settings_.period * sample_rate;
     if (signal_.size () > length) signal_.resize (length);
     result_.path = path;
+    result_.step = settings_.step;
     result_.file = QFileInfo {path}.fileName ();
     result_.bandwidth = settings_.bandwidth > 0 ? settings_.bandwidth : noise_bandwidth ({signal_});
     if (result_.bandwidth <= 0) return fail (tr ("Cannot measure the bandwidth of this recording: type a value in Bandwidth"));

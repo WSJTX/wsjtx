@@ -183,6 +183,17 @@ private Q_SLOTS:
     QCOMPARE (half_steps (steep, 1.), (std::vector<double> {4.5, 5.5}));
     QCOMPARE (half_steps ({{3, 20, 20, 0}, {4, 0, 20, 0}}, 1.), (std::vector<double> {3.5}));
     QVERIFY (half_steps ({{3, 20, 20, 0}, {4, 15, 20, 0}, {5, 4, 20, 0}, {6, 0, 20, 0}}, 1.).empty ());
+
+    // stopped before the half steps: a margin, but no range yet
+    Result r;
+    r.step = 1.;
+    r.levels = {{3, 20, 20, 0}, {4, 15, 20, 0}, {5, 0, 20, 0}};
+    conclude (r);
+    QVERIFY (r.has_margin);
+    QVERIFY (!r.has_range);
+    r.levels = {{3, 20, 20, 0}, {3.5, 20, 20, 0}, {4, 15, 20, 0}, {4.5, 3, 20, 0}, {5, 0, 20, 0}};
+    conclude (r);
+    QVERIFY (r.has_range);
   }
 
   void sweep_with_a_stand_in_decoder ()

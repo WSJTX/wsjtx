@@ -71,6 +71,7 @@ namespace DecodeMargin
     int bandwidth {0};
     int progress {0};           //!< the QSO state the decoder was given
     std::vector<Level> levels;
+    double step {0.};           //!< between the levels, before any halving
     bool has_margin {false};
     double margin {0.};
     double width {0.};          //!< of the fitted curve, dB
@@ -111,7 +112,8 @@ namespace DecodeMargin
   //! be trusted. With none at all, call again until the gap is 0.4 dB or less.
   //! The levels are in order of added noise.
   std::vector<double> half_steps (std::vector<Level> const&, double step);
-  //! Margin and range from the levels of a result, complete or not.
+  //! Margin and range from the levels of a result, complete or not; no range
+  //! while half steps are still wanted.
   void conclude (Result&);
 
   //! Runs one recording without blocking the event loop.

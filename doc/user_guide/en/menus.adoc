@@ -499,7 +499,8 @@ start with, so that strong signals do not take many needless steps; the value
 used is shown in the list. Type a value to choose it yourself.
 
 Noise is added until a step gives no decodes. *Stop* ends the run sooner; if the
-steps already completed span 50%, the margin from them is shown. When no more
+steps already completed span 50%, the margin from them is shown, without a 95%
+range if the extra steps described next had not yet been done. When no more
 than one step falls between all the trials decoding and none, the tool
 automatically adds steps half as far apart there, so that the 95% range can be
 relied on. If every step is still all or nothing, it goes on halving until the
