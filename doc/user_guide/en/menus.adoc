@@ -9,7 +9,9 @@ used menu items are listed at the right edge of the menu.
 image::MacAppMenu.png[align="left",alt="Mac App Menu"]
 
 This menu appears on the Macintosh only. *Settings* appears here,
-labeled as *Preferences*, rather than on the *File* menu.  *About _WSJT-X_* appears here rather than on the *Help* menu.
+labeled as *Preferences*, rather than on the *File* menu. *About
+_WSJT-X_* and *Check for Updates...* appear here rather than on the
+*Help* menu.
 
 [[FILE_MENU]]
 === File menu
@@ -587,3 +589,32 @@ apparent size as the Earth-Sun distance varies through the year.
 [[HELP_MENU]]
 === Help Menu
 image::help-menu.png[align="left",alt="Help Menu"]
+
+.Check for Updates...
+
+Select *Check for Updates...* (under the *_WSJT-X_* menu on macOS) to
+check GitHub Releases immediately for a newer version on your selected
+<<SOFTWARE_UPDATES,*Update channel*>>. If a newer release is available,
+the *WSJT-X Software Update* dialog opens directly; otherwise, a message
+reports that no newer release was found or explains why the check
+failed. This item is hidden in package-managed builds that disable
+update checks.
+
+When automatic checks are enabled and find a newer release, a
+dismissible notification bar appears at the top of the Main Window. If
+_WSJT-X_ is transmitting, the bar waits until transmission finishes
+before appearing. From the bar you can click *View & Download...* to
+open the update dialog, click *Skip This Version* to stop notifications
+for that release while still receiving notices for later ones, or click
+the close button (`×`) to dismiss it for the rest of the session.
+
+The *WSJT-X Software Update* dialog shows your current version, the
+available version, and the release notes. Click *Download Update* to
+download the matching installer or package in your web browser (on
+Linux, or when no single installer matches, *Open Download Page* opens
+the GitHub release page instead), or click *Release Page* to view the
+full release entry in your browser. You can also choose *Remind Me
+Later* to dismiss the notice for the current session, *Skip This
+Version* to ignore that version permanently, or check *Don't check for
+updates automatically* to turn off scheduled checks (re-enable them
+under *File | Settings | General | Software Updates*).

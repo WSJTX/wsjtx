@@ -58,8 +58,11 @@ should not change the current VFO, split status or dial frequency
 using controls on the radio.
 
 * If *DX Grid* contains a valid Maidenhead locator, the corresponding
-great-circle azimuth and distance from your location are displayed 
-below the *DX Call* and *DX Grid* entry fields.
+great-circle azimuth and distance from your location are displayed
+below the *DX Call* and *DX Grid* entry fields. When you select a
+decoded message that does not include a locator, _WSJT-X_ fills an
+empty *DX Grid* with a valid locator decoded earlier for that exact
+callsign during the current session before falling back to `CALL3.TXT`.
 
 * The program can maintain and make use of a database of callsigns and
 locators for future reference.  Click *Add* to insert the present call

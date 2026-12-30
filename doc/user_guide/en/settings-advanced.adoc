@@ -55,6 +55,21 @@ Guide, as appropriate. Both guides are available directly from the
 *Help* menu.
 
 
+.Best S+P
+
+Select which CQ categories the FT4 *Best S+P* button considers when
+choosing a station to call:
+
+* *New DXCC entity* (first priority).
+* *Callsign not worked on this band* (second priority; requires a known
+  operating band).
+
+Both options are enabled by default for new profiles. Worked-before
+matching follows *Highlight by Mode* and *Include extra WAE entities* on
+*File | Settings | Logbook*, and decode highlight rules do not affect
+eligibility or priority. See <<TUT_EX4,FT4>> for details on arming,
+cancellation, and selection behavior.
+
 [[REFERENCE_DATABASES]]
 .Reference Databases
 

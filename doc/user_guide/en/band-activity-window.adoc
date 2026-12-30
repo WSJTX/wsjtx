@@ -25,3 +25,11 @@ containing a grid locator. Where a grid locator's region overlaps more
 than one State, all possibilities are presented.
 
 image::USstates.png[align="center",alt="USstates"]
+
+When you scroll up to review earlier decodes in *Band Activity* or *Rx
+Frequency*, the pane holds its scroll position while new decodes continue
+to append below, and a *Return to live activity* button appears at the
+bottom right. Click *Return to live activity* or scroll back to the
+bottom to resume following live output. In *Band Activity*, this behavior
+does not apply when *Start new period decodes at top* is checked on
+*File | Settings | General*.

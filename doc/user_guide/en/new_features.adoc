@@ -160,6 +160,14 @@ interface have been added, and the *Spanish* translation updated.
 to the *Help* menus for _WSJT-X_, _MAP65_, and _QMAP_, and new icons
 are used for all three programs.
 
+- *Automatic update checks:* _WSJT-X_ can check GitHub Releases for newer
+versions (at most once every 24 hours) on either the *Stable* or *Beta
+(Release Candidates)* channel and show a dismissible notification bar
+once any transmission finishes. Configure automatic checks under *File |
+Settings | General | Software Updates*, or check manually with *Help |
+Check for Updates...* (under the *_WSJT-X_* menu on macOS). See
+<<SOFTWARE_UPDATES,Software Updates>> and <<HELP_MENU,Help Menu>>.
+
 - *Many* other smaller improvements and bug fixes. See the
 https://wsjtx.github.io/wsjtx/Release_Notes.txt[Release Notes] for
 details.

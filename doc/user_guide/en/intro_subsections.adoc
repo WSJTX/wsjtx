@@ -31,6 +31,7 @@ particular classes of users.
 IMPORTANT: *Warnings* about usage that could lead to undesired
 consequences.
 
+[[OTHER_LANGUAGES]]
 === Other Languages
 
 The _WSJT-X_ user interface (UI) is available in many languages.
