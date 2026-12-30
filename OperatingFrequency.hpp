@@ -84,6 +84,12 @@ public:
     auto const& rx = rxState_.pending ? rxState_.pending : rxState_.retrying;
     return rx ? rx->request : RigFrequency::Request {};
   }
+  // A receive request is on its way or being retried, but for another dial than the present one.
+  bool outstandingRxOutdated () const
+  {
+    auto const& rx = rxState_.pending ? rxState_.pending : rxState_.retrying;
+    return rx && rx->nominal != rx_;
+  }
   void loadRemembered (Frequency value) { remembered_ = value; }
   void rememberMonitoredDial ();
   void setDesiredCorrection (Delta rx, Delta tx);

@@ -45,18 +45,73 @@ Properties to 0 dB.
 
 +
 
-* _Receive radio IQ_: shown only for *FlexRadio (Receive IQ)*. For that
-radio it is always checked and cannot be changed: the radio is received from its IQ
-stream instead of the sound card, _Transmit through Hamlib network audio_
-is checked too, and _Receive from Hamlib network audio_ is cleared. The
-*DAX TX (FlexRadio DAX)* output does not work with radio IQ. See
-<<RADIO_IQ,Radio IQ Spectrum>>.
+* _Receive radio IQ_: Shown only for *FlexRadio (Receive IQ)*. For that
+radio it is always checked and cannot be changed: receive audio comes
+from the radio's IQ stream instead of the sound card, *Transmit through
+Hamlib network audio* is checked and locked, and *Receive from Hamlib
+network audio* is cleared. The *DAX TX (FlexRadio DAX)* output does not
+work with radio IQ. See <<RADIO_IQ,Radio IQ Spectrum>>.
 
-* _Input attenuation_: lowers the receive level of Hamlib network audio,
-and of the audio made from the radio IQ stream, by 0 to 90 dB. A change
-takes effect at once. With radio IQ the audio is first set to a fixed
-level and the attenuation lowers it from there; the channels of Wide
-decode and Other modes follow it too.
+* _Direct Hamlib network audio_: Shown only in _WSJT-X_ builds compiled
+with Hamlib streaming support. When a streaming-capable network radio
+is selected on the *Radio* tab (such as a supported Icom LAN network
+model, *FlexRadio SmartSDR*, or *Elecraft K4 network (experimental)*),
+you can route receive and transmit audio over the radio's Hamlib network
+connection instead of a local sound card. For radios without Hamlib
+audio streaming, the receive and transmit checkboxes are unchecked and
+disabled.
+
+** *Input attenuation*: Lowers the receive level of Hamlib network
+audio, and of audio derived from the radio IQ stream, by 0 to 90 dB.
+Changes take effect immediately without restarting. For Hamlib network
+audio, 0 dB leaves received samples unchanged and no automatic
+normalization is applied; adjust attenuation so band noise without
+signals reads about 20 to 30 dB on the main-window meter. For radio IQ,
+the audio is first set to a fixed level and attenuation lowers it from
+there; the channels of *Wide decode* and *Other modes* follow it too.
+
+** *Receive from Hamlib network audio*: Uses the connected radio's
+Hamlib network audio stream for receive. Your saved local soundcard
+*Input* selection is preserved. For *FlexRadio (Receive IQ)* this box is
+cleared and disabled because receive audio comes from the IQ stream.
+
+** *Transmit through Hamlib network audio*: Sends mono 48000 Hz
+transmit audio to the connected radio over Hamlib network audio.
+Checking this box disables the local soundcard *Output* selector while
+preserving your saved device choice. Select the radio's LAN modulation
+input for the transmit mode you use. On *Elecraft K4 network
+(experimental)*, transmit audio also requires *CAT* PTT on the *Radio*
+tab.
+
++
+
+IMPORTANT: If a network or stream error occurs while transmitting
+through Hamlib network audio, _WSJT-X_ stops transmission and turns off
+*Enable Tx*. Local soundcard output is never substituted.
+
++
+
+If the transmit stream is busy or cannot be prepared in time for a
+scheduled transmit slot, _WSJT-X_ skips that slot, reports the reason on
+the status bar, and leaves *Enable Tx* armed.
+
++
+
+If an active Hamlib network audio connection drops or receive audio
+stalls, _WSJT-X_ stops any active transmission and attempts up to 10
+automatic reconnects while showing progress and a *Stop trying* button
+on the status bar. Clicking *Stop trying* leaves the radio offline with
+a *Retry* button on the status bar. Automatic recovery stops on
+authentication or local configuration errors, pauses while *Settings* is
+open, restores monitoring after reconnecting, and never resumes
+transmission automatically.
+
++
+
+NOTE: On Windows, builds compiled with Hamlib streaming support disable
+*Update Hamlib* and *Revert Update* on the *Radio* tab because
+replacing the bundled Hamlib library with a non-streaming build would
+remove these audio streams.
 
 * _Save Directory_: _WSJT-X_ can save its received audio sequences as
 `.wav` files.  A default directory for these files is provided; you

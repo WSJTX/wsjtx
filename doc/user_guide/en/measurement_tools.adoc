@@ -252,9 +252,9 @@ K9AN and K1JT published in {msk144}.
 above. It predicts how many dB the noise rises when the dish is pointed
 at the Sun, and at the Moon, instead of at cold sky, so you can compare
 it with what you measure and see whether your receive system is
-performing as it should. The answers update as you type. The predictor
-is an ordinary window, like Astronomical Data: you can leave it open and
-carry on using _WSJT-X_ and its other windows.
+performing as it should. The answers update as you type. You can dock
+the predictor with *Astronomical Data*. Open it from *Tools* each time
+you start _WSJT-X_ to use it in its saved position.
 
 The window has three tabs. *Predict* holds what you change from day to
 day: the frequency, the dish diameter and efficiency, the loss ahead of

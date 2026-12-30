@@ -143,6 +143,6 @@ private Q_SLOTS:
   }
 };
 
-QTEST_MAIN (TestHighlightPolicies);
+QTEST_GUILESS_MAIN (TestHighlightPolicies);
 
 #include "test_highlight_policies.moc"

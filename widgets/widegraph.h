@@ -27,7 +27,6 @@ namespace ads
 {
   class CDockWidget;
 }
-class Configuration;
 
 class WideGraph : public QWidget
 {

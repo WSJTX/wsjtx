@@ -16,7 +16,6 @@
 #include <math.h>
 #include "ui_widegraph.h"
 #include "commons.h"
-#include "Configuration.hpp"
 #include "KeyboardFocusFrame.hpp"
 #include "MessageBox.hpp"
 #include "SettingsGroup.hpp"

@@ -106,6 +106,8 @@ public:
 
   Q_SIGNAL void selectCallsign (QString const& line, QString const& word,
                                 Qt::KeyboardModifiers, QString const& clicked_token);
+  Q_SIGNAL void selectStationWithoutTx (QString const& call, QString const& grid, QString const& mode,
+                                        int frequency, int snr, unsigned timeSeconds);
   Q_SIGNAL void erased ();
 
   Q_SLOT void insertText (QString const& text, QColor bg = QColor {}, QColor fg = QColor {}
@@ -133,6 +135,8 @@ private:
   void captureClick (QMouseEvent const *);
   void mousePressEvent (QMouseEvent *) override;
   void mouseDoubleClickEvent (QMouseEvent *) override;
+  void contextMenuEvent (QContextMenuEvent *) override;
+  void showContextMenu (QPoint const&);
   void resizeEvent (QResizeEvent *) override;
 
   bool decodesFromTop () const;
@@ -158,13 +162,8 @@ private:
   Qt::MouseButton pressed_button_;
   ClickState click_state_;
 
-  struct DecodedPayloadSpan
-  {
-    int start {0};
-    int end {0};
-  };
-
-  void insertRow (QString const&, Theme::TextStyle const&, std::optional<DecodedPayloadSpan>,
+  struct DecodedRowData;
+  void insertRow (QString const&, Theme::TextStyle const&, DecodedRowData const *,
                   QString const& call1 = {}, QString const& call2 = {},
                   QTextCursor::MoveOperation = QTextCursor::End);
   void highlightDisplayedText (QString const&, Theme::TextStyle const&, bool last_period_only);

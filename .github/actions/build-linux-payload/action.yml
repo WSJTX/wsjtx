@@ -123,9 +123,13 @@ runs:
         echo "FC=$FC" >> "$GITHUB_ENV"
         if [ "${{ inputs.runtime_base }}" = jammy-gcc12 ]; then
           echo "LINUX_GLIBC_CEILING=2.35" >> "$GITHUB_ENV"
-          if [ "${{ inputs.qt_major }}" = 6 ]; then
-            echo "${{ steps.image.outputs.qt6_cmake_bin }}" >> "$GITHUB_PATH"
+          . .github/scripts/linux-ci-image-config.sh
+          cmake_bin="$LINUX_CI_PREFIX/cmake/bin"
+          if [ "$("$cmake_bin/cmake" --version | awk 'NR == 1 {print $3}')" != "$JAMMY_CMAKE_VERSION" ]; then
+            echo "::error::Expected CMake $JAMMY_CMAKE_VERSION in $cmake_bin"
+            exit 1
           fi
+          echo "$cmake_bin" >> "$GITHUB_PATH"
         fi
 
     - name: Prepare Qt 6 package notices
@@ -298,6 +302,7 @@ runs:
       shell: bash
       run: echo "LINUX_TEST_START=$(date +%s)" >> "$GITHUB_ENV"
 
+    # Keep the X server listening when the last client exits between tests.
     # Release builds leave out the long decode-thread rows (ci-cd/DEVELOPMENT_WORKFLOW.md, Test Failure Policy).
     # Otherwise runtime_tests keeps, drops, or alone runs the tests labelled runtime.
     # One expression emits at most one label filter: two -LE flags would AND their patterns.
@@ -305,7 +310,7 @@ runs:
       id: ctest
       shell: bash
       run: >-
-        xvfb-run -a -s "-screen 0 1280x1024x24" ctest --parallel 3
+        xvfb-run -a -s "-noreset -screen 0 1280x1024x24" ctest --parallel 3
         ${{ (startsWith(github.ref, 'refs/tags/') || (startsWith(github.ref, 'refs/heads/release/') && github.event_name != 'push')) && '-LE decode-thread-long' || inputs.runtime_tests == 'exclude' && '-LE ^runtime$' || inputs.runtime_tests == 'only' && '-L ^runtime$' || '' }}
         --output-on-failure --output-junit ctest-results.xml
       working-directory: wsjtx-build

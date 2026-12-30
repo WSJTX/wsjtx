@@ -449,6 +449,6 @@ private:
   }
 };
 
-QTEST_MAIN (TestAudioSourceRouter)
+QTEST_GUILESS_MAIN (TestAudioSourceRouter)
 
 #include "test_audio_source_router.moc"

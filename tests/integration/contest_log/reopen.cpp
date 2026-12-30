@@ -3,14 +3,16 @@
 #include <QLineEdit>
 #include <QSignalBlocker>
 
+#include "DockWidget.h"
+#include "ui_mainwindow.h"
 #include "models/CabrilloLog.hpp"
 #include "widgets/CabrilloLogWindow.hpp"
 
 QString MainWindow::checkContestLogTest ()
 {
-  on_contest_log_action_triggered ();
-  m_contestLogWindow->close ();
-  on_contest_log_action_triggered ();
+  ui->contest_log_action->trigger ();
+  m_contestLogDock->closeDockWidget ();
+  ui->contest_log_action->trigger ();
   auto * count = m_contestLogWindow->findChild<QLineEdit *> ("nQSO_lineEdit");
   if (!count || !count->isVisible ()) return "Reopening the Cabrillo log did not show the QSO count.";
 

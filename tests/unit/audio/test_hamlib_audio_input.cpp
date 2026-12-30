@@ -1872,5 +1872,5 @@ private slots:
 #endif
 };
 
-QTEST_MAIN (TestHamlibAudioInput)
+QTEST_GUILESS_MAIN (TestHamlibAudioInput)
 #include "test_hamlib_audio_input.moc"

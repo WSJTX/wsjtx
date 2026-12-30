@@ -882,6 +882,60 @@ QString MainWindow::checkQsoCompletionTest (QString const& requestedProfile)
     if (ui->tx5->currentText () != "TNX FER QSO")
       return "Generate Std Msgs overwrote a custom unfrozen Tx5 for the same callsign.";
 
+    // Stations that share a base call each need their own Tx5.
+    for (QString const call : {"W1AW/7OR", "W1AW/5MS"}) {
+      ui->dxCallEntry->setText (call);
+      genStdMsgs (m_rpt);
+      if (ui->tx5->currentText () != call + " <K1ABC> 73")
+        return QString {"Tx5 for %1 was [%2]."}.arg (call, ui->tx5->currentText ());
+    }
+
+    // A Wait timer belongs to one of them: it ignores the others and must not stop Tx to them.
+    auto const period = QDateTime::currentDateTimeUtc ();
+    ui->dxCallEntry->setText ("W1AW/4GA");
+    startWaitRetry (true, 60000, period, true, WaitCallTimeoutOwner::None);
+    acknowledgeWaitReply (DecodedText {"060500 -10  0.3 1500 ~  K1ABC <W1AW/5MS> -10"}, period.addSecs (30), false);
+    if (!m_waitReplyAttempt) return "A reply from W1AW/5MS cancelled the Wait timer of W1AW/4GA.";
+    acknowledgeWaitReply (DecodedText {"060500 -10  0.3 1500 ~  K1ABC <W1AW/4GA> -10"}, period.addSecs (30), false);
+    if (m_waitReplyAttempt) return "A reply from W1AW/4GA did not cancel its Wait timer.";
+    for (QString const other : {"W1AW/5MS", "W1AW"}) {
+      ui->dxCallEntry->setText ("W1AW/4GA");
+      startWaitRetry (true, 60000, period, true, WaitCallTimeoutOwner::None);
+      ui->dxCallEntry->setText (other);
+      m_auto = true;
+      stopWRTimeout ();
+      bool const stillEnabled = m_auto;
+      m_auto = false;
+      if (!stillEnabled) return QString {"The Wait timer of W1AW/4GA stopped Tx to %1."}.arg (other);
+    }
+
+    // A Fox first heard with its base call sends its full call in a dual message.
+    ui->dxCallEntry->setText ("KH7Z");
+    startWaitRetry (true, 60000, period, true, WaitCallTimeoutOwner::None);
+    acknowledgeWaitReply (DecodedText {"060500 -10  0.3 1500 ~  W9XYZ RR73; K1ABC <KH1/KH7Z> -12"},
+                          period.addSecs (30), false);
+    if (m_waitReplyAttempt) return "A dual message from the Fox did not cancel its Wait timer.";
+    startWaitRetry (true, 60000, period, true, WaitCallTimeoutOwner::None);
+    ui->dxCallEntry->setText ("KH1/KH7Z");
+    m_auto = true;
+    stopWRTimeout ();
+    bool const stopped = !m_auto;
+    m_auto = false;
+    if (!stopped) return "The Wait timer was lost when the Fox sent its full call.";
+
+    // A QSY reply starts the timer even with an empty DX Call.
+    ui->dxCallEntry->clear ();
+    startWaitRetry (true, 60000, period, false);
+    m_auto = true;
+    stopWRTimeout ();
+    bool const cqStopped = !m_auto;
+    m_auto = false;
+    if (!cqStopped) return "The Wait timer did not stop Tx with an empty DX Call.";
+
+    ui->dxCallEntry->setText ("W1AW");
+    genStdMsgs (m_rpt);
+    ui->tx5->setCurrentText ("TNX FER QSO");
+
     // Alt+G still forces Tx5 regeneration for the same callsign and clears it when empty.
     sendAltG ();
     if (ui->tx5->currentText () != "W1AW K1ABC 73")

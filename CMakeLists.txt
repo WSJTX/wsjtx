@@ -1,12 +1,9 @@
-cmake_minimum_required (VERSION 3.12 FATAL_ERROR)
+cmake_minimum_required (VERSION 3.25)
 
 set (WSJTX_QT_MAJOR "6" CACHE STRING "Qt major version used by every target (5 or 6)")
 set_property (CACHE WSJTX_QT_MAJOR PROPERTY STRINGS 5 6)
 if (NOT WSJTX_QT_MAJOR MATCHES "^[56]$")
   message (FATAL_ERROR "WSJTX_QT_MAJOR must be 5 or 6")
-endif ()
-if (WSJTX_QT_MAJOR STREQUAL "6" AND CMAKE_VERSION VERSION_LESS 3.25)
-  message (FATAL_ERROR "Qt 6.12 builds require CMake 3.25 or newer")
 endif ()
 set (WSJT_QT_PACKAGE "Qt${WSJTX_QT_MAJOR}")
 if (DEFINED WSJT_CONFIGURED_QT_MAJOR AND NOT WSJT_CONFIGURED_QT_MAJOR STREQUAL WSJTX_QT_MAJOR)
@@ -62,37 +59,7 @@ if (APPLE)
   endif ()
 
   set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-headerpad_max_install_names -Wl,-dead_strip_dylibs")
-endif (APPLE)
-
-if(APPLE)
-    add_compile_definitions(FORTRAN_APPLE)
-endif()
-
-#
-# CMake policies
-#
-if (POLICY CMP0020)
-  cmake_policy (SET CMP0020 NEW) # link to Qt winmain on Windows
-endif ()
-
-if (POLICY CMP0043)
-  cmake_policy (SET CMP0043 NEW) # ignore COMPILE_DEFINITIONS_<CONFIG>
-endif ()
-
-if (POLICY CMP0048)
-  cmake_policy (SET CMP0048 NEW) # clear PROJECT_Version_* variables if not set in project() command
-endif ()
-
-if (POLICY CMP0063)
-  cmake_policy (SET CMP0063 NEW) # honour visibility properties for all library types
-endif ()
-
-if (POLICY CMP0071)
-  cmake_policy (SET CMP0071 NEW) # run automoc and autouic on generated sources
-endif ()
-
-if (POLICY CMP0075)
-  cmake_policy (SET CMP0075 NEW) # honour CMAKE_REQUIRED_LIBRARIES in config checks
+  add_compile_definitions (FORTRAN_APPLE)
 endif ()
 
 include ("${CMAKE_CURRENT_LIST_DIR}/CMake/Modules/read_release_state.cmake")
@@ -111,9 +78,6 @@ project (wsjtx
   )
 
 if (APPLE)
-  if (CMAKE_VERSION VERSION_LESS 3.16)
-    message (FATAL_ERROR "macOS builds require CMake 3.16 or later for Objective-C++ support")
-  endif ()
   enable_language (OBJCXX)
 endif ()
 
@@ -197,9 +161,6 @@ if (CMAKE_BUILD_TYPE MATCHES "[Dd][Ee][Bb][Uu][Gg]")
   set (is_debug_build 1)
 endif ()
 
-# Uncomment locally to catch uses of Qt APIs deprecated through 5.15.
-#add_definitions(-DQT_DISABLE_DEPRECATED_BEFORE=0x050F00)
-
 #
 # Options & features
 #
@@ -255,6 +216,10 @@ option (WSJT_MACOS_INSTALL_TIME_FIXUP
   "Run legacy install-time BundleUtilities fixup for macOS bundles." OFF)
 option (WSJT_SKIP_QMAP "Skip building QMAP." OFF)
 option (WSJT_ENABLE_TESTS "Enable developer tests." ON)
+option (WSJT_ARMHF_PACKAGE_ONLY "Limit standalone tests to ARMHF package checks." OFF)
+if (WSJT_ARMHF_PACKAGE_ONLY AND NOT WSJT_ENABLE_TESTS)
+  message (FATAL_ERROR "ARMHF package checks require WSJT_ENABLE_TESTS for the decoder IPC test")
+endif ()
 option (WSJT_ENABLE_GUI_SMOKE_TESTS
   "Register GUI-driven smoke tests with CTest." OFF)
 option (WSJT_ENABLE_STREAM_TIMING_TESTS
@@ -309,9 +274,9 @@ if (WSJT_FOX_OTP)
 endif ()
 
 if (WSJT_ENABLE_TESTS)
-     enable_testing ()
-     message (STATUS "Including tests")
- endif()
+  enable_testing ()
+  message (STATUS "Including tests")
+endif ()
 
 # Fresh build trees have no timing history. Give stable tests taking roughly
 # 10 seconds or longer a representative COST so parallel CTest runs start them
@@ -324,12 +289,8 @@ include (CMake/Sources.cmake)
 if (APPLE)
   set (WSJTX_BUNDLE_VERSION ${wsjtx_VERSION})
 
-  # make sure CMAKE_INSTALL_PREFIX ends in /
-  string (LENGTH "${CMAKE_INSTALL_PREFIX}" LEN)
-  math (EXPR LEN "${LEN} -1" )
-  string (SUBSTRING "${CMAKE_INSTALL_PREFIX}" ${LEN} 1 ENDCH)
-  if (NOT "${ENDCH}" STREQUAL "/")
-    set (CMAKE_INSTALL_PREFIX "${CMAKE_INSTALL_PREFIX}/")
+  if (NOT CMAKE_INSTALL_PREFIX MATCHES "/$")
+    string (APPEND CMAKE_INSTALL_PREFIX "/")
   endif ()
 endif (APPLE)
 
@@ -343,10 +304,10 @@ endif ()
 function (wsjt_link_system_appearance target)
   target_sources (${target} PRIVATE ${CMAKE_SOURCE_DIR}/widgets/SystemAppearance.cpp)
   if (TARGET ${WSJT_QT_PACKAGE}::DBus)
-    target_link_libraries (${target} ${WSJT_QT_PACKAGE}::DBus)
+    target_link_libraries (${target} PRIVATE ${WSJT_QT_PACKAGE}::DBus)
     target_compile_definitions (${target} PRIVATE WSJTX_HAVE_APPEARANCE_DBUS)
   elseif (WIN32)
-    target_link_libraries (${target} advapi32)
+    target_link_libraries (${target} PRIVATE advapi32)
   endif ()
 endfunction ()
 
@@ -383,20 +344,20 @@ else ()
 endif ()
 
 # project definitions
-add_definitions (-DCMAKE_BUILD -DBIGSYM=1)
+add_compile_definitions (CMAKE_BUILD BIGSYM=1)
 if (NOT Boost_USE_STATIC_LIBS)
-  add_definitions (-DBOOST_ALL_DYN_LINK)
+  add_compile_definitions (BOOST_ALL_DYN_LINK)
 endif ()
 if (CMAKE_HOST_UNIX)
-  add_definitions (-DUNIX)
+  add_compile_definitions (UNIX)
 elseif (CMAKE_HOST_WIN32)
-  add_definitions (-DWIN32)
+  add_compile_definitions (WIN32)
 endif ()
 
 #
 # sub-directories
 #
-if (EXISTS ${CMAKE_SOURCE_DIR}/samples AND IS_DIRECTORY ${CMAKE_SOURCE_DIR}/samples)
+if (IS_DIRECTORY "${CMAKE_SOURCE_DIR}/samples")
   add_subdirectory (samples)
 endif ()
 if (WSJT_GENERATE_DOCS)
@@ -572,7 +533,12 @@ add_library (wsjt_fort_common INTERFACE)
 target_link_libraries (wsjt_fort_common INTERFACE ${WSJT_COMMON_FORT_TARGET})
 
 function (wsjt_link_common_fortran tgt)
-  target_link_libraries (${tgt} PUBLIC wsjt_fort_common)
+  get_target_property (type ${tgt} TYPE)
+  if (type STREQUAL "EXECUTABLE")
+    target_link_libraries (${tgt} PRIVATE wsjt_fort_common)
+  else ()
+    target_link_libraries (${tgt} PUBLIC wsjt_fort_common)
+  endif ()
 endfunction ()
 
 function (wsjt_add_simulator_usage_test tgt usage_pattern)
@@ -597,7 +563,7 @@ function (wsjt_link_fortran_openmp tgt)
     Fortran_MODULE_DIRECTORY ${WSJT_FORTRAN_OPENMP_MODULE_DIR})
 endfunction ()
 
-if (WSJT_ENABLE_TESTS AND EXISTS ${CMAKE_SOURCE_DIR}/tests AND IS_DIRECTORY ${CMAKE_SOURCE_DIR}/tests)
+if (WSJT_ENABLE_TESTS AND IS_DIRECTORY "${CMAKE_SOURCE_DIR}/tests")
   add_subdirectory (tests)
 endif ()
 
@@ -646,7 +612,7 @@ endif()
 
 
 target_include_directories (wsprd PRIVATE ${FFTW3_INCLUDE_DIRS})
-target_link_libraries (wsprd ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
+target_link_libraries (wsprd PRIVATE ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
 
 
 
@@ -772,7 +738,7 @@ endif (WIN32)
 add_library (qcp STATIC ${qcp_CXXSRCS})
 wsjt_enable_qt_automoc (qcp)
 target_include_directories (qcp PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/qcustomplot-source>)
-target_link_libraries (qcp ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::PrintSupport)
+target_link_libraries (qcp PUBLIC ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::PrintSupport)
 
 if (APPLE)
   find_library (APPKIT_FRAMEWORK AppKit)
@@ -788,30 +754,41 @@ if (WSJTX_QT_MAJOR STREQUAL "5")
   target_sources (wsjt_qt PRIVATE Audio/Qt5AudioOutput.cpp)
   if (APPLE)
     find_library (COREAUDIO_FRAMEWORK CoreAudio)
-    target_link_libraries (wsjt_qt ${COREAUDIO_FRAMEWORK})
+    target_link_libraries (wsjt_qt PRIVATE ${COREAUDIO_FRAMEWORK})
   elseif (WIN32)
-    target_link_libraries (wsjt_qt ole32)
+    target_link_libraries (wsjt_qt PRIVATE ole32)
   endif ()
 endif ()
 wsjt_enable_qt_automoc (wsjt_qt)
 wsjt_link_system_appearance (wsjt_qt)
 # set wsjtx_udp exports to static variants
 target_compile_definitions (wsjt_qt PUBLIC UDP_STATIC_DEFINE)
-target_link_libraries (wsjt_qt Hamlib::Hamlib Boost::log qcp ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Multimedia ${WSJT_QT_PACKAGE}::SerialPort ${WSJT_QT_PACKAGE}::Sql ${WSJT_QT_PACKAGE}::WebSockets ${WSJT_QT_PACKAGE}::Concurrent)
+target_link_libraries (wsjt_qt PUBLIC
+  Hamlib::Hamlib
+  Boost::log
+  qcp
+  ${WSJT_QT_PACKAGE}::Widgets
+  ${WSJT_QT_PACKAGE}::Network
+  ${WSJT_QT_PACKAGE}::Multimedia
+  ${WSJT_QT_PACKAGE}::SerialPort
+  ${WSJT_QT_PACKAGE}::Sql
+  ${WSJT_QT_PACKAGE}::WebSockets
+  ${WSJT_QT_PACKAGE}::Concurrent
+  )
 if (WIN32)
-  target_link_libraries (wsjt_qt ${WSJT_QT_PACKAGE}::AxContainer dwmapi)
+  target_link_libraries (wsjt_qt PUBLIC ${WSJT_QT_PACKAGE}::AxContainer PRIVATE dwmapi)
   if (WSJTX_QT_MAJOR STREQUAL "5")
-    target_link_libraries (wsjt_qt Qt5::AxBase)
+    target_link_libraries (wsjt_qt PUBLIC Qt5::AxBase)
   endif ()
 elseif (APPLE)
-  target_link_libraries (wsjt_qt wsjt_macos_appearance)
+  target_link_libraries (wsjt_qt PRIVATE wsjt_macos_appearance)
 endif ()
 
 # build a library of WSJT Qt multimedia components
 add_library (wsjt_qtmm STATIC ${wsjt_qtmm_CXXSRCS} ${wsjt_qtmm_GENUISRCS})
 wsjt_enable_qt_automoc (wsjt_qtmm)
-target_link_libraries (wsjt_qtmm ${WSJT_QT_PACKAGE}::Multimedia)
-target_link_libraries (wsjt_qt wsjt_qtmm)
+target_link_libraries (wsjt_qtmm PUBLIC ${WSJT_QT_PACKAGE}::Multimedia)
+target_link_libraries (wsjt_qt PUBLIC wsjt_qtmm)
 
 # build the jt9 slow mode decoder driver
 generate_version_info (jt9_VERSION_RESOURCES
@@ -823,7 +800,7 @@ generate_version_info (jt9_VERSION_RESOURCES
 
 add_executable (record_time_signal Audio/tools/record_time_signal.cpp)
 wsjt_enable_qt_automoc (record_time_signal)
-target_link_libraries (record_time_signal wsjt_cxx wsjt_qtmm wsjt_qt)
+target_link_libraries (record_time_signal PRIVATE wsjt_cxx wsjt_qtmm wsjt_qt)
 
 add_executable (jt9 ${jt9_FSRCS} ${jt9_VERSION_RESOURCES})
 
@@ -936,6 +913,13 @@ if (WSJT_ENABLE_TESTS)
     endif ()
   endif ()
   add_subdirectory (tests/integration/codec_examples)
+
+  if (WSJT_ARMHF_PACKAGE_ONLY)
+    # The QEMU smoke job runs this executable directly with a 16 MiB /dev/shm.
+    set_property (DIRECTORY tests PROPERTY EXCLUDE_FROM_ALL TRUE)
+    set_property (DIRECTORY tests/integration/codec_examples PROPERTY EXCLUDE_FROM_ALL TRUE)
+    add_custom_target (armhf_package_checks ALL DEPENDS test_decoder_ipc_handshake)
+  endif ()
 
   # Golden output is pinned to the required GNU/Linux x86-64 decoder path.
   if (EXISTS "${CMAKE_SOURCE_DIR}/samples" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
@@ -1443,9 +1427,17 @@ if (WSJT_ENABLE_TESTS)
     # the radio itself, in FT8 with Monitor on and in Echo with Monitor off.
     foreach (offset_mode FT8 Echo)
       string (TOLOWER ${offset_mode} offset_mode_lc)
-      wsjt_gui_test (test_wsjtx_operating_band_offset_change_${offset_mode_lc} 40 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-OFFSET-${offset_mode})
+      # FT8 with Split = Fake It, so that Tx has to follow the offset too.
+      if (offset_mode STREQUAL "FT8")
+        set (offset_split 2)
+        set (offset_timeout 60)
+      else ()
+        set (offset_split 0)
+        set (offset_timeout 40)
+      endif ()
+      wsjt_gui_test (test_wsjtx_operating_band_offset_change_${offset_mode_lc} ${offset_timeout} $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-OFFSET-${offset_mode})
       set_tests_properties (test_wsjtx_operating_band_offset_change_${offset_mode_lc} PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_OFFSET_CHANGE=1;WSJT_OPERATING_BAND_TRANSVERTER_MODE=${offset_mode};WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_OFFSET_CHANGE=1;WSJT_OPERATING_BAND_OFFSET_SPLIT=${offset_split};WSJT_OPERATING_BAND_TRANSVERTER_MODE=${offset_mode};WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
         LABELS "gui;frequency-control;integration"
         PROCESSORS 1)
     endforeach ()
@@ -1800,10 +1792,15 @@ if (WSJT_ENABLE_TESTS AND WSJT_ENABLE_GUI_SMOKE_TESTS
       LABELS "gui;decoder;${fst4_mode_lower};integration"
       PROCESSORS 1)
   endforeach ()
+  set (wav_decoder_tests
+    test_wsjtx_jt9_wav test_wsjtx_jt4_wav test_wsjtx_jt65_wav test_wsjtx_q65_wav
+    test_wsjtx_fst4_wav test_wsjtx_fst4w_wav)
+  if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_property (TEST ${wav_decoder_tests} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif ()
   if (WSJT_ENABLE_TSAN)
-    set_tests_properties (test_wsjtx_jt4_wav test_wsjtx_jt9_wav test_wsjtx_jt65_wav test_wsjtx_q65_wav
-      test_wsjtx_fst4_wav test_wsjtx_fst4w_wav PROPERTIES
-      ENVIRONMENT "TSAN_OPTIONS=${wsjt_tsan_gui_options}")
+    set_property (TEST ${wav_decoder_tests} APPEND PROPERTY ENVIRONMENT
+      "TSAN_OPTIONS=${wsjt_tsan_gui_options}")
   endif ()
 
   set (live_test "test_wsjtx_live_audio_jtty")
@@ -1857,25 +1854,17 @@ if (NOT EXISTS "${CMAKE_SOURCE_DIR}/samples")
 endif ()
 
 # make a library for WSJT-X UDP servers
-# add_library (wsjtx_udp SHARED ${UDP_library_CXXSRCS})
 add_library (wsjtx_udp-static STATIC ${UDP_library_CXXSRCS})
 wsjt_enable_qt_automoc (wsjtx_udp-static)
-#target_include_directories (wsjtx_udp
-#  INTERFACE
-#  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/wsjtx>
-#  )
 target_include_directories (wsjtx_udp-static
   INTERFACE
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/wsjtx>
   )
-#set_target_properties (wsjtx_udp PROPERTIES
-#  PUBLIC_HEADER "${UDP_library_HEADERS}"
-#  )
 set_target_properties (wsjtx_udp-static PROPERTIES
   OUTPUT_NAME wsjtx_udp
   )
 target_compile_definitions (wsjtx_udp-static PUBLIC UDP_STATIC_DEFINE)
-target_link_libraries (wsjtx_udp-static ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Gui)
+target_link_libraries (wsjtx_udp-static PUBLIC ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Gui)
 generate_export_header (wsjtx_udp-static BASE_NAME udp)
 
 generate_version_info (udp_daemon_VERSION_RESOURCES
@@ -1886,7 +1875,7 @@ generate_version_info (udp_daemon_VERSION_RESOURCES
   )
 add_executable (udp_daemon UDPExamples/UDPDaemon.cpp ${udp_daemon_VERSION_RESOURCES})
 wsjt_enable_qt_automoc (udp_daemon)
-target_link_libraries (udp_daemon wsjtx_udp-static)
+target_link_libraries (udp_daemon PRIVATE wsjtx_udp-static)
 
 generate_version_info (wsjtx_app_version_VERSION_RESOURCES
   NAME wsjtx_app_version
@@ -1895,7 +1884,7 @@ generate_version_info (wsjtx_app_version_VERSION_RESOURCES
   FILE_DESCRIPTION "Display WSJT-X Application Version on console"
   )
 add_executable (wsjtx_app_version AppVersion/AppVersion.cpp ${wsjtx_app_version_VERSION_RESOURCES})
-target_link_libraries (wsjtx_app_version wsjt_qt)
+target_link_libraries (wsjtx_app_version PRIVATE wsjt_qt)
 
 generate_version_info (message_aggregator_VERSION_RESOURCES
   NAME message_aggregator

@@ -16,9 +16,10 @@ image::settings-general.png[align="center",alt="Settings Window"]
 
 Under *Display*, select an *Interface theme* to control the appearance
 of _WSJT-X_ windows, operating indicators, decoded text, and the *Wide
-Graph* and *Echo Graph* displays. Theme selections preview immediately
-while *Settings* is open; click *OK* to save the choice for the current
-configuration, or *Cancel* to restore the previous theme.
+Graph*, *Fast Graph*, and *Echo Graph* displays. Theme selections
+preview immediately while *Settings* is open; click *OK* to save the
+choice for the current configuration, or *Cancel* to restore the
+previous theme.
 
 * *Follow system* matches your desktop light or dark appearance and
   honors operating-system high-contrast or increased-contrast settings.
@@ -38,9 +39,38 @@ configuration, or *Cancel* to restore the previous theme.
   <<DECODE_RULES,*Colors & Alerts*>>).
 
 * *Night (Red)* renders controls, decoded text, file dialogs, and *Wide
-  Graph* and *Echo Graph* plots in red-only tones to preserve dark
-  adaptation, restoring your saved decode colors and waterfall palette
-  when you switch to another theme.
+  Graph*, *Fast Graph*, and *Echo Graph* plots in red-only tones to
+  preserve dark adaptation, restoring your saved decode colors and
+  waterfall palette when you switch to another theme.
+
+Use *Language (requires restart)* to choose the user interface
+language; the change takes effect after you restart _WSJT-X_. See
+<<OTHER_LANGUAGES,Other Languages>> for details on *System default*,
+shared per-instance preferences, and the `--language` command-line
+override.
+
+[[SOFTWARE_UPDATES]]
+.Software Updates
+
+* *Automatically check for updates* enables periodic checks against
+  GitHub Releases for newer versions of _WSJT-X_ (at most once every 24
+  hours per channel). Automatic checks are enabled by default, except
+  on development builds, which skip scheduled background checks.
+
+* *Update channel* selects which releases are offered: *Stable* tracks
+  official releases only, while *Beta (Release Candidates)* also
+  includes beta and release-candidate builds. Official releases default
+  to *Stable*, and prerelease builds default to *Beta (Release
+  Candidates)*.
+
+These preferences and any skipped version are shared across all named
+station configurations in the same _WSJT-X_ instance (separate instances
+started with `--rig-name` keep their own settings). You can also run a
+manual check at any time from *Help | Check for Updates...* (see
+<<HELP_MENU,Help Menu>>). Packages managed by a system package manager,
+such as Linux distribution, Flatpak, or Homebrew builds, may disable
+update checks at build time, in which case the *Software Updates*
+controls and menu item are hidden.
 
 NOTE: If you are using a callsign with an add-on prefix or suffix, or
 wish to work a station using such a call, be sure to read the section

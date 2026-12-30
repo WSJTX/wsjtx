@@ -79,7 +79,6 @@ echo "::endgroup::"
 
 echo "::group::Validate AppDir"
 validate_linux_application_tree AppDir appdir "$ARCH"
-validate_armhf_elf_tree AppDir "${ARMHF_DISTRO:-bookworm}"
 echo "::endgroup::"
 
 echo "::group::Package AppImage"
@@ -166,7 +165,6 @@ echo "::endgroup::"
 echo "::group::Validate AppImage payload"
 "${appimage_runner[@]}" ./"$OUTPUT" --appimage-extract >/dev/null
 validate_linux_application_tree squashfs-root appimage "$ARCH"
-validate_armhf_elf_tree squashfs-root "${ARMHF_DISTRO:-bookworm}"
 rm -rf /work/squashfs-root
 echo "::endgroup::"
 

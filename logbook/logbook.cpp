@@ -1,21 +1,25 @@
 #include "logbook.h"
 
 #include <QDateTime>
-#include "Configuration.hpp"
 #include "AD1CCty.hpp"
+#include "HistorySettings.hpp"
 #include "Multiplier.hpp"
-#include "logbook/AD1CCty.hpp"
+#include "models/Bands.hpp"
 #include "models/CabrilloLog.hpp"
 #include "models/FoxLog.hpp"
 #include "logbook/AdifQso.hpp"
 
 #include "moc_logbook.cpp"
 
-LogBook::LogBook (Configuration const * configuration)
-  : config_ {configuration}
-  , worked_before_ {configuration}
+LogBook::LogBook (HistorySettingsStore const * history_settings,
+                  Bands const * bands,
+                  FoxLog::StationIdentityProvider station_identity)
+  : history_settings_ {history_settings}
+  , bands_ {bands}
+  , station_identity_ {std::move (station_identity)}
+  , worked_before_ {history_settings}
 {
-  Q_ASSERT (configuration);
+  Q_ASSERT (history_settings);
   connect (&worked_before_, &WorkedBefore::finished_loading, this, &LogBook::finished_loading);
   connect (&worked_before_, &WorkedBefore::adif_status, this, &LogBook::adif_status);
   connect (&worked_before_, &WorkedBefore::loading_started, this, &LogBook::loading_started);
@@ -46,10 +50,10 @@ void LogBook::match (QString const& call, QString const& mode, QString const& gr
   ITUZoneB4 = true;
   if (call.size() > 0)
     {
-      auto const& mode_to_check = (config_ && !config_->highlight_by_mode ()) ? QString {} : mode;
+      auto const& mode_to_check = (history_settings_ && !history_settings_->highlight_by_mode ()) ? QString {} : mode;
       callB4 = worked_before_.call_worked (call, mode_to_check, band);
       gridB4 = worked_before_.grid_worked(grid, mode_to_check, band);
-      auto const view = config_ && config_->include_WAE_entities ()
+      auto const view = history_settings_ && history_settings_->include_WAE_entities ()
         ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC;
       auto const& countryName = looked_up.identity (view).name;
       if (countryName.size ())
@@ -100,10 +104,10 @@ QByteArray LogBook::QSOToADIF (QString const& hisCall, QString const& hisGrid, Q
   auto contest = AdifQso::Contest::None;
   switch (activity)
     {
-    case Configuration::SpecialOperatingActivity::FIELD_DAY:
+    case SpecialOperatingActivity::FIELD_DAY:
       contest = AdifQso::Contest::FieldDay;
       break;
-    case Configuration::SpecialOperatingActivity::RTTY:
+    case SpecialOperatingActivity::RTTY:
       contest = AdifQso::Contest::Rtty;
       break;
     default:
@@ -119,7 +123,12 @@ CabrilloLog * LogBook::contest_log ()
   // lazy create of Cabrillo log object instance
   if (!contest_log_)
     {
-      contest_log_.reset (new CabrilloLog {config_});
+      Q_ASSERT (bands_);
+      Q_ASSERT (station_identity_);
+      auto callsign = [this] {
+        return station_identity_ ? station_identity_ ().callsign : QString {};
+      };
+      contest_log_.reset (new CabrilloLog {bands_, std::move (callsign)});
       if (!multiplier_)
         {
           multiplier_.reset (new Multiplier {countries ()});
@@ -146,7 +155,8 @@ FoxLog * LogBook::fox_log ()
   // lazy create of Fox log object instance
   if (!fox_log_)
     {
-      fox_log_.reset (new FoxLog {config_});
+      Q_ASSERT (station_identity_);
+      fox_log_.reset (new FoxLog {station_identity_});
     }
   return fox_log_.data ();
 }

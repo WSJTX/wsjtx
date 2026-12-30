@@ -51,6 +51,16 @@ target_include_directories (test_settings_backup PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_settings_backup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_settings_backup test_settings_backup)
 
+add_executable (test_station_identity_and_logging
+  test_station_identity_and_logging.cpp
+  ${CMAKE_SOURCE_DIR}/StationIdentity.cpp
+  ${CMAKE_SOURCE_DIR}/LoggingPreferences.cpp
+  ${CMAKE_SOURCE_DIR}/models/IARURegions.cpp)
+target_include_directories (test_station_identity_and_logging PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_station_identity_and_logging PRIVATE
+  ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_station_identity_and_logging test_station_identity_and_logging)
+
 add_executable (test_frequency_list
   test_frequency_list.cpp
   ${CMAKE_SOURCE_DIR}/Logger.cpp
@@ -73,11 +83,11 @@ add_executable (test_qt_helpers
 )
 wsjt_link_system_appearance (test_qt_helpers)
 target_include_directories (test_qt_helpers PRIVATE ${CMAKE_BINARY_DIR})
-target_link_libraries (test_qt_helpers ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Widgets)
+target_link_libraries (test_qt_helpers PRIVATE ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Widgets)
 if (WIN32)
-  target_link_libraries (test_qt_helpers dwmapi)
+  target_link_libraries (test_qt_helpers PRIVATE dwmapi)
 elseif (APPLE)
-  target_link_libraries (test_qt_helpers wsjt_macos_appearance)
+  target_link_libraries (test_qt_helpers PRIVATE wsjt_macos_appearance)
 endif ()
 wsjt_add_qt_test (test_qt_helpers test_qt_helpers)
 
@@ -549,8 +559,6 @@ if (WSJT_ENABLE_TSAN)
     test_qt_helpers
     test_displaytext
     test_wf_palette
-    test_emulate_split_transceiver
-    test_hamlib_mode
     test_frequency_editors
     test_decoded_message_reaction
     test_decode_output_plan

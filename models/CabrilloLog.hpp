@@ -1,6 +1,7 @@
 #ifndef CABRILLO_LOG_HPP_
 #define CABRILLO_LOG_HPP_
 
+#include <functional>
 #include <QObject>
 #include <QSet>
 #include <QPair>
@@ -8,7 +9,7 @@
 #include "Radio.hpp"
 #include "pimpl_h.hpp"
 
-class Configuration;
+class Bands;
 class QDateTime;
 class QSqlTableModel;
 class QTextStream;
@@ -24,7 +25,7 @@ public:
   using worked_item = QPair<QString, QString>;
   using worked_set = QSet<worked_item>;
 
-  explicit CabrilloLog (Configuration const *, QObject * parent = nullptr);
+  explicit CabrilloLog (Bands const *, std::function<QString ()> my_callsign, QObject * parent = nullptr);
   ~CabrilloLog ();
 
   // returns false if insert fails

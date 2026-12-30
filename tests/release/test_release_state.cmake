@@ -1,4 +1,4 @@
-cmake_minimum_required (VERSION 3.12)
+cmake_minimum_required (VERSION 3.25)
 
 if (NOT SOURCE_DIR)
   message (FATAL_ERROR "SOURCE_DIR is required")
@@ -105,7 +105,7 @@ set (_cache_source "${_fixture_dir}/cache-source")
 set (_cache_build "${_fixture_dir}/cache-build")
 file (MAKE_DIRECTORY "${_cache_source}")
 file (WRITE "${_cache_source}/CMakeLists.txt"
-  "cmake_minimum_required(VERSION 3.12)\n"
+  "cmake_minimum_required(VERSION 3.25)\n"
   "project(release_cache NONE)\n"
   "include(\"${SOURCE_DIR}/CMake/Modules/read_release_state.cmake\")\n"
   "wsjt_read_release_state(\"${_cache_source}/state.txt\" version channel prerelease revision)\n"

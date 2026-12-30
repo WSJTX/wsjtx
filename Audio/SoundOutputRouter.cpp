@@ -202,12 +202,17 @@ void SoundOutputRouter::resume ()
   running ()->resume ();
 }
 
-void SoundOutputRouter::reset ()
+void SoundOutputRouter::reset () {reset (false);}
+
+void SoundOutputRouter::abortTransmit () {reset (true);}
+
+void SoundOutputRouter::reset (bool abortingTx)
 {
   auto const operation = ++m_operation;
   m_pendingStart.reset ();
   auto * sink = running ();
-  sink->reset ();
+  if (abortingTx) sink->abortTransmit ();
+  else sink->reset ();
   if (operation == m_operation && m_running == sink
       && (!sink->completionIsAsynchronous () || sink->isIdle ())) m_running.clear ();
 }

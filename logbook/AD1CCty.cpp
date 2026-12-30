@@ -20,7 +20,6 @@
 #include <QDebug>
 #include <QDebugStateSaver>
 #include <QRegularExpression>
-#include "Configuration.hpp"
 #include "Radio.hpp"
 #include "pimpl_impl.hpp"
 #include "Logger.hpp"
@@ -265,8 +264,7 @@ class AD1CCty::impl final
 public:
   using entity_by_id = entities_type::index<id>::type;
 
-  explicit impl (Configuration const * configuration)
-    : configuration_ {configuration}
+  explicit impl ()
   {
   }
   QString abbreviated_entity_name (QString const& name) const
@@ -294,7 +292,7 @@ public:
     return result;
   }
 
-  QString get_cty_path(const Configuration *configuration);
+  QString get_cty_path (DataDirectories const&);
   void load_cty(QFile &file);
 
   struct match
@@ -537,7 +535,6 @@ public:
     return true;
   }
 
-  Configuration const * configuration_;
   QString path_;
   QString cty_version_;
   QString cty_version_date_;
@@ -623,10 +620,10 @@ char const * AD1CCty::continent (Continent c)
     }
 }
 
-QString AD1CCty::impl::get_cty_path(Configuration const * configuration)
+QString AD1CCty::impl::get_cty_path (DataDirectories const& data_dirs)
 {
-  return writable_override_or_installed_file_path (configuration->writeable_data_dir (),
-                                                  configuration->data_dir (), file_name);
+  return writable_override_or_installed_file_path (data_dirs.writeable_data_dir,
+                                                  data_dirs.data_dir, file_name);
 }
 
 void AD1CCty::impl::load_cty(QFile &file)
@@ -779,14 +776,13 @@ void AD1CCty::impl::load_cty(QFile &file)
   diagnostics.report (file.fileName ());
 }
 
-AD1CCty::AD1CCty (Configuration const * configuration)
-  : m_ {configuration}
+AD1CCty::AD1CCty (DataDirectories const& data_dirs)
+  : m_ {}
 {
-  Q_ASSERT (configuration);
   // TODO: G4WJS - consider doing the following asynchronously to
   // speed up startup. Not urgent as it takes less than 0.5s on a Core
   // i7 reading BIG CTY.DAT.
-  AD1CCty::reload (configuration);
+  AD1CCty::reload (data_dirs);
 
   //NJ0A
   gridNumPrefix = 0;
@@ -797,10 +793,10 @@ AD1CCty::AD1CCty (Configuration const * configuration)
       }
   }
 
-  m_->path_ = m_->impl::get_cty_path (configuration);
+  m_->path_ = m_->impl::get_cty_path (data_dirs);
 
-  QString path = writable_override_or_installed_file_path (configuration->writeable_data_dir (),
-                                                          configuration->data_dir (), grid_file_name);
+  QString path = writable_override_or_installed_file_path (data_dirs.writeable_data_dir,
+                                                          data_dirs.data_dir, grid_file_name);
 
 
   QFile file1 {path};
@@ -896,9 +892,9 @@ AD1CCty::AD1CCty (Configuration const * configuration)
     }
   }
 
-void AD1CCty::reload(Configuration const * configuration)
+void AD1CCty::reload (DataDirectories const& data_dirs)
 {
-  m_->path_ = m_->impl::get_cty_path(configuration);
+  m_->path_ = m_->impl::get_cty_path (data_dirs);
   QFile file {m_->path_};
 
   LOG_INFO(QString{"Loading CTY.DAT from %1"}.arg (m_->path_));

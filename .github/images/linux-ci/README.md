@@ -49,9 +49,8 @@ build; the current code-level TSan suite is not part of image promotion.
 ## Jammy x64 builds
 
 Normal x64 CI and releases build WSJT-X once using Ubuntu 22.04, GCC 12,
-CMake 3.25.3 and shared Qt 6.12.1 from the `linux-jammy` image. Qt 6 jobs
-select the private CMake under `/opt/wsjtx/cmake`. Qt 5 jobs use Jammy's
-distribution CMake 3.22.
+CMake 3.25.3 and shared Qt 6.12.1 from the `linux-jammy` image. Both Qt 5 and
+Qt 6 jobs select the private CMake under `/opt/wsjtx/cmake`.
 The image also carries the commit-pinned Hamlib direct-audio fork under
 `/opt/wsjtx/hamlib-stream`. The dedicated streaming workflow verifies and uses
 that prefix, avoiding a Hamlib source build on each run. During the first image

@@ -103,6 +103,8 @@ set (wsjt_qt_CXXSRCS
   Decoder/decodedtext.cpp
   qmap/qmap_decode_record.cpp
   Configuration.cpp
+  StationIdentity.cpp
+  LoggingPreferences.cpp
   logbook/logbook.cpp
   logbook/AdifQso.cpp
   logbook/EmeCabrillo.cpp
@@ -148,6 +150,7 @@ set (wsjt_qt_CXXSRCS
   models/CabrilloLog.cpp
   logbook/AD1CCty.cpp
   logbook/AdifLog.cpp
+  logbook/HistorySettings.cpp
   logbook/WorkedBefore.cpp
   logbook/Multiplier.cpp
   Network/NetworkAccessManager.cpp
@@ -212,10 +215,12 @@ set (wsjtx_CXXSRCS
   Audio/AudioInputBlockTiming.hpp
   Audio/AudioInputClock.hpp
   Audio/AudioInputResampler.hpp
+  Audio/RxStreamEvent.hpp
+  Audio/RxStreamConditioner.hpp
+  Audio/RxStreamConditioner.cpp
   Audio/AudioOutputSink.hpp
   DecoderOutputFramer.cpp
   Network/PSKReporter.cpp
-  Network/PSKReporterConfiguration.cpp
   Network/PSKReporterIPFIX.cpp
   Network/HeardByMqtt.cpp
   Network/LiveCQSpots.cpp

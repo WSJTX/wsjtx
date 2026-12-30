@@ -1,11 +1,13 @@
 #ifndef FOX_LOG_WINDOW_HPP_
 #define FOX_LOG_WINDOW_HPP_
 
+#include <QDir>
+
 #include "AbstractLogWindow.hpp"
 #include "pimpl_h.hpp"
 
+class Bands;
 class QSettings;
-class Configuration;
 class QFont;
 class FoxLog;
 
@@ -15,7 +17,8 @@ class FoxLogWindow final
   Q_OBJECT
 
 public:
-  explicit FoxLogWindow (QSettings *, Configuration const *, FoxLog * fox_log
+  explicit FoxLogWindow (QSettings *, QFont const& decoded_text_font, Bands const * bands
+                         , QDir const& writeable_data_dir, FoxLog * fox_log
                          , QWidget * parent = nullptr);
   ~FoxLogWindow ();
 

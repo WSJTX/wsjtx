@@ -54,7 +54,12 @@ validate_linux_glibc_versions() {
 }
 
 validate_linux_static_boost_tree() {
-  local root="$1" path metadata dynamic versions
+  validate_linux_elf_tree "$1"
+}
+
+validate_linux_elf_tree() {
+  local root="$1" armhf_ceiling="${2:-}" path metadata dynamic versions
+  local header program elf_count=0
   local readelf_command="${READELF:-readelf}"
   while IFS= read -r -d '' path; do
     case "${path##*/}" in
@@ -69,6 +74,17 @@ validate_linux_static_boost_tree() {
     if [ -n "${LINUX_GLIBC_CEILING:-}" ]; then
       validate_linux_glibc_versions "$path" "$versions" "$LINUX_GLIBC_CEILING" || return
     fi
+    if [ -n "$armhf_ceiling" ] && [ ! -L "$path" ]; then
+      header=$("$readelf_command" -hW -- "$path") || return
+      program=$("$readelf_command" -lW -- "$path") || return
+      validate_elf_metadata armhf "$path" "$metadata" "$header" "$program" || return
+      if [[ "$dynamic" == *"Shared library: [libquadmath.so"* ]]; then
+        linux_validation_error "$path unexpectedly depends on libquadmath"
+        return 1
+      fi
+      validate_linux_glibc_versions "$path" "$versions" "$armhf_ceiling" || return
+      elf_count=$((elf_count + 1))
+    fi
     printf 'Runtime symbol requirements: %s\n' "$path"
     printf '%s\n' "$versions" | awk '
       /^Version needs section/ { needs = 1; next }
@@ -76,6 +92,10 @@ validate_linux_static_boost_tree() {
       needs && /Name: (GLIBC|GLIBCXX|CXXABI|GFORTRAN|GOMP)_/ { print }
     '
   done < <(find "$root" \( -type f -o -type l \) -print0)
+  if [ -n "$armhf_ceiling" ] && [ "$elf_count" -eq 0 ]; then
+    linux_validation_error "No ELF executables or shared libraries found below $root"
+    return 1
+  fi
 }
 
 validate_elf_metadata() {
@@ -165,49 +185,13 @@ validate_elf_executable() {
 }
 
 validate_armhf_elf_tree() {
-  local root="$1" distro="$2" ceiling path metadata header program dynamic versions version
-  local readelf_command="${READELF:-readelf}" elf_count=0
+  local root="$1" distro="$2" ceiling
   case "$distro" in
     bookworm) ceiling=2.36 ;;
     trixie) ceiling=2.41 ;;
     *) linux_validation_error "Unknown ARMHF distro: $distro"; return 2 ;;
   esac
-  validate_linux_static_boost_tree "$root" || return
-  while IFS= read -r -d '' path; do
-    metadata=$(file -- "$path") || return
-    [[ "$metadata" == *ELF* ]] || continue
-    [[ "$metadata" != *relocatable* ]] || continue
-    header=$("$readelf_command" -hW -- "$path") || return
-    program=$("$readelf_command" -lW -- "$path") || return
-    validate_elf_metadata armhf "$path" "$metadata" "$header" "$program" || return
-    dynamic=$("$readelf_command" -dW -- "$path") || return
-    if [[ "$dynamic" == *"Shared library: [libquadmath.so"* ]]; then
-      linux_validation_error "$path unexpectedly depends on libquadmath"
-      return 1
-    fi
-    versions=$("$readelf_command" -VW -- "$path" | awk '
-      /^Version needs section/ { needs = 1; next }
-      /^Version (definition|symbols) section/ { needs = 0 }
-      needs { print }
-    ') || return
-    if [[ "$versions" == *GLIBC_PRIVATE* ]]; then
-      linux_validation_error "$path requires a private glibc symbol"
-      return 1
-    fi
-    while [[ "$versions" =~ GLIBC_([0-9]+\.[0-9]+(\.[0-9]+)?) ]]; do
-      version=${BASH_REMATCH[1]}
-      versions=${versions#*"${BASH_REMATCH[0]}"}
-      if dpkg --compare-versions "$version" gt "$ceiling"; then
-        linux_validation_error "$path requires GLIBC_$version, above $distro ceiling $ceiling"
-        return 1
-      fi
-    done
-    elf_count=$((elf_count + 1))
-  done < <(find "$root" -type f -print0)
-  if [ "$elf_count" -eq 0 ]; then
-    linux_validation_error "No ELF executables or shared libraries found below $root"
-    return 1
-  fi
+  validate_linux_elf_tree "$root" "$ceiling"
 }
 
 validate_linux_build_executables() {
@@ -437,7 +421,11 @@ validate_linux_application_tree() {
   local executable
 
   validate_linux_application_layout "$root" "$kind" || return
-  validate_linux_static_boost_tree "$root" || return
+  if [ "$arch" = armhf ]; then
+    validate_armhf_elf_tree "$root" "${ARMHF_DISTRO:-bookworm}" || return
+  else
+    validate_linux_static_boost_tree "$root" || return
+  fi
   if [ "$kind" = appdir ]; then
     validate_linux_stripped_elf_tree "$root" strict || return
   else

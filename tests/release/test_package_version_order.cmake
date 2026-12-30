@@ -1,4 +1,4 @@
-cmake_minimum_required (VERSION 3.12)
+cmake_minimum_required (VERSION 3.25)
 
 if (NOT SOURCE_DIR OR NOT TOOL)
   message (FATAL_ERROR "SOURCE_DIR and TOOL are required")

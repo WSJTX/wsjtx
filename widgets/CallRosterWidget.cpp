@@ -1716,9 +1716,14 @@ void CallRosterWidget::showTableContextMenu (QPoint const& pos)
           auto const target = callTarget (proxyIdx);
           if (callEnabled_ && !target.call.isEmpty ())
             {
-              connect (menu.addAction (tr ("Call %1").arg (call)), &QAction::triggered, this, [this, target] {
-                  requestCall (target, callModifiers (QApplication::keyboardModifiers ()));
+              connect (menu.addAction (tr ("Select %1 (no Tx)").arg (call)), &QAction::triggered, this, [this, target] {
+                  requestCall (target, Qt::AltModifier);
                 });
+              if (quickCallEnabled_)
+                connect (menu.addAction (tr ("Call %1 and enable Tx").arg (call)), &QAction::triggered, this, [this, target] {
+                    requestCall (target, Qt::NoModifier);
+                  });
+              menu.addSeparator ();
             }
           connect (menu.addAction (tr ("Copy Callsign (%1)").arg (call)), &QAction::triggered, this, [call] {
               if (auto * cb = QGuiApplication::clipboard ()) cb->setText (call);

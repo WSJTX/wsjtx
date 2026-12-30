@@ -1,10 +1,13 @@
 #ifndef QSYMONITOR_H
 #define QSYMONITOR_H
 
+#include <functional>
+
 #include <QWidget>
 
+#include "models/IARURegions.hpp"
+
 class QSettings;
-class Configuration;
 class QFont;
 
 namespace Ui {
@@ -16,7 +19,9 @@ class QSYMonitor : public QWidget
   Q_OBJECT
 
 public:
-  explicit QSYMonitor(QSettings *, QFont const&, Configuration const * configuration, QWidget *parent = nullptr);
+  using RegionProvider = std::function<IARURegions::Region ()>;
+
+  explicit QSYMonitor(QSettings *, QFont const&, RegionProvider region_provider = {}, QWidget *parent = nullptr);
   ~QSYMonitor();
   void changeFont (QFont const&);
   Q_SLOT void getQSYData(QString value);
@@ -30,7 +35,7 @@ protected:
 
 private:
   QSettings * settings_;
-  Configuration const * configuration_;
+  RegionProvider region_provider_;
   Ui::QSYMonitor *ui;
   void read_settings ();
   void createQSYLine (QString value);

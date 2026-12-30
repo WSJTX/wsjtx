@@ -11,8 +11,6 @@
 #include "MessageBox.hpp"
 #include "widgets/messageaveraging.h"
 #include "widgets/activeStations.h"
-#include "widgets/FoxLogWindow.hpp"
-#include "widgets/CabrilloLogWindow.hpp"
 #include "widgets/QSYMessageCreator.h"
 #include "widgets/qsymonitor.h"
 #include "validators/CallsignValidator.hpp"
@@ -44,8 +42,6 @@ namespace {
 
 void MainWindow::writeSettings()
 {
-  m_astroController.write_settings ();
-  if (m_astroWidget && m_astroWidget->isVisible ()) m_astroWidget->save_position ();
   m_settings->beginGroup("MainWindow");
   auto const views = geometries ();
   m_settings->setValue ("SWLView", ui->actionSWL_Mode->isChecked ());
@@ -59,10 +55,14 @@ void MainWindow::writeSettings()
   m_settings->setValue("TxFirst",m_txFirst);
   m_settings->setValue("DXcall",ui->dxCallEntry->text());
   m_settings->setValue("DXgrid",ui->dxGridEntry->text());
+  if (m_dxSelectedWithoutTx)
+    m_settings->setValue ("DXcallWithoutTx", ui->dxCallEntry->text ());
+  else
+    m_settings->remove ("DXcallWithoutTx");
   m_settings->setValue("AstroDisplayed", ui->actionAstronomical_data->isChecked ());
   m_settings->setValue("MsgAvgDisplayed", m_msgAvgWidget && m_msgAvgWidget->isVisible ());
-  m_settings->setValue("FoxLogDisplayed", m_foxLogWindow && m_foxLogWindow->isVisible ());
-  m_settings->setValue("ContestLogDisplayed", m_contestLogWindow && m_contestLogWindow->isVisible ());
+  m_settings->setValue("FoxLogDisplayed", !m_foxLogDock->isClosed ());
+  m_settings->setValue("ContestLogDisplayed", !m_contestLogDock->isClosed ());
   m_settings->setValue("ActiveStationsDisplayed", !m_activeStationsDock->isClosed ());
   m_settings->setValue("HeardByDisplayed", !m_heardByDock->isClosed ());
   m_settings->setValue("LiveCQViewDisplayed", !m_liveCQViewDock->isClosed ());
@@ -330,6 +330,7 @@ void MainWindow::readSettings()
   m_settings->beginGroup ("MainWindow");
   setDXInfo(m_settings->value ("DXcall", QString {}).toString (),
            m_settings->value ("DXgrid", QString {}).toString ());
+  m_dxSelectedWithoutTx = !m_hisCall.isEmpty () && m_settings->value ("DXcallWithoutTx").toString () == m_hisCall;
   m_path = m_settings->value("MRUdir", m_config.save_directory ().absolutePath ()).toString ();
   m_txFirst = m_settings->value("TxFirst",false).toBool();
   auto displayAstro = m_settings->value ("AstroDisplayed", false).toBool ();
@@ -631,8 +632,8 @@ void MainWindow::readSettings()
   m_specOp=m_config.special_op_id();
   checkMSK144ContestType();
   if (displayMsgAvg) on_actionMessage_averaging_triggered();
-  if (displayFoxLog) on_fox_log_action_triggered ();
-  if (displayContestLog) on_contest_log_action_triggered ();
+  if (displayFoxLog) setCompanionOpen (m_foxLogDock, true, false);
+  if (displayContestLog) setCompanionOpen (m_contestLogDock, true, false);
   if (displayActiveStations) setCompanionOpen (m_activeStationsDock, true, false);
   if (displayHeardBy) setCompanionOpen (m_heardByDock, true, false);
   if (displayLiveCQView) setCompanionOpen (m_liveCQViewDock, true, false);

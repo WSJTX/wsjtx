@@ -147,7 +147,7 @@ bool HamlibStreamSession::audioTxCloseFailed (quint64) const
   return false;
 }
 
-void HamlibStreamSession::requestAudioTxClose (quint64)
+void HamlibStreamSession::requestAudioTxClose (quint64, bool)
 {
 }
 

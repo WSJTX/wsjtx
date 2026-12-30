@@ -5,7 +5,6 @@
 #include <QRegularExpressionValidator>
 
 #include "Radio.hpp"
-#include "Configuration.hpp"
 
 class Bands;
 class FrequencyList_v2_101;

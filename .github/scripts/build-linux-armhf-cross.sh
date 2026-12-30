@@ -11,6 +11,15 @@ case "$ARMHF_BUILD_ONLY" in
   true|false) ;;
   *) echo "ARMHF_BUILD_ONLY must be true or false" >&2; exit 2 ;;
 esac
+ARMHF_PACKAGE_ONLY="${ARMHF_PACKAGE_ONLY:-false}"
+case "$ARMHF_PACKAGE_ONLY" in
+  true|false) ;;
+  *) echo "ARMHF_PACKAGE_ONLY must be true or false" >&2; exit 2 ;;
+esac
+if [ "$ARMHF_BUILD_ONLY" = true ] && [ "$ARMHF_PACKAGE_ONLY" = true ]; then
+  echo "ARMHF build-only jobs must compile the full test suite" >&2
+  exit 2
+fi
 if [ "$ARCH" != armhf ]; then
   echo "build-linux-armhf-cross.sh supports only arch=armhf" >&2
   exit 2
@@ -91,6 +100,7 @@ cmake -S . -B wsjtx-build \
   -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
   -DWSJT_SKIP_MANPAGES=ON \
   -DWSJT_ENABLE_TESTS=ON \
+  -DWSJT_ARMHF_PACKAGE_ONLY="$ARMHF_PACKAGE_ONLY" \
   -DWSJT_CAPTURE_QTTEST_REPORTS=ON \
   -DWSJT_FORTRAN_LIBRARY_VARIANTS=OPENMP_ONLY \
   -DWSJT_RELEASE_CHANNEL="$WSJT_RELEASE_CHANNEL" \

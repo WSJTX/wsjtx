@@ -539,6 +539,7 @@ jobs:
       HAMLIB_BRANCH: ${{ inputs.hamlib_branch }}
       WSJT_RELEASE_CHANNEL: ${{ inputs.release_channel }}
       WSJT_PRERELEASE_NUMBER: ${{ inputs.prerelease_number }}
+      ARMHF_PACKAGE_ONLY: ${{ !inputs.armhf_build_only && inputs.armhf_tests == 'skip' }}
     steps:
       # setup-qemu-action runs on the host (job has no `container:`),
       # mutating the host kernel's binfmt_misc table, so the image pair
@@ -646,14 +647,25 @@ jobs:
           RECACHE: ${{ inputs.recache }}
         run: .github/scripts/select-ccache-key-suffix.sh
 
+      # A package-only save must leave the full build key available to cache warmers.
       - name: Restore armhf ccache
         id: ccache
         uses: actions/cache/restore@v6
         with:
           path: .ccache-armhf-${{ inputs.armhf_distro }}
-          key: ccache-linux-armhf-${{ inputs.qt_major == '6' && 'qt6-' || '' }}${{ inputs.armhf_distro }}-${{ steps.image.outputs.ccache_compatibility_id }}-${{ steps.image.outputs.generation }}-${{ github.sha }}${{ steps.ccache-key.outputs.suffix }}
+          key: ccache-linux-armhf-${{ inputs.qt_major == '6' && 'qt6-' || '' }}${{ inputs.armhf_distro }}-${{ steps.image.outputs.ccache_compatibility_id }}-${{ steps.image.outputs.generation }}-${{ env.ARMHF_PACKAGE_ONLY == 'true' && 'package-' || '' }}${{ github.sha }}${{ steps.ccache-key.outputs.suffix }}
           restore-keys: |
             ccache-linux-armhf-${{ inputs.qt_major == '6' && 'qt6-' || '' }}${{ inputs.armhf_distro }}-${{ steps.image.outputs.ccache_compatibility_id }}-${{ steps.image.outputs.generation }}-
+
+      # A broad match on the release branch would hide the current generation on develop.
+      - name: Restore compatible armhf ccache
+        id: ccache-compatible
+        if: steps.ccache.outputs.cache-primary-key != '' && steps.ccache.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache-armhf-${{ inputs.armhf_distro }}
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+          restore-keys: |
             ccache-linux-armhf-${{ inputs.qt_major == '6' && 'qt6-' || '' }}${{ inputs.armhf_distro }}-${{ steps.image.outputs.ccache_compatibility_id }}-
 
       - name: Cross-build ARMHF binaries
@@ -683,6 +695,7 @@ jobs:
             -e CCACHE_DIR=/work/.ccache-armhf-${{ inputs.armhf_distro }} \
             -e CCACHE_COMPILERCHECK \
             -e ARMHF_BUILD_ONLY \
+            -e ARMHF_PACKAGE_ONLY \
             -e WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH \
             "${ccache_args[@]}" \
             "$CROSS_BUILDER_IMAGE" \
@@ -694,7 +707,10 @@ jobs:
 
       - name: Save armhf ccache
         id: save-ccache
-        if: inputs.save_ccache && (!inputs.armhf_build_only || github.ref == 'refs/heads/develop') && steps.image.outputs.recipe_match == 'true' && steps.ccache.outputs.cache-hit != 'true'
+        if: >-
+          inputs.save_ccache && (!inputs.armhf_build_only || github.ref == 'refs/heads/develop') &&
+          steps.image.outputs.recipe_match == 'true' && steps.ccache.outputs.cache-primary-key != '' &&
+          steps.ccache.outputs.cache-hit != 'true' && steps.ccache-compatible.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: .ccache-armhf-${{ inputs.armhf_distro }}
@@ -732,10 +748,16 @@ jobs:
 
           steps = json.loads(os.environ["CACHE_STEPS"])
           cache = steps.get("ccache", {})
+          primary_key = cache.get("outputs", {}).get("cache-primary-key")
+          fallback = steps.get("ccache-compatible", {})
+          if fallback.get("outcome") in ("success", "failure", "cancelled"):
+              cache = fallback
           outputs = cache.get("outputs", {})
           restore = "exact hit" if outputs.get("cache-hit") == "true" else "fallback restore" if outputs.get("cache-matched-key") else "miss"
           if cache.get("outcome") != "success":
               restore = cache.get("outcome", "not run")
+          elif not outputs.get("cache-primary-key"):
+              restore = "unavailable"
           image = steps.get("image", {}).get("outputs", {})
           build_only = os.environ["ARMHF_BUILD_ONLY"] == "true"
           save = steps.get("save-ccache", {}).get("outcome", "skipped")
@@ -753,6 +775,8 @@ jobs:
               publication = f"attempted (step: {save}); see cache action log for upload confirmation"
           elif any(step.get("outcome") in ("failure", "cancelled") for step in steps.values()):
               publication = "skipped: preceding failure or cancellation"
+          elif not primary_key:
+              publication = "skipped: cache unavailable"
           elif outputs.get("cache-hit") == "true":
               publication = "skipped: exact cache already exists"
           else:
@@ -762,7 +786,7 @@ jobs:
           rows = {
               "Source SHA": os.environ["GITHUB_SHA"],
               "Image generation": image.get("generation", "unavailable"),
-              "Requested/save key": outputs.get("cache-primary-key", "unavailable"),
+              "Requested/save key": primary_key or "unavailable",
               "Matched key": outputs.get("cache-matched-key") or "none",
               "Restore": restore,
               "Compilation and binary audits": steps.get("cross-build", {}).get("outcome", "not run"),

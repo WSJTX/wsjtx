@@ -6,6 +6,9 @@
 #include <array>
 
 #include <QAudio>
+#include <QClipboard>
+#include <QContextMenuEvent>
+#include <QGuiApplication>
 #include "widgets/AlertSound.hpp"
 #include <QDir>
 #include <QCoreApplication>
@@ -145,14 +148,7 @@ DisplayText::DisplayText(QWidget *parent)
   // max lines to limit heap usage
   document ()->setMaximumBlockCount (5000);
 
-  // context menu erase action
-  setContextMenuPolicy (Qt::CustomContextMenu);
-  connect (this, &DisplayText::customContextMenuRequested, [this] (QPoint const& position) {
-      auto * menu = createStandardContextMenu (position);
-      menu->addAction (erase_action_);
-      menu->exec (mapToGlobal (position));
-      delete menu;
-    });
+  connect (this, &DisplayText::customContextMenuRequested, this, &DisplayText::showContextMenu);
   connect (erase_action_, &QAction::triggered, this, &DisplayText::erase);
 
   return_to_live_button_->setObjectName (QStringLiteral ("returnToLiveActivityButton"));
@@ -418,29 +414,95 @@ namespace
   constexpr auto rule_sender_span = QTextFormat::UserProperty + 3;
   constexpr auto custom_span_style = QTextFormat::UserProperty + 4;
 
-  // QTextBlock holds a single QTextBlockUserData slot, shared with JttyReceiveLine::Tag
-  // in these same documents. Type-check lookups with dynamic_cast and leave unrelated
-  // blocks' user data untouched.
-  struct DecodedRowData final : QTextBlockUserData
-  {
-    DecodedRowData (int start, int end) : payload_start {start}, payload_end {end} {}
-    int const payload_start;
-    int const payload_end;
-  };
-
-  std::optional<std::pair<int, int>> decodedPayloadSpan (QTextBlock const& block)
-  {
-    if (!block.isValid ()) return std::nullopt;
-    if (auto const * data = dynamic_cast<DecodedRowData const *> (block.userData ()))
-      return std::pair {data->payload_start, data->payload_end};
-    return std::nullopt;
-  }
-
   void paint_span (QTextCharFormat& format, Theme::TextStyle const& style, bool custom_sender = false)
   {
     DecodeHighlightingModel::apply_span_format (format, style);
     format.setProperty (custom_sender ? custom_span_style : span_style, Theme::saveTextStyle (style));
   }
+}
+
+struct DisplayText::DecodedRowData final : QTextBlockUserData
+{
+  DecodedRowData (FormattedDecodeRow const& row, DecodedText const& decoded,
+                  DecodeClassification const& facts, QString const& receive_mode)
+    : payload_start {row.payload_start}, payload_end {row.payload_end}
+  {
+    if (!decoded.hasValidHeader () || decoded.isTX () || facts.sender.isEmpty ()) return;
+    sender = facts.sender;
+    grid = facts.grid;
+    payload = decoded.payload ();
+    mode = receive_mode;
+    frequency = decoded.frequencyOffset ();
+    snr = decoded.snr ();
+    time_seconds = decoded.timeInSeconds ();
+  }
+
+  // JttyReceiveLine::Tag shares the document's single user data slot per block.
+  static DecodedRowData const * get (QTextBlock const& block)
+  {
+    return block.isValid () ? dynamic_cast<DecodedRowData const *> (block.userData ()) : nullptr;
+  }
+
+  int payload_start;
+  int payload_end;
+  QString sender;
+  QString grid;
+  QString payload;
+  QString mode;
+  int frequency {};
+  int snr {};
+  unsigned time_seconds {};
+};
+
+void DisplayText::contextMenuEvent (QContextMenuEvent * event)
+{
+  Q_EMIT customContextMenuRequested (event->reason () == QContextMenuEvent::Keyboard
+                                     ? QPoint {-1, -1} : event->pos ());
+}
+
+void DisplayText::showContextMenu (QPoint const& position)
+{
+  bool const keyboard = position == QPoint {-1, -1};
+  auto const cursor = keyboard ? textCursor () : cursorForPosition (position);
+  auto const rect = cursorRect (cursor);
+  auto const point = keyboard ? rect.center () : position;
+  auto const block = cursor.block ();
+  auto const * data = DecodedRowData::get (block);
+  QPointer<QMenu> menu {createStandardContextMenu (point)};
+  if (!menu) return;
+  menu->addAction (erase_action_);
+
+  // cursorForPosition snaps empty space to the nearest character.
+  bool const on_text = viewport ()->rect ().contains (point)
+    && point.y () >= rect.top () && point.y () <= rect.bottom ()
+    && (!cursor.atBlockStart () || point.x () >= rect.left ())
+    && (!cursor.atBlockEnd () || point.x () <= rect.right ());
+  if (data && !data->sender.isEmpty () && (keyboard || on_text))
+    {
+      auto const row = *data;
+      auto const line = block.text ();
+      auto * before = menu->actions ().first ();
+      auto const insert = [&] (QString const& title, auto handler) {
+        auto * action = new QAction {title, menu.data ()};
+        menu->insertAction (before, action);
+        connect (action, &QAction::triggered, this, handler);
+      };
+      auto const copy = [&] (QString const& title, QString const& text) {
+        insert (title, [text] {
+          if (auto * clipboard = QGuiApplication::clipboard ()) clipboard->setText (text);
+        });
+      };
+      insert (tr ("Select %1 (no Tx)").arg (row.sender), [this, row] {
+        Q_EMIT selectStationWithoutTx (row.sender, row.grid, row.mode, row.frequency, row.snr, row.time_seconds);
+      });
+      menu->insertSeparator (before);
+      copy (tr ("Copy Callsign"), row.sender);
+      if (!row.grid.isEmpty ()) copy (tr ("Copy Grid"), row.grid);
+      copy (tr ("Copy Message"), row.payload.isEmpty () ? line : row.payload);
+      menu->insertSeparator (before);
+    }
+  menu->exec (viewport ()->mapToGlobal (point));
+  if (menu) menu->deleteLater ();
 }
 
 void DisplayText::insertText(QString const& text, QColor bg, QColor fg
@@ -468,11 +530,11 @@ void DisplayText::setThemeTextFormat (QTextBlockFormat& block, QTextCharFormat& 
 void DisplayText::insertStyledText (QString const& text, Theme::TextStyle const& style,
                                     QString const& call1, QString const& call2, QTextCursor::MoveOperation location)
 {
-  insertRow (text, style, std::nullopt, call1, call2, location);
+  insertRow (text, style, nullptr, call1, call2, location);
 }
 
 void DisplayText::insertRow (QString const& text, Theme::TextStyle const& style,
-                             std::optional<DecodedPayloadSpan> decoded_span,
+                             DecodedRowData const * decoded_row,
                              QString const& call1, QString const& call2, QTextCursor::MoveOperation location)
 {
   auto const preserve_view = stickyScrollEnabled () && !following_live_activity_;
@@ -488,8 +550,9 @@ void DisplayText::insertRow (QString const& text, Theme::TextStyle const& style,
   cursor.movePosition (location);
   auto const is_prepend = location == QTextCursor::Start && cursor.atStart ();
   auto const first_block = cursor.block ();
-  auto const first_span = is_prepend ? decodedPayloadSpan (first_block) : std::nullopt;
-  auto const first_has_suffix = is_prepend && (first_span || !document ()->isEmpty ());
+  auto const * first_data = is_prepend ? DecodedRowData::get (first_block) : nullptr;
+  auto const first_row = first_data ? std::optional {*first_data} : std::nullopt;
+  auto const first_has_suffix = is_prepend && (first_row || !document ()->isEmpty ());
   auto const first_block_format = first_has_suffix ? first_block.blockFormat () : QTextBlockFormat {};
   auto const first_char_format = first_has_suffix ? first_block.charFormat () : QTextCharFormat {};
   auto block_format = cursor.blockFormat ();
@@ -543,31 +606,29 @@ void DisplayText::insertRow (QString const& text, Theme::TextStyle const& style,
     }
   cursor.insertText(text.mid (text_index), format);
 
-  auto const assign_span = [] (QTextBlock& block, std::optional<DecodedPayloadSpan> const& span) {
-    if (span)
-      block.setUserData (new DecodedRowData {span->start, span->end});
-    else if (dynamic_cast<DecodedRowData const *> (block.userData ()))
+  auto const assign_row = [] (QTextBlock& block, DecodedRowData const * row) {
+    if (row)
+      block.setUserData (new DecodedRowData {*row});
+    else if (DecodedRowData::get (block))
       block.setUserData (nullptr);
   };
   auto last_block = cursor.block ();
   for (auto block = insertion_start.block (); block.isValid () && block != last_block; block = block.next ())
-    assign_span (block, decoded_span);
-  // Prepending a complete line splits block 0; restore the displaced row's format and span.
+    assign_row (block, decoded_row);
+  // Prepending a complete line splits block 0; restore the displaced row's format and metadata.
   if (first_has_suffix && cursor.atBlockStart ())
     {
       QTextCursor displaced {last_block};
       displaced.setBlockFormat (first_block_format);
       displaced.setBlockCharFormat (first_char_format);
-      assign_span (last_block,
-                   first_span ? std::optional<DecodedPayloadSpan> {{first_span->first, first_span->second}}
-                              : std::nullopt);
+      assign_row (last_block, first_row ? &*first_row : nullptr);
     }
   else
     {
-      assign_span (last_block, decoded_span);
+      assign_row (last_block, decoded_row);
     }
 
-  if (decoded_span)
+  if (decoded_row)
     {
       last_decoded_cursor_ = QTextCursor {last_block};
       last_decoded_cursor_.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
@@ -1059,9 +1120,10 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
 
   if (!showRow) return false;
   if (beforeRow) beforeRow ();
+  DecodedRowData const row {formatted, decodedText, facts, mode};
   insertRow (formatted.text,
              DecodeHighlightingModel::compose_row_style (formatted.colors, customRowColors.background, customRowColors.foreground),
-             DecodedPayloadSpan {formatted.payload_start, formatted.payload_end},
+             &row,
              decodedText.call (), facts.sender);
   return true;
 }
@@ -1426,11 +1488,11 @@ QVector<int> DisplayText::decoded_message_positions (QString const& message) con
 {
   if (message.isEmpty () || !last_decoded_cursor_.hasSelection ()) return {};
   auto const block = document ()->findBlock (last_decoded_cursor_.selectionEnd () - 1);
-  auto const span = decodedPayloadSpan (block);
-  if (!span) return {};
+  auto const * row = DecodedRowData::get (block);
+  if (!row) return {};
 
   auto const block_start = block.position ();
-  auto message_positions = message_positions_in_line (block.text (), span->first, span->second, message);
+  auto message_positions = message_positions_in_line (block.text (), row->payload_start, row->payload_end, message);
   for (auto& position : message_positions) position += block_start;
   return message_positions;
 }

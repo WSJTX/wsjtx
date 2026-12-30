@@ -1,4 +1,7 @@
 # Hermetic Windows Qt 6 SDK configuration.
+# Qt 6.12 otherwise forces the deprecated OLD link policy for each SDK target.
+set (QT_FORCE_CMP0156_TO_VALUE NEW CACHE STRING "Use linker-aware library deduplication")
+
 # Use Windows' Schannel TLS backend and Qt's bundled third-party libraries
 # instead of auto-detecting rolling MSYS2 DLLs (zlib, pcre2, libb2, zstd,
 # brotli, png, jpeg, freetype, harfbuzz, double-conversion, icu, openssl).

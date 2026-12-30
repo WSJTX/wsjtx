@@ -34,12 +34,7 @@ explains the repository model and pull-request workflow.
 
 All platforms require:
 
-* Git and CMake 3.25 or later for default Qt 6 builds. Optional Qt 5 builds
-  (`-DWSJTX_QT_MAJOR=5`) retain CMake 3.16 on macOS for Objective-C++ support
-  and CMake 3.12 on Linux and Windows. With CMake 3.12, replace
-  `cmake -S . -B build` with `mkdir -p build && (cd build && cmake ..)`. With
-  CMake 3.12 through 3.19, replace `ctest --test-dir build --output-on-failure`
-  with `(cd build && ctest --output-on-failure)`.
+* Git and CMake 3.25 or later for both Qt 5 and Qt 6 builds.
 * Qt 6.12 or later (default, `WSJTX_QT_MAJOR=6`): Core, Widgets, Network,
   Multimedia, SerialPort, PrintSupport, Sql, LinguistTools, WebSockets,
   Concurrent, and Svg; Test when developer tests are enabled; and ActiveQt
@@ -548,7 +543,7 @@ checkout makes updates and clean rebuilds easier.
 
 === Install the dependencies
 
-Default Qt 6 builds require Qt 6.12 or later and CMake 3.25 or later. On Debian
+Default builds require Qt 6.12 or later. On Debian
 or Ubuntu systems whose repositories provide Qt 6.12 or later, a practical
 dependency starting point is:
 

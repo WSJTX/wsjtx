@@ -867,5 +867,5 @@ private:
 
 };
 
-QTEST_MAIN (TestTxInhibitTransceiver)
+QTEST_GUILESS_MAIN (TestTxInhibitTransceiver)
 #include "test_tx_inhibit_transceiver.moc"

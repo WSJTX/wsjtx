@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <future>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include <hamlib/rig.h>
@@ -127,6 +131,16 @@ namespace
           ++active->vfo_queries;
           return active->original.get_vfo (rig, vfo);
         };
+      caps.get_split_vfo = [] (RIG * rig, vfo_t vfo, split_t * split, vfo_t * tx_vfo)
+        {
+          if (active->split_transaction_action) active->split_transaction_action ();
+          return active->original.get_split_vfo (rig, vfo, split, tx_vfo);
+        };
+      caps.set_split_vfo = [] (RIG * rig, vfo_t vfo, split_t split, vfo_t tx_vfo)
+        {
+          if (active->split_transaction_action) active->split_transaction_action ();
+          return active->original.set_split_vfo (rig, vfo, split, tx_vfo);
+        };
       if (single_vfo_addressing) caps.get_vfo = nullptr;
       caps.set_ptt = [] (RIG * rig, vfo_t vfo, ptt_t ptt)
         {
@@ -154,6 +168,10 @@ namespace
               active->mode_at_ptt_result = active->original.get_mode (rig, active->tx_vfo,
                                                                      &active->mode_at_ptt, &width);
               ++active->ptt_on_count;
+            }
+          else
+            {
+              ++active->ptt_off_count;
             }
           return active->original.set_ptt (rig, vfo, ptt);
         };
@@ -283,10 +301,12 @@ namespace
     int vfo_queries = 0;
     int split_mode_queries = 0;
     int ptt_on_count = 0;
+    int ptt_off_count = 0;
     int tune_count = 0;
     int tune_result = RIG_OK;
     int mode_at_ptt_result = -RIG_EIO;
     rmode_t mode_at_ptt = RIG_MODE_NONE;
+    std::function<void ()> split_transaction_action;
   };
 
   RigFixture * RigFixture::active = nullptr;
@@ -332,6 +352,66 @@ private:
   Q_SLOT void cleanupTestCase ()
   {
     QVERIFY (QDir::setCurrent (previous_directory_));
+  }
+
+  Q_SLOT void catTransactionExcludesAudioControl_data ()
+  {
+    QTest::addColumn<bool> ("poll");
+    QTest::newRow ("poll") << true;
+    QTest::newRow ("split-change") << false;
+  }
+
+  Q_SLOT void catTransactionExcludesAudioControl ()
+  {
+    QFETCH (bool, poll);
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    fixture.start ();
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    fixture.establish_split ();
+#if HAVE_HAMLIB_CACHING
+    rig_set_cache_timeout_ms (fixture.rig, HAMLIB_CACHE_ALL, 0);
+#elif HAVE_HAMLIB_OLD_CACHING
+    rig_set_cache_timeout_ms (fixture.rig, CACHE_ALL, 0);
+#endif
+    std::promise<void> cat_entered;
+    auto started = cat_entered.get_future ();
+    std::promise<void> audio_entered;
+    auto acquired = audio_entered.get_future ();
+    std::promise<void> cat_left;
+    auto finished = cat_left.get_future ();
+    bool queried = false;
+    bool overlap = false;
+    fixture.split_transaction_action = [&]
+      {
+        if (queried) return;
+        queried = true;
+        cat_entered.set_value ();
+        overlap = acquired.wait_for (std::chrono::milliseconds {500}) == std::future_status::ready;
+        cat_left.set_value ();
+      };
+    std::thread audio_control {[&]
+      {
+        if (started.wait_for (std::chrono::seconds {2}) != std::future_status::ready) return;
+        rig_lock (fixture.rig, 1);
+        audio_entered.set_value ();
+        finished.wait_for (std::chrono::seconds {2});
+        rig_lock (fixture.rig, 0);
+      }};
+    bool polled = true;
+    if (poll) polled = fixture.poll ();
+    else
+      {
+        fixture.state.tx_frequency (0);
+        fixture.state.split (false);
+        fixture.transceiver->set (fixture.state, 4);
+      }
+    audio_control.join ();
+    fixture.split_transaction_action = {};
+    QVERIFY (polled);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (queried);
+    QVERIFY2 (!overlap, "Audio control acquired the CAT lock before the CAT transaction finished");
   }
 
   Q_SLOT void transmitMetersOnFirstSettledPoll_data ()
@@ -519,7 +599,10 @@ private:
     QTest::newRow ("rejected, Fake It") << int {-RIG_ERJCTED} << true << true << true;
     QTest::newRow ("no answer") << int {-RIG_ETIMEOUT} << true << false << false;
     QTest::newRow ("connection lost") << int {-RIG_EIO} << true << false << false;
-    QTest::newRow ("another rig") << int {-RIG_ERJCTED} << false << false << false;
+    QTest::newRow ("another rig, rejected") << int {-RIG_ERJCTED} << false << false << true;
+    QTest::newRow ("another rig, invalid frequency") << int {-RIG_EINVAL} << false << false << true;
+    QTest::newRow ("another rig, protocol error") << int {-RIG_EPROTO} << false << false << false;
+    QTest::newRow ("another rig, no answer") << int {-RIG_ETIMEOUT} << false << false << false;
   }
 
   Q_SLOT void aRefusedFrequencyIsNotARigFailure ()
@@ -1120,6 +1203,124 @@ private:
 
     QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
     QCOMPARE (refusals.count (), 1);
+  }
+
+  Q_SLOT void aKeyDownUnavailableRefusalIsNotARigFailure ()
+  {
+    QStringList notices;
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start (false, true);
+    hamlib.treat_interlock_as_refusal (true);
+    QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
+    QObject::connect (fixture.transceiver.get (), &Transceiver::receiveStatus,
+                      [&] (QString const& text) { notices << text; });
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    fixture.ptt_error = "refusing PTT on slice A owned by another station";
+    fixture.ptt_error_code = -RIG_ENAVAIL;
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (!fixture.state.ptt ());
+    QCOMPARE (refusals.count (), 1);
+    QCOMPARE (notices.size (), 1);
+    QVERIFY (notices.first ().contains ("another station"));
+
+    // Stopping the transmission that never started keeps CAT online with no second notice.
+    fixture.ptt_error = nullptr;
+    fixture.state.ptt (false);
+    fixture.transceiver->set (fixture.state, 4);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (notices.size (), 1);
+  }
+
+  Q_SLOT void logicalReleaseAfterRefusalRestoresFakeItAndAllowsRetry ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start (false, true, true);
+    hamlib.treat_interlock_as_refusal (true);
+    QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
+
+    fixture.state.online (true);
+    fixture.state.frequency (14074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+    fixture.state.tx_frequency (14075000);
+    fixture.state.split (true);
+    fixture.transceiver->set (fixture.state, 3);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    freq_t physical_freq = 0;
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &physical_freq), RIG_OK);
+    QCOMPARE (physical_freq, freq_t {14074000});
+
+    fixture.ptt_error = "refusing PTT on slice A owned by another station";
+    fixture.ptt_error_code = -RIG_ENAVAIL;
+    fixture.ptt_on_count = 0;
+    fixture.ptt_off_count = 0;
+    auto command = fixture.state;
+    command.ptt (true);
+    fixture.transceiver->set (command, 4);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (refusals.count (), 1);
+    QVERIFY (!fixture.state.ptt ());
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &physical_freq), RIG_OK);
+    QCOMPARE (physical_freq, freq_t {14075000});
+
+    // Logical PTT-off restores Fake It RX dial and clears refusal/inhibit state
+    // without sending a physical PTT-off to the radio.
+    fixture.ptt_error = nullptr;
+    command.ptt (false);
+    fixture.transceiver->set (command, 5);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.ptt_off_count, 0);
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &physical_freq), RIG_OK);
+    QCOMPARE (physical_freq, freq_t {14074000});
+
+    // A later TX inhibit hold and release must not replay the refused key-down.
+    auto * inhibit = static_cast<TxInhibitTransceiver *> (fixture.transceiver.get ());
+    inhibit->tx_inhibit_command ("ctrl", 5000, "station");
+    inhibit->tx_inhibit_command ("ctrl", 0, "station");
+    QCOMPARE (fixture.ptt_on_count, 0);
+    QVERIFY (!fixture.state.ptt ());
+
+    // A subsequent key-down retry must not remain suppressed by ptt_refused_.
+    command.ptt (true);
+    fixture.transceiver->set (command, 6);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.ptt_on_count, 1);
+    QVERIFY (fixture.state.ptt ());
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &physical_freq), RIG_OK);
+    QCOMPARE (physical_freq, freq_t {14075000});
+  }
+
+  Q_SLOT void aPttOffUnavailableStillFailsTheRig ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start (false, true);
+    hamlib.treat_interlock_as_refusal (true);
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    fixture.ptt_error = "slice unavailable";
+    fixture.ptt_error_code = -RIG_ENAVAIL;
+    fixture.state.ptt (false);
+    fixture.transceiver->set (fixture.state, 4);
+
+    QVERIFY2 (fixture.failure.contains ("PTT off"), qPrintable (fixture.failure));
   }
 
   Q_SLOT void aPttOffRefusedAtOpenAsRejectedIsNotARigFailure ()

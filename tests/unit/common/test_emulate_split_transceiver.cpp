@@ -756,5 +756,5 @@ private:
   }
 };
 
-QTEST_MAIN (TestEmulateSplitTransceiver)
+QTEST_GUILESS_MAIN (TestEmulateSplitTransceiver)
 #include "test_emulate_split_transceiver.moc"

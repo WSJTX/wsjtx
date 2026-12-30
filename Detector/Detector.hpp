@@ -1,38 +1,28 @@
 #ifndef DETECTOR_HPP__
 #define DETECTOR_HPP__
+
 #include "Audio/AudioDevice.hpp"
-#include "Audio/AudioStreamClock.hpp"
-#include "Audio/AudioInputClock.hpp"
-#include "Audio/AudioInputResampler.hpp"
-#include "ReceiveAudio.hpp"
+#include "Audio/AudioInputBlockTiming.hpp"
+#include "Audio/AudioStreamDescriptor.hpp"
+#include "Audio/RxStreamConditioner.hpp"
 #include "JttyReceiveAudio.hpp"
-#include <QScopedArrayPointer>
-#include <QMutex>
-#include <QByteArray>
-#include <QVector>
-#include <array>
+#include "ReceiveAudio.hpp"
 
 //
 // output device that distributes data in predefined chunks via a signal
 //
-// the underlying device for this abstraction is just the buffer that
-// stores samples throughout a receiving period
+// Stage 1 ingest/conditioning (de-interleaving, rate discipline, resampling,
+// catch-up holding, quarantine, and 48 -> 12 kHz FIR decimation) is owned by
+// RxStreamConditioner; Detector retains the Qt AudioDevice facade, Timed
+// period framing into ReceiveAudioProducer, and ContinuousJtty publication.
 //
 class Detector : public AudioDevice
 {
   Q_OBJECT;
 
 public:
-  //
-  // if the data buffer were not global storage and fixed size then we
-  // might want maximum size passed as constructor arguments
-  //
-  // we down sample by a factor of 4
-  //
-  // the samplesPerFFT argument is the number after down sampling
-  //
-  Detector (unsigned frameRate, double periodLengthInSeconds, unsigned downSampleFactor = 4u,
-            QObject * parent = 0);
+  Detector (unsigned frameRate, double periodLengthInSeconds,
+            unsigned downSampleFactor = 4u, QObject * parent = 0);
 
   enum class PeriodOrigin { UTC, FirstSample };
   void setTRPeriod (double period, PeriodOrigin origin = PeriodOrigin::UTC);
@@ -68,73 +58,37 @@ protected:
   qint64 writeData (char const * data, qint64 maxSize) override;
 
 private:
+  class SinkAdapter;
+
   void clear ();		// discard buffer contents
   void resetPeriodBuffer ();
-  void resetPositionedInput ();
-  void beginPositionedPeriod (qint64 utcMs);
-  void finishPositionedPeriod ();
-  void processBufferedFrames (qint64 frameLimit);
-  bool advancePositionedGap (quint64 frames);
-  bool writePositionedSilence (qint64 frames);
-  void sealPositionedPeriod ();
-  void noteTiming (quint64 omitted, quint64 discarded, quint64 skipped,
-                   bool discontinuity, bool recovery);
-  void reportTimingStatus (QString const&);
-  bool advanceContinuousClock (quint64 frames);
-  bool writePositionedFrames (char const *, qint64 frames);
-  bool writePositionedGap (quint64 frames);
-  void finishResampledPrefix ();
-  void discardPendingInput (QString const& reason = QStringLiteral ("receive context changed"));
-  void clearPendingInput ();
-  void reportCatchup (QString const& reason, bool recovered);
-  qint64 commitInputBlock (char const *, qint64, AudioInputBlockTiming const&, double);
-  struct PendingInput
-  {
-    QByteArray pcm;
-    AudioInputBlockTiming timing;
-  };
-  QVector<PendingInput> m_pendingInput;
-  qint64 m_pendingInputFrames {0};
-  long double m_pendingSourceFrames {0};
-  qint64 m_pendingStartNs {0};
-  qint64 m_pendingLastNs {0};
+  void syncConditionerPolicies (bool discardPending, SinkAdapter& sink);
+  void beginPositionedPeriod (qint64 utcMs, bool estimatedTiming,
+                              SinkAdapter& sink);
+  void emitPendingAudio (SinkAdapter& sink);
+  bool sealPositionedPeriod (SinkAdapter& sink);
+  bool appendPositionedSamples (qint16 const * samples, qint64 count,
+                                SinkAdapter& sink);
+  bool appendPositionedSilence (qint64 count, SinkAdapter& sink);
+  bool appendPositionedGap (quint64 omittedSamples12k, SinkAdapter& sink);
+  void emitPending (SinkAdapter& sink);
 
-  unsigned m_frameRate;
-  double   m_period;
+  static constexpr size_t max_buffer_size {RxStreamConditioner::max_block_size};
+
+  RxStreamConditioner m_conditioner;
+  double m_period;
   PeriodOrigin m_periodOrigin {PeriodOrigin::UTC};
-  unsigned m_downSampleFactor;
-  bool m_inputRateSupported;
-  qint32 m_samplesPerFFT;	// after any down sampling
-  AudioStreamClock m_stream_clock;
+  qint32 m_samplesPerFFT {static_cast<qint32> (max_buffer_size)};
   ReceiveAudioProducer m_receiveAudioProducer;
   ReceivePolicy m_receivePolicy = ReceivePolicy::Timed;
   quint64 m_receiveContext = 0;
   JttyReceiveReason m_inputStopReason = JttyReceiveReason::MonitorStopped;
   JttyReceivePublisher m_jttyPublisher;
-  std::array<short, 7 * 512> m_jttyOutput {};
-  std::array<float, 49> m_downsampleState {};
   qint64 m_last_period_offset_ms {-1};
-  int m_inputSampleRate {0};
-  bool m_positionedWrite {false};
-  bool m_positionedStarted {false};
   qint64 m_positionedPeriodUtcMs {0};
-  qint64 m_positionedFrame {0};
-  unsigned m_continuousClockRemainder {0};
-  bool m_quarantined {false};
-  bool m_forceArrivalAnchor {false};
-  qint64 m_recoveryBoundaryUtcMs {0};
-  mutable QMutex m_timingMutex;
-  AudioInputTimingStatistics m_timingStatistics;
-  AudioInputClock m_inputClock;
-  AudioInputResampler m_inputResampler;
-  bool m_disciplinedInput {false};
-  static size_t const max_buffer_size {7 * 512};
-  QScopedArrayPointer<short> m_buffer; // de-interleaved sample buffer
-  // big enough for all the
-  // samples for one increment of
-  // data (a signals worth) at
-  // the input sample rate
-  unsigned m_bufferPos;
+  qint64 m_positionedFrame12k {0};
+  qint64 m_positionedBlockPhase {0};
+  bool m_positionedEstimatedTiming {false};
 };
 
 #endif

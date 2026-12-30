@@ -1,19 +1,16 @@
 #include <QtTest>
+#include <QDir>
 #include <QFile>
-#include <QNetworkAccessManager>
-#include <QSettings>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <memory>
 
 #include "commons.h"
-#include "Configuration.hpp"
+#include "DataDirectories.hpp"
 #include "DecodeOutputPlan.hpp"
 #include "MessageFilterLogic.hpp"
-#include "MetaDataRegistry.hpp"
+#include "logbook/HistorySettings.hpp"
 #include "logbook/logbook.h"
-#include "widgets/itoneAndicw.h"
 
 namespace
 {
@@ -21,35 +18,20 @@ namespace
 }
 
 dec_data_t& dec_data = test_dec_data;
-int volatile itone[MAX_NUM_SYMBOLS] {};
-int volatile icw[NUM_CW_SYMBOLS] {};
-float gran () {return 0;}
 
 class TestCountryFilters final : public QObject
 {
   Q_OBJECT
 
-  QTemporaryDir settings_dir_;
-  QNetworkAccessManager network_;
-  std::unique_ptr<QSettings> settings_;
-  std::unique_ptr<Configuration> configuration_;
+  QTemporaryDir data_dir_;
+  std::unique_ptr<HistorySettingsStore> history_settings_;
   std::unique_ptr<LogBook> logbook_;
-
-  QString data_directory () const
-  {
-    return QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation);
-  }
 
 private Q_SLOTS:
   void initTestCase ()
   {
-    register_types ();
-    QStandardPaths::setTestModeEnabled (true);
-    QCoreApplication::setOrganizationName ("WSJT-X");
-    QCoreApplication::setApplicationName ("test_country_filters");
-    QVERIFY (settings_dir_.isValid ());
-    QVERIFY (QDir {}.mkpath (data_directory ()));
-    QFile countries {QDir {data_directory ()}.filePath ("cty.dat")};
+    QVERIFY (data_dir_.isValid ());
+    QFile countries {data_dir_.filePath ("cty.dat")};
     QVERIFY (countries.open (QIODevice::WriteOnly | QIODevice::Text));
     QByteArray const contents {
       "Scotland:14:27:EU:56.82:4.18:0:GM\n2M,GM,=G0FBJ;\n"
@@ -58,16 +40,14 @@ private Q_SLOTS:
       "European Turkey:20:39:EU:41:-28:-3:*TA1\nTA1;\n"};
     QCOMPARE (countries.write (contents), qint64 {contents.size ()});
     countries.close ();
-    settings_.reset (new QSettings {settings_dir_.filePath ("settings.ini"), QSettings::IniFormat});
-    configuration_.reset (new Configuration {&network_, QDir {settings_dir_.path ()}, settings_.get (), nullptr});
-    logbook_.reset (new LogBook {configuration_.get ()});
+    history_settings_.reset (new HistorySettingsStore {DataDirectories {QDir {data_dir_.path ()}, QDir {data_dir_.path ()}}});
+    logbook_.reset (new LogBook {history_settings_.get ()});
   }
 
   void cleanupTestCase ()
   {
     logbook_.reset ();
-    configuration_.reset ();
-    QDir {data_directory ()}.removeRecursively ();
+    history_settings_.reset ();
   }
 
   void territoryFiltersUseCanonicalIdentity_data ()
@@ -125,5 +105,5 @@ private Q_SLOTS:
   }
 };
 
-QTEST_MAIN (TestCountryFilters)
+QTEST_GUILESS_MAIN (TestCountryFilters)
 #include "test_country_filters.moc"

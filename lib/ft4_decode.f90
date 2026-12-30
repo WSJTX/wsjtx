@@ -306,7 +306,7 @@ contains
                   np=it-ibest+1
                   cd(0:np-1)=cb(ibest:it)
                else
-                  cd(-ibest:ibest+NN*NSS-1)=cb(0:NN*NSS+2*ibest-1)
+                  cd(-ibest:NN*NSS-1)=cb(0:NN*NSS+ibest-1)
                endif
                call timer('bitmet  ',0)
                call get_ft4_bitmetrics(cd,bitmetrics,badsync)
