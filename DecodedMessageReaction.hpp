@@ -222,6 +222,19 @@ namespace DecodedMessageReaction
     QVector<QsoReactionEffect> effects;
   };
 
+  // Whether a decoded call is the selected station, or our own call. In the modes that send full
+  // calls, W1AW/4GA and W1AW/5MS are different stations. /P, /R and similar are ignored, and a
+  // decoded base call matches any prefix or suffix, since some messages carry no more than that.
+  // Other modes and Hound operation compare base calls only. A Fox sends its full call in dual
+  // messages (RR73 to one station, a report to another) but its base call in single ones: with
+  // dualMessage, a full call also matches a selected base call.
+  bool isSelectedStation(QString const& receivedCall, QString const& selectedCall,
+                         QString const& mode, SpecialOperatingActivity specOp,
+                         bool dualMessage = false);
+
+  // The part of a call that tells stations apart under the same rule.
+  QString stationIdentity(QString const& call, QString const& mode, SpecialOperatingActivity specOp);
+
   bool isFinal73ForOperator(DecodedText const& message, QString const& myCall);
   bool isOtherHoundReport(QStringList const& messageWords);
 

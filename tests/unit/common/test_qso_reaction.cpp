@@ -717,6 +717,188 @@ private slots:
     QCOMPARE(plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted, reacts);
   }
 
+  void anotherSuffixDoesNotReplaceThePartner()
+  {
+    for (auto progress : {QsoProgress::Replying, QsoProgress::Report, QsoProgress::RogerReport, QsoProgress::Rogers}) {
+      auto snapshot = baseSnapshot();
+      snapshot.dxCall = snapshot.hisCall = "W1AW/4GA";
+      snapshot.qsoProgress = progress;
+      snapshot.selectionOrigin = DecodedMessageReaction::SelectionOrigin::Synthetic;
+      auto const other = DecodedMessageReaction::planProcessMessage(decode("K1ABC <W1AW/5MS> -10"), snapshot);
+      QCOMPARE(other.disposition, DecodedMessageReaction::ReactionDisposition::NoReaction);
+      QVERIFY(!hasEffect(other, Effect::Kind::SetDxCall));
+
+      snapshot.selectionOrigin = DecodedMessageReaction::SelectionOrigin::ManualLeftPane;
+      snapshot.doubleClicked = true;
+      auto const selected = DecodedMessageReaction::planProcessMessage(decode("K1ABC <W1AW/5MS> -10"), snapshot);
+      QCOMPARE(textEffect(selected, Effect::Kind::SetDxCall), QString {"W1AW/5MS"});
+    }
+  }
+
+  void rr73ToAnotherSuffixOfOurCallDoesNotRestartTheQso()
+  {
+    auto snapshot = baseSnapshot();
+    snapshot.myCall = "W1AW/4GA";
+    snapshot.baseCall = "W1AW";
+    snapshot.dxCall = snapshot.hisCall = "K1ABC";
+    snapshot.hisGrid.clear();
+    snapshot.qsoProgress = QsoProgress::Rogers;
+    snapshot.selectedTxMessage = 4;
+    snapshot.autoEnabled = snapshot.autoSequenceEnabled = true;
+    auto const message = decode("W1AW/5MS <K1ABC> RR73");
+    auto const sequence = DecodedMessageReaction::planAutoSequence(
+      message, snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode, 25, 50);
+    if (!hasEffect(sequence, Effect::Kind::ProcessSyntheticMessageNow)) return;
+    snapshot.selectionOrigin = DecodedMessageReaction::SelectionOrigin::Synthetic;
+    auto const plan = DecodedMessageReaction::planProcessMessage(message, snapshot);
+    auto const state = finalState(plan, snapshot);
+    QVERIFY2(state.txMessage != 1 && state.txMessage != 2,
+             qPrintable(QString {"selected Tx%1: %2"}.arg(state.txMessage).arg(plan.reason)));
+  }
+
+  void baseCallMatchKeepsTheSelectedCompoundCall()
+  {
+    auto snapshot = baseSnapshot();
+    snapshot.dxCall = snapshot.hisCall = "W1AW/4GA";
+    snapshot.qsoProgress = QsoProgress::Report;
+    snapshot.selectionOrigin = DecodedMessageReaction::SelectionOrigin::Synthetic;
+    auto const plan = DecodedMessageReaction::planProcessMessage(decode("K1ABC W1AW/P -10"), snapshot);
+    QVERIFY2(plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted, qPrintable(plan.reason));
+    auto const newCall = textEffect(plan, Effect::Kind::SetDxCall);
+    QVERIFY2(newCall.isEmpty() || newCall == "W1AW/4GA", qPrintable("DX Call set to " + newCall));
+
+    if (!newCall.isEmpty()) snapshot.dxCall = snapshot.hisCall = newCall;
+    auto const reply = DecodedMessageReaction::planProcessMessage(decode("K1ABC <W1AW/4GA> R-12"), snapshot);
+    QVERIFY2(reply.disposition == DecodedMessageReaction::ReactionDisposition::Reacted, qPrintable(reply.reason));
+  }
+
+  void portableCallReplacesTheDxCallOutsideAnAutomaticQso()
+  {
+    using Origin = DecodedMessageReaction::SelectionOrigin;
+    auto const dxCallAfter = [] (QString const& dxCall, Origin origin, bool callingCq) {
+      auto snapshot = baseSnapshot();
+      snapshot.dxCall = snapshot.hisCall = dxCall;
+      snapshot.qsoProgress = callingCq ? QsoProgress::Calling : QsoProgress::Report;
+      snapshot.selectionOrigin = origin;
+      snapshot.doubleClicked = origin == Origin::ManualLeftPane;
+      snapshot.callingCq = snapshot.autoReply = callingCq;
+      auto const plan = DecodedMessageReaction::planProcessMessage(decode("K1ABC W1AW/P -10"), snapshot);
+      return textEffect(plan, Effect::Kind::SetDxCall);
+    };
+    QCOMPARE(dxCallAfter("W1AW/4GA", Origin::ManualLeftPane, false), QString {"W1AW/P"});
+    QCOMPARE(dxCallAfter("W1AW/4GA", Origin::Synthetic, true), QString {"W1AW/P"});
+    QCOMPARE(dxCallAfter("W1AW", Origin::Synthetic, false), QString {"W1AW/P"});
+
+    auto snapshot = baseSnapshot();
+    snapshot.dxCall = snapshot.hisCall = "KH7Z";
+    snapshot.qsoProgress = QsoProgress::Report;
+    snapshot.selectionOrigin = Origin::Synthetic;
+    QCOMPARE(textEffect(DecodedMessageReaction::planProcessMessage(
+      decode("W9XYZ RR73; K1ABC <KH1/KH7Z> -12"), snapshot), Effect::Kind::SetDxCall), QString {"KH1/KH7Z"});
+  }
+
+  void signoffComesOnlyFromThePartner()
+  {
+    auto snapshot = baseSnapshot();
+    snapshot.dxCall = snapshot.hisCall = "W1AW/4GA";
+    snapshot.qsoProgress = QsoProgress::RogerReport;
+    snapshot.selectionOrigin = DecodedMessageReaction::SelectionOrigin::Synthetic;
+    snapshot.loggingEnabled = true;
+    for (bool partner : {true, false}) {
+      auto const plan = DecodedMessageReaction::planProcessMessage(
+        decode(partner ? "<K1ABC> W1AW/4GA RR73" : "<K1ABC> W1AW/5MS RR73"), snapshot);
+      QCOMPARE(plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted, partner);
+    }
+    snapshot.dxCall = snapshot.hisCall = "KH7Z";
+    QVERIFY(hasEffect(DecodedMessageReaction::planProcessMessage(
+      decode("K1ABC RR73; W9XYZ <KH1/KH7Z> -10"), snapshot), Effect::Kind::RequestLogQso));
+  }
+
+  void reportToAnotherSuffixOfOurCallIsNotForUs()
+  {
+    auto snapshot = baseSnapshot();
+    snapshot.myCall = "W1AW/5MS";
+    snapshot.baseCall = "W1AW";
+    snapshot.dxCall = snapshot.hisCall = "";
+    snapshot.doubleClicked = true;
+    snapshot.selectionOrigin = DecodedMessageReaction::SelectionOrigin::ManualLeftPane;
+    auto const ours = DecodedMessageReaction::planProcessMessage(decode("<W1AW/5MS> K1ABC -10"), snapshot);
+    auto const other = DecodedMessageReaction::planProcessMessage(decode("<W1AW/4GA> K1ABC -10"), snapshot);
+    QCOMPARE(finalState(ours, snapshot).txMessage, 3);
+    QCOMPARE(finalState(other, snapshot).txMessage, 1);
+  }
+
+  void selectedCallFollowsTheMessage_data()
+  {
+    QTest::addColumn<QString>("selectedCall");
+    QTest::addColumn<QString>("payload");
+    QTest::addColumn<QString>("newCall");
+    QTest::newRow("cq from plain call") << "W1AW/4GA" << "CQ W1AW FN31" << "W1AW";
+    QTest::newRow("cq from same call") << "W1AW" << "CQ W1AW FN31" << "";
+    QTest::newRow("cq without portable") << "W1AW/P" << "CQ W1AW FN31" << "";
+    QTest::newRow("partner sends its base call") << "EA8/W1AW" << "K1ABC W1AW -10" << "";
+  }
+
+  void selectedCallFollowsTheMessage()
+  {
+    QFETCH(QString, selectedCall);
+    QFETCH(QString, payload);
+    QFETCH(QString, newCall);
+    auto snapshot = baseSnapshot();
+    snapshot.dxCall = snapshot.hisCall = selectedCall;
+    snapshot.doubleClicked = true;
+    snapshot.selectionOrigin = DecodedMessageReaction::SelectionOrigin::ManualLeftPane;
+    auto const plan = DecodedMessageReaction::planProcessMessage(decode(payload), snapshot);
+    QCOMPARE(plan.disposition, DecodedMessageReaction::ReactionDisposition::Reacted);
+    QCOMPARE(textEffect(plan, Effect::Kind::SetDxCall), newCall);
+  }
+
+  void anotherStationGetsItsOwnReport_data()
+  {
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<QString>("payload");
+    QTest::addColumn<bool>("setsReport");
+    for (QString const mode : {"Q65", "MSK144"}) {
+      auto const prefix = mode.toLatin1() + '-';
+      QTest::newRow((prefix + "partner").constData()) << mode << "K1ABC <W1AW/4GA> -10" << false;
+      QTest::newRow((prefix + "partner-base").constData()) << mode << "K1ABC W1AW -10" << false;
+      QTest::newRow((prefix + "other-suffix").constData()) << mode << "K1ABC <W1AW/5MS> -10" << true;
+      QTest::newRow((prefix + "plain-cq").constData()) << mode << "CQ W1AW FN31" << true;
+    }
+  }
+
+  void anotherStationGetsItsOwnReport()
+  {
+    QFETCH(QString, mode);
+    QFETCH(QString, payload);
+    QFETCH(bool, setsReport);
+    auto snapshot = baseSnapshot();
+    snapshot.mode = mode;
+    snapshot.fastMode = mode == "MSK144";
+    snapshot.dxCall = snapshot.hisCall = "W1AW/4GA";
+    snapshot.sentReport = true;
+    snapshot.doubleClicked = true;
+    snapshot.selectionOrigin = DecodedMessageReaction::SelectionOrigin::ManualLeftPane;
+    auto const plan = DecodedMessageReaction::planProcessMessage(
+      decode(payload, mode == "MSK144" ? "&" : ":"), snapshot);
+    QVERIFY2(plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted, qPrintable(plan.reason));
+    QCOMPARE(hasEffect(plan, Effect::Kind::SetReport), setsReport);
+  }
+
+  void suffixMattersOnlyInModesThatSendIt()
+  {
+    using Activity = SpecialOperatingActivity;
+    for (QString const mode : {"FT8", "FT4", "MSK144", "Q65", "FST4"}) {
+      QVERIFY2(!DecodedMessageReaction::isSelectedStation("W1AW/5MS", "W1AW/4GA", mode, Activity::NONE),
+               qPrintable(mode));
+    }
+    for (QString const mode : {"JT65", "JT9", "JT4"}) {
+      QVERIFY2(DecodedMessageReaction::isSelectedStation("W1AW/5MS", "W1AW/4GA", mode, Activity::NONE),
+               qPrintable(mode));
+    }
+    QVERIFY(DecodedMessageReaction::isSelectedStation("KH1/KH7Z", "KH7Z", "FT8", Activity::HOUND));
+  }
+
   void waitRequiresSelectedStation_data()
   {
     QTest::addColumn<QString>("payload");
@@ -731,6 +913,10 @@ private slots:
     QTest::newRow("portable sender") << "K1ABC W1AW/P -10" << "W1AW" << false << true;
     QTest::newRow("selected portable") << "K1ABC W1AW/P -10" << "W1AW/P" << false << true;
     QTest::newRow("selected compound") << "K1ABC W1AW -10" << "EA8/W1AW" << false << true;
+    QTest::newRow("different suffix") << "K1ABC <W1AW/5MS> -10" << "W1AW/4GA" << false << false;
+    QTest::newRow("cq different suffix") << "CQ W1AW/5MS" << "W1AW/4GA" << true << false;
+    QTest::newRow("cq from plain call") << "CQ W1AW FN31" << "W1AW/4GA" << true << false;
+    QTest::newRow("cq same suffix") << "CQ W1AW/4GA" << "W1AW/4GA" << true << true;
     QTest::newRow("other recipient") << "K1ABCD W1AW -10" << "W1AW" << false << false;
     QTest::newRow("unresolved sender") << "K1ABC <...> -10" << "W1AW" << false << false;
     QTest::newRow("unresolved recipient") << "<...> W1AW -10" << "W1AW" << false << false;
@@ -779,6 +965,17 @@ private slots:
         QVERIFY(plan.effects.isEmpty());
       }
     }
+  }
+
+  void waitAcceptsADualMessageFromThePlainSelection()
+  {
+    auto snapshot = baseSnapshot();
+    snapshot.dxCall = snapshot.hisCall = "KH7Z";
+    snapshot.waitFeaturesEnabled = true;
+    auto const plan = DecodedMessageReaction::planWaitReplyCall(
+      decode("W9XYZ RR73; K1ABC <KH1/KH7Z> -12"), snapshot,
+      DecodedMessageReaction::WaitDecodeSource::SlowDecoder);
+    QVERIFY(hasEffect(plan, Effect::Kind::StartWaitReplyTimer));
   }
 
   void slowWaitReplyOrderingAndTimeout()
