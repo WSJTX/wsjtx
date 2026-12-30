@@ -169,6 +169,10 @@ namespace
                                                                      &active->mode_at_ptt, &width);
               ++active->ptt_on_count;
             }
+          else
+            {
+              ++active->ptt_off_count;
+            }
           return active->original.set_ptt (rig, vfo, ptt);
         };
       caps.vfo_ops = vfo_op_t (caps.vfo_ops | RIG_OP_TUNE);
@@ -297,6 +301,7 @@ namespace
     int vfo_queries = 0;
     int split_mode_queries = 0;
     int ptt_on_count = 0;
+    int ptt_off_count = 0;
     int tune_count = 0;
     int tune_result = RIG_OK;
     int mode_at_ptt_result = -RIG_EIO;
@@ -1230,6 +1235,67 @@ private:
     fixture.transceiver->set (fixture.state, 4);
     QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
     QCOMPARE (notices.size (), 1);
+  }
+
+  Q_SLOT void logicalReleaseAfterRefusalRestoresFakeItAndAllowsRetry ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start (false, true, true);
+    hamlib.treat_interlock_as_refusal (true);
+    QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
+
+    fixture.state.online (true);
+    fixture.state.frequency (14074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+    fixture.state.tx_frequency (14075000);
+    fixture.state.split (true);
+    fixture.transceiver->set (fixture.state, 3);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    freq_t physical_freq = 0;
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &physical_freq), RIG_OK);
+    QCOMPARE (physical_freq, freq_t {14074000});
+
+    fixture.ptt_error = "refusing PTT on slice A owned by another station";
+    fixture.ptt_error_code = -RIG_ENAVAIL;
+    fixture.ptt_on_count = 0;
+    fixture.ptt_off_count = 0;
+    auto command = fixture.state;
+    command.ptt (true);
+    fixture.transceiver->set (command, 4);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (refusals.count (), 1);
+    QVERIFY (!fixture.state.ptt ());
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &physical_freq), RIG_OK);
+    QCOMPARE (physical_freq, freq_t {14075000});
+
+    // Logical PTT-off restores Fake It RX dial and clears refusal/inhibit state
+    // without sending a physical PTT-off to the radio.
+    fixture.ptt_error = nullptr;
+    command.ptt (false);
+    fixture.transceiver->set (command, 5);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.ptt_off_count, 0);
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &physical_freq), RIG_OK);
+    QCOMPARE (physical_freq, freq_t {14074000});
+
+    // A later TX inhibit hold and release must not replay the refused key-down.
+    auto * inhibit = static_cast<TxInhibitTransceiver *> (fixture.transceiver.get ());
+    inhibit->tx_inhibit_command ("ctrl", 5000, "station");
+    inhibit->tx_inhibit_command ("ctrl", 0, "station");
+    QCOMPARE (fixture.ptt_on_count, 0);
+    QVERIFY (!fixture.state.ptt ());
+
+    // A subsequent key-down retry must not remain suppressed by ptt_refused_.
+    command.ptt (true);
+    fixture.transceiver->set (command, 6);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (fixture.ptt_on_count, 1);
+    QVERIFY (fixture.state.ptt ());
+    QCOMPARE (fixture.original.get_freq (fixture.rig, fixture.rx_vfo, &physical_freq), RIG_OK);
+    QCOMPARE (physical_freq, freq_t {14075000});
   }
 
   Q_SLOT void aPttOffUnavailableStillFailsTheRig ()

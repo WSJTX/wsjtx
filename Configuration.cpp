@@ -1080,6 +1080,8 @@ private:
   void prepare_test_ptt ();
   void finish_test_ptt_preparation ();
   void stop_test_ptt ();
+  void handle_transceiver_key_down_refused ();
+  void handle_transceiver_receive_status (QString const&);
   bool open_rig (bool force = false, TransceiverFactory::ParameterPack const * parameters = nullptr);
   void cancel_recovery (bool close = true);
   void recover (QString const&);
@@ -1344,6 +1346,8 @@ private:
   FrequencyAdapter frequency_adapter_;
   RadioModePolicy radio_mode_policy_;
   TestPttState test_ptt_state_ = TestPttState::Idle;
+  bool test_ptt_refusal_pending_ = false;
+  unsigned test_ptt_cancel_sequence_ = 0;
   bool ptt_command_sent_ = false;  // the last command sent had PTT on
   Radio::Frequency tx_plan_vfo_a_ = 0;  // cached Rx frequency when the latest Tx request was accepted
   // Rx path: the mode of a nominal QSY has not yet gone out with an
@@ -6843,6 +6847,7 @@ void Configuration::impl::set_test_ptt_state (TestPttState state, QString const&
 {
   auto const previous = test_ptt_state_;
   test_ptt_state_ = state;
+  test_ptt_refusal_pending_ = false;
   bool const waiting = state == TestPttState::Opening || state == TestPttState::Preparing;
   ui_->test_PTT_push_button->setText (waiting ? tr ("Cancel PTT test") : tr ("Test PTT"));
   if (waiting) ui_->test_PTT_push_button->setEnabled (true);
@@ -6857,10 +6862,19 @@ void Configuration::impl::set_test_ptt_state (TestPttState state, QString const&
 
 void Configuration::impl::stop_test_ptt ()
 {
-  if (test_ptt_state_ == TestPttState::Idle) return;
+  if (test_ptt_state_ == TestPttState::Idle
+      && ui_->test_PTT_status_label->text ().isEmpty ()
+      && !test_ptt_refusal_pending_)
+    return;
   bool const active = test_ptt_state_ == TestPttState::Active;
   set_test_ptt_state (TestPttState::Idle);
-  if (active) self_->transceiver_ptt (false);
+  if (active)
+    {
+      auto const before = transceiver_command_number_;
+      self_->transceiver_ptt (false);
+      if (transceiver_command_number_ != before)
+        test_ptt_cancel_sequence_ = transceiver_command_number_;
+    }
 }
 
 void Configuration::impl::prepare_test_ptt ()
@@ -6908,6 +6922,32 @@ void Configuration::impl::finish_test_ptt_preparation ()
     }
   set_test_ptt_state (TestPttState::Active);
   self_->transceiver_ptt (true);
+}
+
+void Configuration::impl::handle_transceiver_key_down_refused ()
+{
+  if (test_ptt_state_ == TestPttState::Active && !test_ptt_cancel_sequence_)
+    {
+      set_test_ptt_state (TestPttState::Idle,
+        tr ("The radio refused to transmit."));
+      test_ptt_refusal_pending_ = true;
+      // Release logical PTT so the transceiver stack clears ptt_refused_,
+      // Fake It dial shift, and TxInhibit state without keying down or sending
+      // a physical PTT-off command.
+      self_->transceiver_ptt (false);
+    }
+  Q_EMIT self_->transceiverKeyDownRefused ();
+}
+
+void Configuration::impl::handle_transceiver_receive_status (QString const& message)
+{
+  if (test_ptt_refusal_pending_)
+    {
+      test_ptt_refusal_pending_ = false;
+      if (test_ptt_state_ == TestPttState::Idle)
+        set_test_ptt_state (TestPttState::Idle, message);
+    }
+  Q_EMIT self_->transceiverReceiveStatus (message);
 }
 
 void Configuration::impl::on_force_DTR_combo_box_currentIndexChanged (int /* index */)
@@ -8473,8 +8513,14 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
             });
           rig_connections_ << connect (rig.get (), &Transceiver::tciframeswritten, this, &Configuration::impl::handle_transceiver_tciframeswritten);
           rig_connections_ << connect (rig.get (), &Transceiver::receiveAudio, self_, &Configuration::transceiverReceiveAudio);
-          rig_connections_ << connect (rig.get (), &Transceiver::receiveStatus, self_, &Configuration::transceiverReceiveStatus);
-          rig_connections_ << connect (rig.get (), &Transceiver::keyDownRefused, self_, &Configuration::transceiverKeyDownRefused);
+          rig_connections_ << connect (rig.get (), &Transceiver::receiveStatus, this,
+            [this, generation] (QString const& message) {
+              if (generation == rig_generation_) handle_transceiver_receive_status (message);
+            });
+          rig_connections_ << connect (rig.get (), &Transceiver::keyDownRefused, this,
+            [this, generation] {
+              if (generation == rig_generation_) handle_transceiver_key_down_refused ();
+            });
           rig_connections_ << connect (rig.get (), &Transceiver::tunerUnavailable, self_, &Configuration::transceiverTunerUnavailable);
           rig_connections_ << connect (rig.get (), &Transceiver::tunerRefused, self_, &Configuration::transceiverTunerRefused);
           rig_connections_ << connect (rig.get (), &Transceiver::antennasReported, self_, &Configuration::transceiverAntennas);
@@ -9334,6 +9380,8 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
                                                      unsigned sequence_number)
 {
   LOG_TRACE ("#: " << sequence_number << ' ' << state);
+  if (test_ptt_cancel_sequence_ && sequence_number >= test_ptt_cancel_sequence_)
+    test_ptt_cancel_sequence_ = 0;
   recovery_cat_online_ = state.online ();
   if (state.online ()) radio_iq_open_retries_ = 0;
   recovery_established_ = recovery_established_ || recovery_session_proven ();
@@ -9451,6 +9499,7 @@ void Configuration::impl::handle_transceiver_failure (QString const& reason)
 
 void Configuration::impl::close_rig (bool failed)
 {
+  test_ptt_cancel_sequence_ = 0;
   set_test_ptt_state (TestPttState::Idle);
   frequency_adapter_.new_connection ();
   deferred_frequency_retry_scheduled_ = false;

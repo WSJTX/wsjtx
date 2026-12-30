@@ -2061,6 +2061,144 @@ private slots:
       QVERIFY (!qvariant_cast<Transceiver::TransceiverState> (command.at (0)).ptt ());
   }
 
+  void refusedTestPttShowsNoticeAndResetsState ()
+  {
+    selectNetworkLogin ();
+    auto& d = dialog ();
+    d.show ();
+    d.data_mode_ = Configuration::data_mode_none;
+    d.rig_params_ = d.opened_rig_params_ = d.presented_rig_params_ = d.gather_rig_data ();
+    d.rig_active_ = true;
+    d.recovery_cat_online_ = true;
+    ui ().test_PTT_push_button->setEnabled (true);
+
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+    QSignalSpy refused_spy {configuration_.get (), &Configuration::transceiverKeyDownRefused};
+    QSignalSpy status_spy {configuration_.get (), &Configuration::transceiverReceiveStatus};
+
+    ui ().test_PTT_push_button->click ();
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Active);
+    QCOMPARE (commands.size (), 1);
+    QVERIFY (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).ptt ());
+    QVERIFY (d.cached_rig_state_.ptt ());
+
+    QString const reason {"The radio refused to transmit: this slice belongs to another station or is unavailable"};
+    d.handle_transceiver_key_down_refused ();
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Idle);
+    QVERIFY (!d.cached_rig_state_.ptt ());
+    QVERIFY (!d.ptt_command_sent_);
+    QVERIFY (!ui ().test_PTT_push_button->isChecked ());
+    QCOMPARE (commands.size (), 2);
+    QVERIFY (!qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).ptt ());
+    QCOMPARE (refused_spy.size (), 1);
+
+    d.handle_transceiver_receive_status (reason);
+    QCOMPARE (status_spy.size (), 1);
+    QCOMPARE (status_spy.last ().at (0).toString (), reason);
+    QCOMPARE (ui ().test_PTT_status_label->text (), reason);
+    QVERIFY (!ui ().test_PTT_status_label->isHidden ());
+    QCOMPARE (ui ().test_PTT_push_button->accessibleDescription (), reason);
+
+    // Match HamlibTransceiver::do_ptt()'s trailing update_PTT(false): the online
+    // update re-enables Test PTT while keeping the refusal notice visible.
+    Transceiver::TransceiverState observed;
+    observed.online (true);
+    observed.ptt (false);
+    d.handle_transceiver_update (observed, d.transceiver_command_number_);
+    QCOMPARE (ui ().test_PTT_status_label->text (), reason);
+    QVERIFY (!ui ().test_PTT_status_label->isHidden ());
+
+    // Later unrelated status messages must not overwrite Test PTT status once the refusal completed.
+    QString const later_status {"The radio's Tx is inhibited: its interlock is preventing transmission"};
+    d.handle_transceiver_receive_status (later_status);
+    QCOMPARE (status_spy.size (), 2);
+    QCOMPARE (ui ().test_PTT_status_label->text (), reason);
+
+    // Clicking Test PTT again starts a fresh transmit attempt rather than sending PTT-off.
+    QVERIFY (ui ().test_PTT_push_button->isEnabled ());
+    ui ().test_PTT_push_button->click ();
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Active);
+    QCOMPARE (commands.size (), 3);
+    QVERIFY (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).ptt ());
+    QVERIFY (ui ().test_PTT_status_label->isHidden ());
+
+    // Switching rigs clears a leftover refusal notice from the previous rig.
+    d.handle_transceiver_key_down_refused ();
+    d.handle_transceiver_receive_status (reason);
+    QCOMPARE (ui ().test_PTT_status_label->text (), reason);
+    ui ().rig_combo_box->setCurrentText (other_login_rig_);
+    QVERIFY (ui ().test_PTT_status_label->text ().isEmpty ());
+    QVERIFY (ui ().test_PTT_status_label->isHidden ());
+    QVERIFY (ui ().test_PTT_push_button->accessibleDescription ().isEmpty ());
+
+    d.stop_test_ptt ();
+    d.rig_active_ = false;
+  }
+
+  void canceledTestPttIgnoresLateRefusalForReplacement ()
+  {
+    selectNetworkLogin ();
+    auto& d = dialog ();
+    d.show ();
+    d.data_mode_ = Configuration::data_mode_none;
+    d.rig_params_ = d.opened_rig_params_ = d.presented_rig_params_ = d.gather_rig_data ();
+    d.rig_active_ = true;
+    d.recovery_cat_online_ = true;
+    ui ().test_PTT_push_button->setEnabled (true);
+
+    QSignalSpy commands {&d, &Configuration::impl::set_transceiver};
+
+    // Start Test PTT, cancel it before its queued refusal arrives, then start a replacement.
+    ui ().test_PTT_push_button->click ();
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Active);
+    QCOMPARE (commands.size (), 1);
+
+    d.stop_test_ptt ();
+    auto const cancel_seq = d.transceiver_command_number_;
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Idle);
+    QCOMPARE (commands.size (), 2);
+    QVERIFY (!qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).ptt ());
+
+    ui ().test_PTT_push_button->setEnabled (true);
+    ui ().test_PTT_push_button->click ();
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Active);
+    QCOMPARE (commands.size (), 3);
+    QVERIFY (qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).ptt ());
+
+    // Late refusal and status from the canceled attempt must not reset the replacement.
+    QString const stale_reason {"The radio refused to transmit: stale slice refusal"};
+    d.handle_transceiver_key_down_refused ();
+    d.handle_transceiver_receive_status (stale_reason);
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Active);
+    QCOMPARE (commands.size (), 3);
+    QVERIFY (ui ().test_PTT_status_label->text ().isEmpty ());
+    QVERIFY (ui ().test_PTT_status_label->isHidden ());
+
+    // An earlier update or periodic poll (seq 0) must not clear the cancel fence.
+    Transceiver::TransceiverState observed;
+    observed.online (true);
+    observed.ptt (false);
+    d.handle_transceiver_update (observed, 0);
+    d.handle_transceiver_update (observed, cancel_seq - 1);
+    d.handle_transceiver_key_down_refused ();
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Active);
+    QCOMPARE (commands.size (), 3);
+
+    // Once the cancel command's update is observed, a refusal on the replacement is handled.
+    d.handle_transceiver_update (observed, cancel_seq);
+    QString const fresh_reason {"The radio refused to transmit: replacement slice refusal"};
+    d.handle_transceiver_key_down_refused ();
+    d.handle_transceiver_receive_status (fresh_reason);
+    QCOMPARE (d.test_ptt_state_, Configuration::impl::TestPttState::Idle);
+    QCOMPARE (commands.size (), 4);
+    QVERIFY (!qvariant_cast<Transceiver::TransceiverState> (commands.last ().at (0)).ptt ());
+    QCOMPARE (ui ().test_PTT_status_label->text (), fresh_reason);
+    QVERIFY (!ui ().test_PTT_status_label->isHidden ());
+
+    d.stop_test_ptt ();
+    d.rig_active_ = false;
+  }
+
   void testPttModeNonePreservesModeAndStopsOnDialogClose ()
   {
     dialog ().data_mode_ = Configuration::data_mode_none;

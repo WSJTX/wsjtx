@@ -1612,7 +1612,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
            });
   connect (&m_config, &Configuration::transceiverReceiveStatus, this,
            [this] (QString const& message) {
-             if (rxFromRadio ()) showStatusWarning (message);
+             showStatusWarning (message);
            });
   connect (&m_config, &Configuration::transceiverKeyDownRefused, this,
            [this] {
