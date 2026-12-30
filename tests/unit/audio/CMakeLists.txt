@@ -457,7 +457,7 @@ add_executable (test_iq_waterfall_clicks
   ${CMAKE_SOURCE_DIR}/Audio/IqSpectrum.cpp)
 target_link_libraries (test_iq_waterfall_clicks ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_iq_waterfall_clicks test_iq_waterfall_clicks)
-set_tests_properties (test_iq_waterfall_clicks PROPERTIES TIMEOUT 30)
+set_tests_properties (test_iq_waterfall_clicks PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 
 add_executable (test_iq_hunt_panel
   test_iq_hunt_panel.cpp
