@@ -270,6 +270,42 @@ namespace DecodeMargin
     return match.captured (1).isEmpty () ? 1 : 2;
   }
 
+  QString sender_of (QString const& message)
+  {
+    auto words = message.toUpper ().remove ('<').remove ('>').simplified ().split (' ');
+    auto const is_call = [] (QString const& word) {
+      static QRegularExpression const call {R"(^(?=.*[A-Z])(?=.*\d)[A-Z0-9/]{3,}$)"};
+      return call.match (word).hasMatch ();
+    };
+    if (words.size () < 2) return {};
+    if ("CQ" == words.front ())
+      {
+        // past a directed CQ's "DX", "EU" or "070"
+        for (int i = 1; i < words.size (); ++i) if (is_call (words[i])) return words[i];
+        return {};
+      }
+    // "TO FROM ...": anything else is free text
+    return (is_call (words[0]) || "..." == words[0]) && is_call (words[1]) ? words[1] : QString {};
+  }
+
+  QString grid_of (QString const& message)
+  {
+    static QRegularExpression const grid {R"(^[A-R]{2}\d\d$)"};
+    auto const last = message.simplified ().toUpper ().split (' ').back ();
+    return "RR73" != last && grid.match (last).hasMatch () ? last : QString {};
+  }
+
+  bool same_station (QString const& a, QString const& b)
+  {
+    auto const base = [] (QString const& call) {
+      QString longest;
+      for (auto const& part : call.trimmed ().toUpper ().split ('/'))
+        if (part.size () > longest.size ()) longest = part;
+      return longest;
+    };
+    return base (a) == base (b);
+  }
+
   double fitted (double db, double half, double width)
   {
     return 1. / (1. + std::exp ((db - half) / width));
@@ -649,6 +685,14 @@ namespace DecodeMargin
             decodes_.clear ();
             next_ = done_ = 0;
             return launch ();
+          }
+        auto const sender = sender_of (result_.expect);
+        if (!sender.isEmpty () && !same_station (sender, settings_.dx_call) && !settings_.accepted.contains (sender))
+          {
+            auto const message = result_.expect;
+            stop ();
+            Q_EMIT other_sender (message, sender);
+            return;
           }
         result_.progress = qMax (0, settings_.qso_progress);
         decodes_.clear ();

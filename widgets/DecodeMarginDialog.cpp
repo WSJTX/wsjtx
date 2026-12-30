@@ -354,6 +354,10 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
         run_.expect = expect;
         corrected_ = false;
         submode_->setCurrentIndex (run_.submode);
+        my_call_->setText (run_.my_call);
+        my_grid_->setText (run_.my_grid);
+        dx_call_->setText (run_.dx_call);
+        dx_grid_->setText (run_.dx_grid);
         rx_->setValue (run_.rx);
         tol_->setValue (run_.tol);
       }
@@ -409,6 +413,7 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
     next_batch ();
   });
   connect (sweep_, &DecodeMargin::Sweep::not_decoded, this, &DecodeMarginDialog::ask_again);
+  connect (sweep_, &DecodeMargin::Sweep::other_sender, this, &DecodeMarginDialog::ask_station);
 
   auto * watch = new QTimer {this};
   connect (watch, &QTimer::timeout, this, &DecodeMarginDialog::update_controls);
@@ -739,6 +744,71 @@ void DecodeMarginDialog::ask_again (QString const& expected, QStringList const& 
   });
 
   status_->setText (tr ("%1 did not decode: waiting for you.").arg (name));
+  prompt->open ();
+}
+
+void DecodeMarginDialog::ask_station (QString const& message, QString const& sender)
+{
+  if (!running ()) return;
+  auto const path = queue_[batch_];
+  auto const name = label (path);
+  auto const typed = trial_.dx_call.trimmed ().toUpper ();
+
+  auto * prompt = new QDialog {this};
+  prompt_ = prompt;
+  prompt->setObjectName ("station_prompt");
+  prompt->setWindowTitle (tr ("Check the callsigns"));
+  prompt->setAttribute (Qt::WA_DeleteOnClose);
+  auto * layout = new QVBoxLayout {prompt};
+  auto * text = new QLabel {
+    tr ("%1 decodes \"%2\", sent by %3.").arg (name, message, sender) + '\n'
+    + (typed.isEmpty () ? tr ("\"Station received\" is empty.") : tr ("\"Station received\" is %1.").arg (typed)) + '\n'
+    + tr ("The decoder expects the station entered there, so the margin may come out too low.")};
+  text->setTextFormat (Qt::PlainText);
+  layout->addWidget (text);
+
+  auto * buttons = new QDialogButtonBox;
+  auto * use = buttons->addButton (tr ("Use %1").arg (sender), QDialogButtonBox::AcceptRole);
+  auto * keep = buttons->addButton (tr ("Keep as typed"), QDialogButtonBox::ActionRole);
+  auto * end = buttons->addButton (tr ("Stop"), QDialogButtonBox::RejectRole);
+  use->setObjectName ("use");
+  keep->setObjectName ("keep");
+  end->setObjectName ("end");
+  use->setDefault (true);
+  layout->addWidget (buttons);
+
+  connect (use, &QPushButton::clicked, prompt, [=] () {
+    prompt_ = nullptr;
+    prompt->done (QDialog::Accepted);    // close () would count as Stop
+    // the sender entered as the recording station means the two are swapped
+    if (DecodeMargin::same_station (sender, trial_.my_call))
+      {
+        trial_.my_call = trial_.dx_call;
+        trial_.my_grid = trial_.dx_grid;
+        trial_.dx_grid.clear ();
+      }
+    else if (!DecodeMargin::same_station (sender, trial_.dx_call))
+      {
+        trial_.dx_grid.clear ();          // it was the other station's
+      }
+    trial_.dx_call = sender;
+    auto const grid = DecodeMargin::grid_of (message);
+    if (!grid.isEmpty ()) trial_.dx_grid = grid;
+    corrected_ = true;
+    decode_file ();
+  });
+  connect (keep, &QPushButton::clicked, prompt, [=] () {
+    prompt_ = nullptr;
+    prompt->done (QDialog::Accepted);    // close () would count as Stop
+    // not asked again in this run
+    run_.accepted << sender;
+    trial_.accepted << sender;
+    decode_file ();
+  });
+  connect (end, &QPushButton::clicked, prompt, &QDialog::reject);
+  connect (prompt, &QDialog::rejected, this, [this] () {stop ();});
+
+  status_->setText (tr ("%1: waiting for you.").arg (name));
   prompt->open ();
 }
 

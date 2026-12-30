@@ -384,6 +384,20 @@ Rx frequency and F Tol for the remaining files; an expected message typed in
 this window applies to that file only. *Skip this file* goes on to the next one;
 *Stop* ends the run.
 
+If the message was sent by a station other than *Station received*, a window
+says so before any noise is added, because the decoder would be expecting the
+wrong station and the margin could come out too low. *Use* the call shown
+enters it, with the grid if the message has one, and keeps it for the remaining
+files. *Keep as typed* carries on unchanged and is not asked again about that
+station during the run.
+
+That last choice makes an instructive experiment. The decoder uses the
+callsigns as _a priori_ (AP) information: measure a recording with the right
+callsigns, then again with a deliberately wrong *Station received*, and the
+difference between the two margins shows what knowing that call was worth. In
+one test on a CQ the margin was 8.7 dB with the right call and 6.0 dB with a
+wrong one. Both runs still use whatever AP does not depend on that call.
+
 The tool uses most of the processor, so *Start* switches *Monitor* and Tx off,
 and the measurement stops if either is switched on again. They are not switched
 back on afterwards.

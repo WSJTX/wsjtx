@@ -75,6 +75,7 @@ private:
   void advance (double fraction_of_file);
   void decode_file ();         //!< the current one, with trial_
   void ask_again (QString const& expected, QStringList const& found);
+  void ask_station (QString const& message, QString const& sender);
   void update_controls ();
 
   QSettings * settings_;
@@ -92,7 +93,7 @@ private:
   DecodeMargin::Settings trial_;                // run_, or a correction not yet proved
   bool corrected_ {false};                      // trial_ differs from run_
   int run_number_ {0};                          // tells a stale timer or prompt
-  QPointer<QDialog> prompt_;                    // shown when a message doesn't decode
+  QPointer<QDialog> prompt_;                    // a question that holds up the run
   QWidget * controls_;                          // the settings, locked during a run
   std::vector<DecodeMargin::Result> results_;
   int batch_ {-1};                              // index into queue_

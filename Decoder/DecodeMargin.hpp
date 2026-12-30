@@ -37,6 +37,7 @@ namespace DecodeMargin
     int max_drift {0};          //!< as Max Drift in the main window
     QString my_call, my_grid, dx_call, dx_grid;
     QString expect;             //!< message that counts; blank = find it
+    QStringList accepted;       //!< senders not to ask about, though not dx_call
     int bandwidth {0};          //!< Hz; 0 = measure each recording
     double step {1.0};          //!< dB
     double start_db {-1.};      //!< first step; < 0 = found by short trial runs
@@ -100,6 +101,12 @@ namespace DecodeMargin
 
   //! What the station receiving this message had last sent: 0 = CQ, 1..5 = Tx1..Tx5.
   int progress_for (QString const& message);
+  //! The callsign that sent a message; empty if it can't be told.
+  QString sender_of (QString const& message);
+  //! The grid in a message, or empty.
+  QString grid_of (QString const& message);
+  //! The same station, allowing for prefixes and suffixes such as /P.
+  bool same_station (QString const&, QString const&);
   //! Maximum-likelihood logistic fit; false if the levels do not straddle 50 %.
   bool fit_half (std::vector<Level> const&, double * db, double * width = nullptr);
   //! The fitted chance of decoding with `db` of noise added.
@@ -140,6 +147,9 @@ namespace DecodeMargin
     //! The message doesn't decode even without added noise: other settings
     //! may cure it. `found` lists what did decode.
     void not_decoded (QString const& expected, QStringList const& found);
+    //! The message was sent by another station than dx_call, so the decoder
+    //! has been told to expect the wrong one. Nothing has been measured.
+    void other_sender (QString const& message, QString const& sender);
 
   private:
     enum class Phase {clean, probe, steps}; //!< no noise; finding the start; counting

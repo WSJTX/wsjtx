@@ -177,6 +177,80 @@ private Q_SLOTS:
     QCOMPARE (progress_for ("K1ABC G3XYZ 73"), 4);
   }
 
+  void the_sender_of_a_message ()
+  {
+    QCOMPARE (sender_of ("CQ DB0QP JN68"), QString {"DB0QP"});
+    QCOMPARE (sender_of ("CQ DX K1ABC FN42"), QString {"K1ABC"});
+    QCOMPARE (sender_of ("K1ABC G3XYZ -23"), QString {"G3XYZ"});
+    QCOMPARE (sender_of ("<...> PJ4/K1ABC RR73"), QString {"PJ4/K1ABC"});
+    QVERIFY (sender_of ("TNX BOB 73 GL").isEmpty ());
+    QCOMPARE (grid_of ("CQ DB0QP JN68"), QString {"JN68"});
+    QVERIFY (grid_of ("K1ABC G3XYZ RR73").isEmpty ());
+    QVERIFY (same_station ("g3xyz", "G3XYZ/P"));
+    QVERIFY (!same_station ("G3XYZ", ""));
+  }
+
+  void window_asks_about_another_station ()
+  {
+    QTemporaryDir dir;
+    QStringList const paths {dir.filePath ("261223_1807.wav"), dir.filePath ("261223_1809.wav")};
+    for (auto const& path : paths) QVERIFY (write_wav (path, tone (15)));
+    Settings s = defaults ();
+    s.codec = FAKE_DECODER;
+    s.period = 15;
+    s.trials = 4;
+    s.workers = 2;
+    s.dx_call = "W9BAD";
+    QSettings settings {dir.filePath ("s.ini"), QSettings::IniFormat};
+    DecodeMarginDialog dialog {&settings, [&] () {return s;}, [] () {return false;}, [] () {}};
+    dialog.findChild<QSpinBox *> ("bandwidth")->setValue (2500);
+    dialog.add_files (paths);
+    auto * files = dialog.findChild<QTreeWidget *> ("file_list");
+    auto const prompt = [&dialog] () {return dialog.findChild<QDialog *> ("station_prompt");};
+    auto const gone = [&] () {
+      QCoreApplication::sendPostedEvents (nullptr, QEvent::DeferredDelete);
+      return !prompt ();
+    };
+
+    // keeping the call as typed is asked once for the whole run
+    dialog.start ();
+    QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
+    prompt ()->findChild<QPushButton *> ("keep")->click ();
+    QVERIFY (gone ());
+    QTRY_VERIFY_WITH_TIMEOUT (!dialog.running () || prompt (), 60000);
+    QVERIFY (!prompt ());
+    QVERIFY (!files->topLevelItem (1)->text (5).isEmpty ());
+    QCOMPARE (dialog.settings ().dx_call, QString {"W9BAD"});
+
+    // the decoded call replaces it, without the other station's grid
+    dialog.start ();
+    QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
+    prompt ()->findChild<QPushButton *> ("use")->click ();
+    QVERIFY (gone ());
+    QTRY_VERIFY_WITH_TIMEOUT (!dialog.running (), 60000);
+    QCOMPARE (dialog.settings ().dx_call, QString {"G3XYZ"});
+    QVERIFY (dialog.settings ().dx_grid.isEmpty ());
+
+    // entered the wrong way round, the two are swapped
+    s.my_call = "G3XYZ";
+    dialog.use_main_window ();
+    dialog.start ();
+    QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
+    prompt ()->findChild<QPushButton *> ("use")->click ();
+    QVERIFY (gone ());
+    QTRY_VERIFY_WITH_TIMEOUT (!dialog.running (), 60000);
+    QCOMPARE (dialog.settings ().my_call, QString {"W9BAD"});
+    QCOMPARE (dialog.settings ().dx_call, QString {"G3XYZ"});
+
+    // Stop ends the run
+    dialog.use_main_window ();
+    dialog.start ();
+    QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
+    prompt ()->findChild<QPushButton *> ("end")->click ();
+    QVERIFY (!dialog.running ());
+    QVERIFY (gone ());
+  }
+
   void steep_curves_get_half_steps ()
   {
     std::vector<Level> const steep {{3, 20, 20, 0}, {4, 20, 20, 0}, {5, 7, 20, 0}, {6, 0, 20, 0}};
