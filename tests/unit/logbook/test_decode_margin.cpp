@@ -275,6 +275,14 @@ private Q_SLOTS:
     period->setCurrentText ("120");
     QCOMPARE (submode->count (), 6);
 
+    // the arrows move the step by 0.1 dB, up to 2 dB
+    auto * step = dialog.findChild<QDoubleSpinBox *> ("step");
+    step->setValue (0.1);
+    step->stepUp ();
+    QCOMPARE (step->value (), 0.2);
+    step->setValue (5.);
+    QCOMPARE (step->value (), 2.);
+
     QVERIFY (QDir {dir.path ()}.mkdir ("here") && QDir {dir.path ()}.mkdir ("there"));
     QStringList const paths {dir.filePath ("here/a.wav"), dir.filePath ("there/a.wav")};
     for (auto const& path : paths) QVERIFY (write_wav (path, white_noise (100, 100.)));
@@ -329,6 +337,18 @@ private Q_SLOTS:
     QCOMPARE (files->topLevelItem (1)->text (1), QString {"K1ABC G3XYZ -23"});
     QVERIFY (!files->topLevelItem (1)->text (5).isEmpty ());
     QCOMPARE (dialog.settings ().submode, 0);     // the correction is kept
+
+    // a message typed in the prompt is for that recording alone
+    dialog.findChild<QComboBox *> ("submode")->setCurrentIndex (1);
+    dialog.start ();
+    QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
+    prompt ()->findChild<QComboBox *> ("submode")->setCurrentIndex (0);
+    prompt ()->findChild<QLineEdit *> ("expect")->setText ("K1ABC G3XYZ -23");
+    prompt ()->findChild<QPushButton *> ("again")->click ();
+    QVERIFY (gone ());
+    QTRY_VERIFY_WITH_TIMEOUT (!dialog.running (), 60000);
+    QCOMPARE (dialog.settings ().submode, 0);
+    QVERIFY (dialog.settings ().expect.isEmpty ());
 
     // Stop ends the run
     dialog.findChild<QComboBox *> ("submode")->setCurrentIndex (1);

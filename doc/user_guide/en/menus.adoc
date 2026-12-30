@@ -545,8 +545,10 @@ that complete message counts.
 Each recording is measured on its own, and only its first T/R period is used.
 If the message does not decode even without added noise, usually because the
 *Submode* or *Rx frequency* is wrong, a window asks you to correct the settings.
-*Try again* decodes the same file with them and, if it works, keeps them for the
-remaining files; *Skip this file* goes on to the next one; *Stop* ends the run.
+*Try again* decodes the same file with them and, if it works, keeps the submode,
+Rx frequency and F Tol for the remaining files; an expected message typed in
+this window applies to that file only. *Skip this file* goes on to the next one;
+*Stop* ends the run.
 
 The tool uses most of the processor, so *Start* switches *Monitor* and Tx off,
 and the measurement stops if either is switched on again. They are not switched

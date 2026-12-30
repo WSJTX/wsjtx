@@ -253,10 +253,11 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
   test_form->addRow (tr ("Bandwidth (Hz)"), bandwidth_);
   test_form->addRow (tr ("Trials per step"), trials_ = spin ("trials", 1, 1000));
   step_ = new QDoubleSpinBox;
-  step_->setRange (0.1, 5.);
-  step_->setSingleStep (0.5);
+  step_->setRange (0.1, 2.);      // larger steps give a poor 95% range
+  step_->setSingleStep (0.1);
   step_->setDecimals (1);
   step_->setSuffix (" dB");
+  step_->setObjectName ("step");
   test_form->addRow (tr ("Step"), step_);
   start_db_ = new QDoubleSpinBox;
   start_db_->setObjectName ("start_db");
@@ -346,13 +347,15 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
   connect (sweep_, &DecodeMargin::Sweep::started, this, [this] (DecodeMargin::Result const& r) {
     if (corrected_)
       {
-        // the correction works: show it, and use it for the rest
+        // the correction works: show it, and use it for the rest; a message
+        // typed in the prompt was for that recording alone
+        auto const expect = run_.expect;
         run_ = trial_;
+        run_.expect = expect;
         corrected_ = false;
         submode_->setCurrentIndex (run_.submode);
         rx_->setValue (run_.rx);
         tol_->setValue (run_.tol);
-        expect_->setText (run_.expect);
       }
     results_.push_back (r);
     results_.back ().file = label (r.path);
