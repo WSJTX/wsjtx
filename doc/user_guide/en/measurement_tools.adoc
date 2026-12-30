@@ -309,7 +309,6 @@ each. The dots are the measured steps and the curve is the one fitted to them.
 The dashed lines mark the margins, where the curves cross 50%, listed with
 their 95% ranges above the plot.
 
-.Decoding margins of three Q65-60E recordings
 image::decode-margin.png[align="center",alt="Q65 decoding margin window"]
 
 The first time, the settings are those of the main window; after that the window
