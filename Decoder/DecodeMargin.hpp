@@ -166,6 +166,7 @@ namespace DecodeMargin
     double probed_ {0.};        //!< most noise at which all the short runs decoded
     bool running_ {false};
     bool automatic_ {false};    //!< the QSO state follows the message
+    int found_ {-1};            //!< state that decoded, while another is checked
     bool halved_ {false};       //!< the half steps have been chosen
     std::vector<double> half_;  //!< half steps still to measure
     QVector<QVector<Decode>> decodes_;

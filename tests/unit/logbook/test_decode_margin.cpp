@@ -243,6 +243,15 @@ private Q_SLOTS:
     QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
     QCOMPARE (result.margin, margin);
 
+    // if only the state that found the message decodes it, that one is kept
+    done = false;
+    s.my_call = "ONLY0";
+    sweep.start (s, path);
+    QTRY_VERIFY_WITH_TIMEOUT (done, 60000);
+    QCOMPARE (result.progress, 0);
+    QVERIFY (result.has_margin);
+    s.my_call = defaults ().my_call;
+
     // part of the message is not the message
     done = false;
     s.expect = "K1ABC G3XYZ -2";

@@ -1,7 +1,8 @@
 // A stand-in for wsjt-codec in test_decode_margin. It "decodes" a period when
 // the 1500 Hz tone of the test recording still holds enough of the power and
 // the submode is A. Told that its own call is FAIL it gives up with code 3;
-// told that it is SKIP it says that it skipped a decoding pass.
+// told that it is SKIP it says that it skipped a decoding pass; told that it
+// is ONLY0 it decodes in QSO state 0 alone.
 #include <cmath>
 #include <cstdio>
 
@@ -49,6 +50,7 @@ int main ()
   read (8);                     // the session header
   QByteArray audio;
   QString submode, call;
+  int progress {0};
   for (;;)
     {
       auto const head = read (5);
@@ -63,12 +65,13 @@ int main ()
         {
           submode = message["submode"].toString ();
           call = message["mycall"].toString ();
+          progress = message["qso_progress_state"].toInt ();
           if ("FAIL" == call) return 3;
         }
       if ("flush" != message["t"].toString ()) continue;
       if ("SKIP" == call) std::puts (R"({"t":"pass_skipped","reason":"memory"})");
       // the share left after 4.5 dB of added noise in a 2500 Hz bandwidth
-      if ("A" == submode && tone_share (audio) > 0.1865)
+      if ("A" == submode && ("ONLY0" != call || !progress) && tone_share (audio) > 0.1865)
         std::puts (R"({"t":"decode","snr":-20,"dt":0.1,"freq":1500,"message":"K1ABC G3XYZ -23"})");
       std::puts (R"({"t":"decode_finished"})");
       std::fflush (stdout);

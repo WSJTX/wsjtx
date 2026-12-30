@@ -415,6 +415,7 @@ namespace DecodeMargin
     phase_ = Phase::clean;
     probed_ = 0.;
     halved_ = false;
+    found_ = -1;
     half_.clear ();
     decodes_.clear ();
     running_ = true;
@@ -615,16 +616,22 @@ namespace DecodeMargin
               }
             result_.expect = best->message;
           }
+        bool decoded {false};
         for (auto const& d : clean)
           {
             if (d.message == result_.expect)
               {
-                result_.clean_snr_valid = true;
+                decoded = result_.clean_snr_valid = true;
                 result_.clean_snr = d.snr;
                 break;
               }
           }
-        if (!result_.clean_snr_valid)
+        if (!decoded && found_ >= 0)
+          {
+            // the message needs the state that found it
+            settings_.qso_progress = found_;
+          }
+        else if (!result_.clean_snr_valid)
           {
             // adding noise can't help, so there is nothing to measure
             QStringList found;
@@ -634,7 +641,15 @@ namespace DecodeMargin
             Q_EMIT not_decoded (expected, found);
             return;
           }
-        if (automatic_) settings_.qso_progress = progress_for (result_.expect);
+        if (automatic_ && found_ < 0 && progress_for (result_.expect) != settings_.qso_progress)
+          {
+            // the state the QSO would have been in, if the message still decodes
+            found_ = settings_.qso_progress;
+            settings_.qso_progress = progress_for (result_.expect);
+            decodes_.clear ();
+            next_ = done_ = 0;
+            return launch ();
+          }
         result_.progress = qMax (0, settings_.qso_progress);
         decodes_.clear ();
         next_ = done_ = 0;
