@@ -679,9 +679,19 @@ void DecodeMarginDialog::ask_again (QString const& expected, QStringList const& 
   auto * layout = new QVBoxLayout {prompt};
   auto const what = expected.isEmpty () ? tr ("%1 did not decode, even without added noise.").arg (name)
     : tr ("%1 did not decode \"%2\", even without added noise.").arg (name, expected);
+  auto advice = tr ("Check the submode and Rx frequency.");
+  auto const recorder = trial_.my_call.trimmed ().toUpper ();
+  auto const sender = trial_.dx_call.trimmed ().toUpper ();
+  if (!recorder.isEmpty () && !sender.isEmpty ())
+    {
+      // a wrong call can stop a weak message decoding, and can't be changed here
+      advice += '\n' + tr ("The decoder was told that %1 recorded this and that %2 was being received.\n"
+                           "If that is wrong, press Stop, correct the stations (or use Swap stations)\n"
+                           "and start again.").arg (recorder, sender);
+    }
   auto * text = new QLabel {what + '\n' + (found.isEmpty () ? QString {}
                               : tr ("It did decode: %1").arg (found.join (", ")) + '\n')
-                            + tr ("Check the submode and Rx frequency.")};
+                            + advice};
   text->setTextFormat (Qt::PlainText);
   layout->addWidget (text);
 

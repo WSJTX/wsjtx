@@ -62,7 +62,6 @@ protected:
 private:
   std::vector<std::pair<char const *, QLineEdit *>> station_fields () const;
   QString label (QString const& path) const;   //!< the name, with its folder if two are alike
-  void label_results (DecodeMargin::Result&) const;
   void limit_submodes ();
   void read_settings ();
   void write_settings ();

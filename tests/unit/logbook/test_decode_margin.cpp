@@ -10,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
 #include <QPushButton>
@@ -420,6 +421,9 @@ private Q_SLOTS:
     dialog.start ();
     QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
     QVERIFY (dialog.running ());
+    QStringList shown;
+    for (auto const * l : prompt ()->findChildren<QLabel *> ()) shown << l->text ();
+    QVERIFY (shown.join ('\n').contains ("that K1ABC recorded this and that G3XYZ was being received"));
     prompt ()->findChild<QPushButton *> ("skip")->click ();
     QVERIFY (gone ());
     QCOMPARE (files->topLevelItem (0)->text (1), QString {"not decoded"});

@@ -334,7 +334,8 @@ than one step falls between all the trials decoding and none, the tool
 automatically adds steps half as far apart there, so that the 95% range can be
 relied on. If every step is still all or nothing, it goes on halving until the
 two either side of 50% are no more than 0.4 dB apart, and then gives the margin
-with no range. The settings cannot be changed during a run.
+with no range. When the range matters, use a *Step* of 1 dB or less. The
+settings cannot be changed during a run.
 
 *Last message sent* tells the decoder how far the QSO had got, which changes
 what it assumes and so, sometimes, the margin. Left on *Automatic* it is worked
@@ -383,6 +384,11 @@ If the message does not decode even without added noise, usually because the
 Rx frequency and F Tol for the remaining files; an expected message typed in
 this window applies to that file only. *Skip this file* goes on to the next one;
 *Stop* ends the run.
+
+A wrong call in *Recorded by* or *Station received* can also stop a weak message
+decoding. The window shows the two calls given to the decoder. They cannot be
+changed there: if they are wrong, press *Stop*, correct them or press *Swap
+stations*, and start again.
 
 If the message was sent by a station other than *Station received*, a window
 says so before any noise is added, because the decoder would be expecting the
