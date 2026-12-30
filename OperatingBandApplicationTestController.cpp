@@ -623,12 +623,13 @@ void OperatingBandApplicationTestController::finishTransverterStartup ()
         return line.toULongLong ();
       };
       auto const command_before = radio_frequency ();
+      StationList const stations_before {window_->m_config.bands (), window_->m_config.stations ()->station_list ()};
       window_->m_config.stations ()->station_list (
         {{QStringLiteral ("3cm"), transverter_offset + 100000, {}}});
       // Control: without the reapply this scenario must fail, or it proves nothing.
       bool sent {false};
       if (!qEnvironmentVariableIsSet ("WSJT_OPERATING_BAND_OFFSET_NO_REAPPLY"))
-        sent = window_->reapplyDialAfterStationOffsetChange (dial, transverter_offset);
+        sent = window_->reapplyDialAfterStationOffsetChange (stations_before);
       std::cerr << "Reapply sent=" << sent << " online=" << window_->m_config.is_transceiver_online () << " mode=" << window_->m_mode.toStdString () << "\n";
       QEventLoop wait;
       QTimer poll;
@@ -680,15 +681,22 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
   auto const good = config.stations ()->offset (dial);
   auto const bad = good + 60000000;
   auto const setOffset = [&] (Radio::FrequencyDelta offset) {
-    auto const before = config.stations ()->offset (dial);
+    StationList const before {config.bands (), config.stations ()->station_list ()};
     config.stations ()->station_list ({{QStringLiteral ("3cm"), offset, {}}});
-    return window_->reapplyDialAfterStationOffsetChange (dial, before);
+    return window_->reapplyDialAfterStationOffsetChange (before);
   };
-  auto const ask = [] (char const * question) {
-    QTcpSocket socket;
-    socket.connectToHost (QHostAddress::LocalHost, qEnvironmentVariable ("WSJT_OPERATING_BAND_RIGCTL").section (':', 1).toUShort ());
-    if (!socket.waitForConnected (1000)) return QByteArray {};
-    socket.write (offsetSplitRig () ? QByteArray {question}.trimmed () + " VFOA\n" : QByteArray {question});
+  // One connection for all questions: opening one per question can stall the simulated radio.
+  QTcpSocket socket;
+  auto const ask = [&socket] (QByteArray question) {
+    if (socket.state () != QAbstractSocket::ConnectedState)
+      {
+        socket.abort ();
+        socket.connectToHost (QHostAddress::LocalHost, qEnvironmentVariable ("WSJT_OPERATING_BAND_RIGCTL").section (':', 1).toUShort ());
+        if (!socket.waitForConnected (1000)) return QByteArray {};
+      }
+    socket.readAll ();
+    if (offsetSplitRig ()) question.insert (1, " VFOA");
+    socket.write (question);
     return socket.waitForReadyRead (2000) ? socket.readLine ().trimmed () : QByteArray {};
   };
   auto const radioFor = [&] (Radio::FrequencyDelta offset) {return QByteArray::number (static_cast<qulonglong> (dial + offset));};
@@ -748,13 +756,29 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
       }, "The corrected frequency was not refused.")) return false;
   window_->m_operatingFrequency.setDesiredCorrection (0, 0);
   if (!require (window_->statusBar ()->currentMessage ().isEmpty (), "A new correction was reported again.")) return false;
-  // A dial step is tried, and refused, rather than left waiting behind the retries.
+  // A dial step is tried, and refused, rather than left waiting behind the retries: at once between
+  // two retries, otherwise when the one on its way is refused.
+  auto const stepRefused = [&] {
+    if (!waitUntil ([&] {return window_->statusBar ()->currentMessage ().contains (Radio::frequency_MHz_string (dial + 1000, 6));},
+                    "The dial step was not tried.")) return false;
+    if (!waitUntil ([&] {return window_->m_operatingFrequency.rx () == dial && config.refused_rx_frequency () == dial + bad;},
+                    "The dial did not go back after a refused step.")) return false;
+    window_->statusBar ()->clearMessage ();
+    return true;
+  };
+  if (!waitUntil ([&] {return !window_->m_operatingFrequency.snapshot ().pendingRx;}, "The retry stayed pending.")) return false;
   window_->stepDial (1000, MainWindow::FrequencyChangeIntent::NominalRequest);
-  if (!waitUntil ([&] {return window_->statusBar ()->currentMessage ().contains (Radio::frequency_MHz_string (dial + 1000, 6));},
-                  "The dial step was not tried.")) return false;
-  if (!waitUntil ([&] {return window_->m_operatingFrequency.rx () == dial && config.refused_rx_frequency () == dial + bad;},
-                  "The dial did not go back after a refused step.")) return false;
-  window_->statusBar ()->clearMessage ();
+  if (!require (window_->m_operatingFrequency.rx () == dial + 1000, "The dial step waited for a retry.")) return false;
+  if (!stepRefused ()) return false;
+  bool stepped {false};
+  auto const step = connect (&config, &Configuration::frequency_result, this, [&] (RigFrequency::Result const& result) {
+    if (stepped || result.outcome != RigFrequency::Outcome::Pending || result.request.path != RigFrequency::Path::Rx) return;
+    stepped = true;
+    window_->stepDial (1000, MainWindow::FrequencyChangeIntent::NominalRequest);
+  });
+  bool const tried = waitUntil ([&] {return stepped;}, "The request was not retried.") && stepRefused ();
+  disconnect (step);
+  if (!tried) return false;
 
   // Corrected at the worst moment: while a retry is on its way, so that it cannot be sent yet.
   bool corrected {false};
@@ -771,6 +795,22 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
   if (!require (!window_->m_auto && window_->m_operatingFrequency.rx () == dial
                 && !window_->statusBar ()->currentMessage ().contains ("Tx is held"),
                 "Enable Tx came back by itself, the dial moved or the good frequency was reported as refused.")) return false;
+
+  // The radio is tuned while Settings is open, before the offset is changed there.
+  scenario_ = "station offset after the radio was tuned";
+  auto const tuned = dial + 1000;
+  StationList const before {config.bands (), config.stations ()->station_list ()};
+  ask ("F " + QByteArray::number (static_cast<qulonglong> (tuned + good)) + '\n');
+  if (!waitUntil ([&] {return window_->m_operatingFrequency.rx () == tuned;}, "The dial did not follow the radio.")) return false;
+  config.stations ()->station_list ({{QStringLiteral ("3cm"), good + 50000, {}}});
+  if (!require (window_->reapplyDialAfterStationOffsetChange (before) && config.tx_start_held (),
+                "The new offset was not sent or Tx not held.")) return false;
+  if (!waitUntil ([&] {return released () && ask ("f\n") == radioFor (good + 51000);},
+                  "The radio did not follow the new offset on the tuned dial.")) return false;
+  if (!require (window_->requestBandChange (dial, MainWindow::FrequencyRequestOrigin::User), "The dial was not changed back.")) return false;
+  if (!waitUntil ([&] {return released () && ask ("f\n") == radioFor (good + 50000);}, "The radio did not come back.")) return false;
+  setOffset (good);
+  if (!waitUntil ([&] {return released () && ask ("f\n") == radioFor (good);}, "The offset was not put back.")) return false;
   if (!keysOn (good)) return false;
 
   // Without Monitor the radio is left alone, and not keyed, until the operator asks for it.
@@ -825,9 +865,16 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
 
   // After a refused band the dial goes back, which ends the hold.
   scenario_ = "refused band";
+  // The refusal is over as soon as the dial is back, so it is listened for.
+  bool band_refused {false};
+  auto const refusal = connect (&config, &Configuration::frequency_result, this, [&] {
+    if (config.refused_rx_frequency () == 432065000) band_refused = true;
+  });
   if (!require (window_->requestBandChange (432065000, MainWindow::FrequencyRequestOrigin::User),
                 "The band change was not requested.")) return false;
-  if (!waitUntil ([&] {return config.refused_rx_frequency () == 432065000;}, "The refusal was not noticed.")) return false;
+  bool const noticed = waitUntil ([&] {return band_refused;}, "The refusal was not noticed.");
+  disconnect (refusal);
+  if (!noticed) return false;
   if (!waitUntil ([&] {return !config.refused_rx_frequency ();}, "Tx stayed held after the dial went back.")) return false;
   if (!require (window_->m_operatingFrequency.rx () == dial && config.radio_mode_ready ()
                 && !window_->statusBar ()->currentMessage ().contains ("Tx is held"),

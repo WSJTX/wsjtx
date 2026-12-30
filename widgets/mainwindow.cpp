@@ -4144,12 +4144,11 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
   auto const previous_hamlib_rx = m_config.hamlib_audio_rx ();
   auto const previous_hamlib_tx = m_config.hamlib_audio_tx ();
   // The radio's frequency for this dial depends on the station (transverter) offset.
-  auto const dial_before_settings = m_operatingFrequency.rx ();
-  auto const station_offset_before = dial_before_settings
-    ? m_config.stations ()->offset (dial_before_settings) : 0;
+  // The dial can still follow the radio while Settings is open.
+  StationList const stations_before {m_config.bands (), m_config.stations ()->station_list ()};
   if (QDialog::Accepted == m_config.exec ()) {
     // Before anything below can open a message box, during which a transmission could start.
-    if (stationOffsetChanged (dial_before_settings, station_offset_before))
+    if (stationOffsetChanged (stations_before))
       m_config.hold_tx_for_station_offset ();
     resetReceiveContext ("settings changed");
     updateJttySentExchange ();  // the contest exchange may have changed
@@ -4322,7 +4321,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     ui->labDXped->setVisible(SpecOp::NONE != m_specOp);
     set_mode(m_mode, ModeEntry::RetunePolicy::Preserve);
     // Preserve keeps the dial, so nothing above sent it again.
-    reapplyDialAfterStationOffsetChange (dial_before_settings, station_offset_before);
+    reapplyDialAfterStationOffsetChange (stations_before);
 
     // ensure a balanced layout
     qreal pointSize = m_config.text_font().pointSizeF();
@@ -16707,17 +16706,15 @@ bool MainWindow::tryRequestNominalFrequencyChange (Frequency frequency,
   return true;
 }
 
-bool MainWindow::stationOffsetChanged (Radio::Frequency dial_before,
-                                       Radio::FrequencyDelta offset_before) const
+bool MainWindow::stationOffsetChanged (StationList const& stations_before) const
 {
-  return dial_before && dial_before == m_operatingFrequency.rx ()
-    && m_config.stations ()->offset (dial_before) != offset_before;
+  auto const dial = m_operatingFrequency.rx ();
+  return dial && m_config.stations ()->offset (dial) != stations_before.offset (dial);
 }
 
-bool MainWindow::reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,
-                                                      Radio::FrequencyDelta offset_before)
+bool MainWindow::reapplyDialAfterStationOffsetChange (StationList const& stations_before)
 {
-  if (!stationOffsetChanged (dial_before, offset_before)) return false;
+  if (!stationOffsetChanged (stations_before)) return false;
   m_config.hold_tx_for_station_offset ();
   auto const sent = resendHeldDial ();
   updateRadioModeStatus ();

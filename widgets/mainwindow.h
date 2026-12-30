@@ -38,6 +38,7 @@
 #include <memory>
 #include <optional>
 
+class StationList;
 class QHBoxLayout;
 class WaitFeaturesApplicationTestController;
 namespace DecoderIpc {class Session;}
@@ -2245,11 +2246,10 @@ private:
   bool reapplyCurrentRigFrequencyCorrection ();
   // Sends the dial again if Tx is held for it and no such request is on its way.
   bool resendHeldDial (bool transmitting_requested = false);
-  // After Settings: if the station (transverter) offset for the unchanged dial
-  // changed, the radio still has the old mapping, so send the dial again.
-  bool stationOffsetChanged (Radio::Frequency dial_before, Radio::FrequencyDelta offset_before) const;
-  bool reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,
-                                            Radio::FrequencyDelta offset_before);
+  // After Settings: if the station (transverter) offset for the dial changed, the radio still has
+  // the old mapping, so send the dial again.
+  bool stationOffsetChanged (StationList const& stations_before) const;
+  bool reapplyDialAfterStationOffsetChange (StationList const& stations_before);
   void restoreOperatingBandSelection ();
   void WSPR_history(Frequency dialFreq, int ndecodes);
   QString beacon_start_time (int n = 0);
