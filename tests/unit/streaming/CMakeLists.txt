@@ -34,6 +34,7 @@ endif ()
 set_tests_properties (test_streaming_consumers PROPERTIES
   LABELS "streaming;runtime"
   TIMEOUT 360
+  COST 45
   FIXTURES_REQUIRED "${streaming_consumer_fixtures}"
   ENVIRONMENT "${streaming_consumers_environment}"
 )
@@ -83,6 +84,7 @@ set_tests_properties (test_streaming_configure_ranges PROPERTIES
   LABELS "streaming;runtime"
   ENVIRONMENT "${streaming_range_environment}"
   FIXTURES_REQUIRED "${streaming_consumer_fixtures}"
+  COST 45
   TIMEOUT ${streaming_range_timeout})
 
 # A producer's writes while a multithreaded decode runs.
@@ -102,6 +104,7 @@ set_tests_properties (test_streaming_reads_while_decoding PROPERTIES
   ENVIRONMENT "${streaming_read_environment}"
   FIXTURES_REQUIRED "${streaming_consumer_fixtures}"
   PROCESSORS 2
+  COST 50
   TIMEOUT ${streaming_read_timeout})
 
 find_package (Threads REQUIRED)
@@ -255,9 +258,11 @@ if (EXISTS "${CMAKE_SOURCE_DIR}/samples/FT8/210703_133430.wav"
       ENVIRONMENT "${streaming_backlog_environment}"
       FIXTURES_REQUIRED ft8_engine_wav
       TIMEOUT ${streaming_backlog_timeout})
-    # The multithreaded decoder runs two threads.
+    # The multithreaded decoder runs two threads; give it higher COST so
+    # 3-worker CTest runs pair it with single-slot tests from the start instead
+    # of serializing PROCESSORS 2 tests after single-slot work drains.
     if (row MATCHES "^mtd")
-      set_tests_properties (test_streaming_backlog_${row} PROPERTIES PROCESSORS 2)
+      set_tests_properties (test_streaming_backlog_${row} PROPERTIES PROCESSORS 2 COST 80)
     endif ()
   endforeach ()
 endif ()
@@ -690,6 +695,9 @@ function (wsjt_add_decode_thread_test name function)
   endif ()
   if (row_PROCESSORS)
     set_tests_properties (test_streaming_decode_thread_${name} PROPERTIES PROCESSORS ${row_PROCESSORS})
+    if (NOT row_SERIAL)
+      set_tests_properties (test_streaming_decode_thread_${name} PROPERTIES COST 60)
+    endif ()
   endif ()
   # A row with a longer budget raises QtTest's limit with ctest's.
   if (row_TIMEOUT)
@@ -871,7 +879,7 @@ if (NOT WSJT_ENABLE_TSAN AND NOT WSJT_ENABLE_ASAN_UBSAN)
         FIXTURES_REQUIRED ft8_engine_wav
         TIMEOUT ${streaming_backlog_timeout})
       if (row MATCHES "^mtd")
-        set_tests_properties (test_streaming_decode_thread_inline_${row} PROPERTIES PROCESSORS 2)
+        set_tests_properties (test_streaming_decode_thread_inline_${row} PROPERTIES PROCESSORS 2 COST 60)
       endif ()
     endif ()
   endforeach ()
@@ -979,6 +987,9 @@ function (wsjt_add_spectrum_test name function)
   endif ()
   if (row_PROCESSORS)
     set_tests_properties (test_streaming_spectrum_${name} PROPERTIES PROCESSORS ${row_PROCESSORS})
+    if (NOT row_SERIAL)
+      set_tests_properties (test_streaming_spectrum_${name} PROPERTIES COST 50)
+    endif ()
   endif ()
 endfunction ()
 # Source archives omit samples/: the rows need every recording they read.
@@ -1416,7 +1427,7 @@ if (WSJT_BUILD_UTILS)
     wsjt_add_side_test (fox_${name} "foxCallersClearRoundTrip:${row}" side_sim_wavs)
   endforeach ()
   if (TEST test_streaming_side_equal_jt9_fox_mtd)
-    set_tests_properties (test_streaming_side_equal_jt9_fox_mtd PROPERTIES PROCESSORS 2)
+    set_tests_properties (test_streaming_side_equal_jt9_fox_mtd PROPERTIES PROCESSORS 2 COST 50)
   endif ()
 endif ()
 

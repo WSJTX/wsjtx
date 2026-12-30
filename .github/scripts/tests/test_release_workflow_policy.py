@@ -113,8 +113,27 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         self.assertNotIn("QT_ARTIFACT_SUFFIX", build)
         for name in ("Upload individual binaries", "Upload release tarballs"):
             with self.subTest(step=name):
-                self.assertNotIn("if:", step(build, name))
+                body = step(build, name)
+                self.assertIn("if: ${{ !inputs.build_only }}", body)
+                self.assertNotIn("qt_major", body)
         self.assertIn("if: inputs.signing_mode == 'distribution'", job(build, "sign_distribution"))
+
+    def test_macos_ccache_warmers_use_build_only_and_release_callers_never_do(self):
+        warm = (ROOT / ".github/workflows/warm-dependency-caches.yml").read_text()
+        for name, output in (("warm-macos-arm64-ccache", "macos_arm64"),
+                             ("warm-macos-x86_64-ccache", "macos_x86_64")):
+            with self.subTest(job=name):
+                body = job(warm, name)
+                self.assertIn(
+                    f"if: github.ref == 'refs/heads/develop' && needs.detect.outputs.{output} == 'true'",
+                    body,
+                )
+                self.assertIn("save_ccache: true", body)
+                self.assertIn("build_only: true", body)
+        for filename in ("ci.yml", "release.yml", "public-release.yml", "build-selected-artifacts.yml"):
+            with self.subTest(workflow=filename):
+                text = (ROOT / ".github/workflows" / filename).read_text()
+                self.assertNotIn("build_only", text)
 
     def test_intel_cache_jobs_outputs_and_summary_are_connected(self):
         warm = (ROOT / ".github/workflows/warm-dependency-caches.yml").read_text()
@@ -124,8 +143,9 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         compiler = job(warm, "warm-macos-x86_64-ccache")
         self.assertIn("needs: detect", deps)
         self.assertIn("needs: [detect, warm-macos-x86_64-deps]", compiler)
+        self.assertIn("if: needs.detect.outputs.macos_x86_64 == 'true'", deps)
+        self.assertIn("if: github.ref == 'refs/heads/develop' && needs.detect.outputs.macos_x86_64 == 'true'", compiler)
         for body in (deps, compiler):
-            self.assertIn("if: needs.detect.outputs.macos_x86_64 == 'true'", body)
             self.assertIn("arch: x86_64", body)
             self.assertIn("runner: macos-15-intel", body)
             self.assertIn('deployment_target: "14.4"', body)

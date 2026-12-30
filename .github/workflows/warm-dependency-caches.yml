@@ -641,7 +641,7 @@ jobs:
       group: warm-macos-arm64-ccache-${{ github.ref }}
       cancel-in-progress: false
     needs: [detect, warm-macos-arm64-deps]
-    if: needs.detect.outputs.macos_arm64 == 'true'
+    if: github.ref == 'refs/heads/develop' && needs.detect.outputs.macos_arm64 == 'true'
     uses: ./.github/workflows/build-macos.yml
     with:
       version: ${{ needs.detect.outputs.version }}
@@ -651,6 +651,7 @@ jobs:
       deployment_target: "14.4"
       qt_major: "6"
       save_ccache: true
+      build_only: true
       artifact_retention_days: 1
 
   warm-macos-x86_64-ccache:
@@ -658,7 +659,7 @@ jobs:
       group: warm-macos-x86_64-ccache-${{ github.ref }}
       cancel-in-progress: false
     needs: [detect, warm-macos-x86_64-deps]
-    if: needs.detect.outputs.macos_x86_64 == 'true'
+    if: github.ref == 'refs/heads/develop' && needs.detect.outputs.macos_x86_64 == 'true'
     uses: ./.github/workflows/build-macos.yml
     with:
       version: ${{ needs.detect.outputs.version }}
@@ -668,6 +669,7 @@ jobs:
       deployment_target: "14.4"
       qt_major: "6"
       save_ccache: true
+      build_only: true
       artifact_retention_days: 1
 
   # Keeps the newest develop entry per Linux ccache configuration. Pruning is

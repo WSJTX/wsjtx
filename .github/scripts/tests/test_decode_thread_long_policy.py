@@ -43,7 +43,7 @@ class DecodeThreadLongPolicyTests(unittest.TestCase):
     def test_macos_intel_always_and_both_macos_in_release_builds(self):
         self.assertOneCtest(".github/workflows/build-macos.yml",
                             '        run: >-\n'
-                            '          ctest --parallel 3\n'
+                            "          ctest --parallel ${{ inputs.arch == 'x86_64' && '4' || '3' }}\n"
                             "          ${{ (inputs.arch == 'x86_64' || " + RELEASE + ')' + EXCLUDE + '\n'
                             '          ' + OUTPUTS + '\n')
 

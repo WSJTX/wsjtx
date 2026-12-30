@@ -47,6 +47,11 @@ on:
         required: false
         type: boolean
         default: false
+      build_only:
+        description: "Compile targets and warm ccache without running CTest or packaging"
+        required: false
+        type: boolean
+        default: false
       artifact_retention_days:
         description: "Days to keep the package and binary artifacts; 0 keeps the repository default"
         required: false
@@ -139,6 +144,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_only:
+        description: "Compile targets and warm ccache without running CTest or packaging"
+        required: false
+        type: boolean
+        default: false
       artifact_retention_days:
         description: "Days to keep the package and binary artifacts; 0 keeps the repository default"
         required: false
@@ -241,6 +251,32 @@ jobs:
               ;;
           esac
 
+      - name: Validate build mode
+        env:
+          BUILD_ONLY: ${{ inputs.build_only }}
+          REF: ${{ github.ref }}
+        run: |
+          case "$BUILD_ONLY" in
+            false) ;;
+            true)
+              if [ "$SIGNING_MODE" != validation ]; then
+                echo "::error::build_only is valid only with signing_mode=validation"
+                exit 1
+              fi
+              case "$REF" in
+                refs/tags/*|refs/heads/release/*)
+                  echo "::error::build_only is not allowed on release refs or tags: ${REF}"
+                  exit 1
+                  ;;
+              esac
+              echo "macOS build mode: build-only (skipping CTest and packaging after ccache save)"
+              ;;
+            *)
+              echo "::error::build_only must be true or false, got: ${BUILD_ONLY}"
+              exit 1
+              ;;
+          esac
+
       - name: Set Homebrew prefix
         run: echo "HOMEBREW_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
 
@@ -337,16 +373,6 @@ jobs:
           awk '$0 == "controlled_macos=1" { found=1 } END { exit !found }' \
             qt-prefix/qt6-recipe-inputs.txt
           test -s qt-prefix/qt6-controlled-runtime-audit.json
-          .github/scripts/verify-macos-artifacts.sh \
-            --target "$DEPLOYMENT_TARGET" --arch "$ARCH" \
-            --allow-prefix "${GITHUB_WORKSPACE}/qt-prefix" "${GITHUB_WORKSPACE}/qt-prefix"
-
-      - name: Save Qt cache
-        if: ${{ !inputs.cold_build && steps.qt-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
-        with:
-          path: qt-prefix
-          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
 
       - name: Verify Qt prefix
         run: |
@@ -355,6 +381,13 @@ jobs:
             --arch "${{ inputs.arch }}" \
             --allow-prefix "${GITHUB_WORKSPACE}/qt-prefix" \
             "${GITHUB_WORKSPACE}/qt-prefix"
+
+      - name: Save Qt cache
+        if: ${{ !inputs.cold_build && steps.qt-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: qt-prefix
+          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
 
       - name: Install controlled ARM gfortran
         id: controlled-arm-fc
@@ -636,7 +669,7 @@ jobs:
         run: |
           qt_install_args=()
           if [ "$QT_MAJOR" = 6 ]; then
-            qt_install_args=(-DWSJTX_QT_RELEASE_METADATA_DIR="$RUNNER_TEMP/qt-release-metadata")
+            qt_install_args=(-G Ninja -DWSJTX_QT_RELEASE_METADATA_DIR="$RUNNER_TEMP/qt-release-metadata")
           fi
           cmake -S . -B wsjtx-build \
             "${qt_install_args[@]}" \
@@ -680,21 +713,23 @@ jobs:
           key: ${{ steps.ccache.outputs.cache-primary-key }}
 
       # Intel and release builds leave out the long decode-thread rows (ci-cd/DEVELOPMENT_WORKFLOW.md, Test Failure Policy).
+      # macos-15-intel provides 4 cores (allowing two PROCESSORS 2 tests to overlap); macos-15 provides 3 cores.
       - name: Run tests
         id: ctest
+        if: ${{ !inputs.build_only }}
         run: >-
-          ctest --parallel 3
+          ctest --parallel ${{ inputs.arch == 'x86_64' && '4' || '3' }}
           ${{ (inputs.arch == 'x86_64' || startsWith(github.ref, 'refs/tags/') || (startsWith(github.ref, 'refs/heads/release/') && github.event_name != 'push')) && '-LE decode-thread-long' || '' }}
           --output-on-failure --output-junit ctest-results.xml
         working-directory: wsjtx-build
 
       - name: Publish test summary
-        if: always() && steps.ctest.conclusion != 'skipped'
+        if: always() && !inputs.build_only && steps.ctest.conclusion != 'skipped'
         working-directory: wsjtx-build
         run: python3 ../.github/scripts/publish-ctest-summary.py "macOS ${{ inputs.arch }}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload test results
-        if: always() && steps.ctest.conclusion != 'skipped'
+        if: always() && !inputs.build_only && steps.ctest.conclusion != 'skipped'
         uses: actions/upload-artifact@v7
         with:
           name: ctest-results-macos-${{ inputs.arch }}
@@ -702,7 +737,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload QtTest reports
-        if: ${{ !cancelled() && steps.ctest.outcome == 'failure' }}
+        if: ${{ !inputs.build_only && !cancelled() && steps.ctest.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
           name: qttest-reports-macos-${{ inputs.arch }}
@@ -711,7 +746,7 @@ jobs:
           retention-days: 7
 
       - name: Upload WSJT-X startup diagnostics
-        if: failure() && steps.ctest.outcome == 'failure'
+        if: ${{ !inputs.build_only && failure() && steps.ctest.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
           name: wsjtx-startup-smoke-macos-${{ inputs.arch }}
@@ -737,6 +772,7 @@ jobs:
 
       - name: Install app bundle and collect CLI assets
         id: collect
+        if: ${{ !inputs.build_only }}
         run: |
           BUILD=wsjtx-build
           STAGE="stage/wsjtx-${VERSION}-${ARCH}"
@@ -786,6 +822,7 @@ jobs:
           echo "assets_dir=${ASSETS}" >> "$GITHUB_OUTPUT"
 
       - name: Verify CMake-installed app resources
+        if: ${{ !inputs.build_only }}
         run: |
           APP="${{ steps.collect.outputs.stage_dir }}/wsjtx.app"
           DATADIR="${APP}/Contents/Resources/wsjtx"
@@ -826,6 +863,7 @@ jobs:
           echo "Verified CMake-installed alert sounds in ${SOUNDDIR}"
 
       - name: Deploy macOS app dependencies
+        if: ${{ !inputs.build_only }}
         run: |
           .github/scripts/deploy-macos-app.sh \
             --app "${{ steps.collect.outputs.stage_dir }}/wsjtx.app" \
@@ -860,6 +898,7 @@ jobs:
           done
 
       - name: Deploy macOS CLI tool dependencies
+        if: ${{ !inputs.build_only }}
         run: |
           .github/scripts/deploy-macos-cli-tools.sh \
             --assets "${{ steps.collect.outputs.assets_dir }}" \
@@ -875,7 +914,7 @@ jobs:
             --homebrew-prefix "${HOMEBREW_PREFIX}"
 
       - name: Verify staged Qt 6 runtime
-        if: inputs.qt_major == '6'
+        if: ${{ !inputs.build_only && inputs.qt_major == '6' }}
         run: |
           APP="${{ steps.collect.outputs.stage_dir }}/wsjtx.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")" = "$DEPLOYMENT_TARGET"
@@ -888,6 +927,7 @@ jobs:
           fi
 
       - name: Verify bundled macOS deployment targets
+        if: ${{ !inputs.build_only }}
         run: |
           STAGE="${{ steps.collect.outputs.stage_dir }}"
           .github/scripts/verify-macos-artifacts.sh \
@@ -896,6 +936,7 @@ jobs:
             "$STAGE"
 
       - name: Ad-hoc sign binaries for build validation
+        if: ${{ !inputs.build_only }}
         run: |
           STAGE="${{ steps.collect.outputs.stage_dir }}"
           ASSETS="${{ steps.collect.outputs.assets_dir }}"
@@ -950,6 +991,7 @@ jobs:
           done
 
       - name: Prepare installer package
+        if: ${{ !inputs.build_only }}
         run: |
           STAGE="${{ steps.collect.outputs.stage_dir }}"
           PKG_ID="org.k1jt.wsjtx.${ARCH}"
@@ -1025,7 +1067,7 @@ jobs:
             "$RUNNER_TEMP/wsjtx-component.pkg"
 
       - name: Build unsigned validation package
-        if: inputs.signing_mode == 'validation'
+        if: ${{ !inputs.build_only && inputs.signing_mode == 'validation' }}
         id: package
         run: |
           PKG_OUT="wsjtx-${VERSION}-${ARCH}-macOS.pkg"
@@ -1037,7 +1079,7 @@ jobs:
           echo "artifact_name=wsjtx-${VERSION}-${ARCH}-macOS-unsigned.pkg" >> "$GITHUB_OUTPUT"
 
       - name: Verify unsigned validation package
-        if: inputs.signing_mode == 'validation'
+        if: ${{ !inputs.build_only && inputs.signing_mode == 'validation' }}
         run: |
           PKG_OUT="${{ steps.package.outputs.path }}"
           CHECK_PAYLOAD="$RUNNER_TEMP/pkg-check"
@@ -1077,7 +1119,7 @@ jobs:
             "$CHECK_PAYLOAD/wsjtx-component.pkg/Payload"
 
       - name: Stage distribution signing input
-        if: inputs.signing_mode == 'distribution'
+        if: ${{ !inputs.build_only && inputs.signing_mode == 'distribution' }}
         run: |
           mkdir -p distribution-signing-input
           cp "${{ runner.temp }}/wsjtx-component.pkg" distribution-signing-input/
@@ -1086,7 +1128,7 @@ jobs:
           cp entitlements.plist distribution-signing-input/
 
       - name: Upload distribution signing input
-        if: inputs.signing_mode == 'distribution'
+        if: ${{ !inputs.build_only && inputs.signing_mode == 'distribution' }}
         uses: actions/upload-artifact@v7
         with:
           name: macos-signing-input-${{ inputs.version }}-${{ inputs.arch }}
@@ -1094,7 +1136,7 @@ jobs:
           retention-days: 1
 
       - name: Write validation signing report
-        if: inputs.signing_mode == 'validation'
+        if: ${{ !inputs.build_only && inputs.signing_mode == 'validation' }}
         run: |
           PKG_OUT="${{ steps.package.outputs.path }}"
           PKG_SIGNATURE=$(pkgutil --check-signature "$PKG_OUT" 2>&1 || true)
@@ -1113,7 +1155,7 @@ jobs:
             > macos-signing-report.json
 
       - name: Upload pkg
-        if: inputs.signing_mode == 'validation'
+        if: ${{ !inputs.build_only && inputs.signing_mode == 'validation' }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.package.outputs.artifact_name }}
@@ -1121,13 +1163,14 @@ jobs:
           retention-days: ${{ inputs.artifact_retention_days }}
 
       - name: Upload signing report
-        if: inputs.signing_mode == 'validation'
+        if: ${{ !inputs.build_only && inputs.signing_mode == 'validation' }}
         uses: actions/upload-artifact@v7
         with:
           name: macos-signing-report-${{ inputs.version }}-${{ inputs.arch }}
           path: macos-signing-report.json
 
       - name: Package individual binaries
+        if: ${{ !inputs.build_only }}
         run: |
           # Architecture-qualified names prevent release-asset collisions.
           ASSETS="${{ steps.collect.outputs.assets_dir }}"
@@ -1151,6 +1194,7 @@ jobs:
           done
 
       - name: Upload individual binaries
+        if: ${{ !inputs.build_only }}
         uses: actions/upload-artifact@v7
         with:
           name: individual-binaries-macos-${{ inputs.arch }}
@@ -1158,6 +1202,7 @@ jobs:
           retention-days: ${{ inputs.artifact_retention_days }}
 
       - name: Package release tarballs
+        if: ${{ !inputs.build_only }}
         run: |
           qt_notice_args=()
           if [ "$QT_MAJOR" = 6 ]; then
@@ -1173,6 +1218,7 @@ jobs:
             --out release-tarballs
 
       - name: Smoke-test release tarballs
+        if: ${{ !inputs.build_only }}
         timeout-minutes: 5
         run: |
           .github/scripts/smoke-release-tarballs.sh \
@@ -1183,6 +1229,7 @@ jobs:
             --dir release-tarballs
 
       - name: Upload release tarballs
+        if: ${{ !inputs.build_only }}
         uses: ./.github/actions/upload-release-tarballs
         with:
           version: ${{ inputs.version }}
@@ -1194,6 +1241,7 @@ jobs:
       # artifact publication so a detached child cannot reach later secrets.
       - name: Smoke-launch deployed WSJT-X app
         id: deployed_wsjtx_smoke
+        if: ${{ !inputs.build_only }}
         timeout-minutes: 1
         run: |
           if [ "$SIGNING_MODE" = validation ]; then
@@ -1206,7 +1254,7 @@ jobs:
           bash .github/scripts/smoke-macos-release-app.sh "$APP" "$DIAGNOSTICS"
 
       - name: Upload deployed WSJT-X startup diagnostics
-        if: failure() && steps.deployed_wsjtx_smoke.outcome == 'failure'
+        if: ${{ !inputs.build_only && failure() && steps.deployed_wsjtx_smoke.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
           name: wsjtx-deployed-startup-smoke-macos-${{ inputs.arch }}
