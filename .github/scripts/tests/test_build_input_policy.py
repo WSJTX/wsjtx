@@ -423,5 +423,80 @@ class ArtifactRetentionPolicyTests(unittest.TestCase):
                 self.assertNotIn("artifact_retention_days", read(path))
 
 
+class WindowsPackagingPolicyTests(unittest.TestCase):
+    def test_build_packages_defaults_to_true_for_calls_and_dispatches(self):
+        workflow = read(WINDOWS)
+        for trigger in ("workflow_call", "workflow_dispatch"):
+            with self.subTest(trigger=trigger):
+                declared = inputs(workflow, trigger)["build_packages"]
+                self.assertEqual(
+                    (declared["type"], declared["default"], declared["required"]),
+                    ("boolean", "true", "false"),
+                )
+
+    def test_packaging_steps_after_verify_binary_are_gated_and_core_steps_stay_active(self):
+        workflow = read(WINDOWS)
+        all_steps = steps(workflow)
+        names = [fields.get("name", ("",))[0] for _, fields, _ in all_steps]
+        verify_idx = names.index("Verify binary")
+        summary_idx = names.index("Summarize native caches")
+        packaging_steps = all_steps[verify_idx + 1:summary_idx]
+        self.assertGreaterEqual(len(packaging_steps), 10)
+
+        for _, fields, _ in packaging_steps:
+            name = fields.get("name", ("",))[0]
+            condition = fields.get("if", ("",))[0].strip()
+            if condition.startswith("${{") and condition.endswith("}}"):
+                condition = condition[3:-2].strip()
+            with self.subTest(step=name):
+                if "diagnostics" in name:
+                    self.assertRegex(
+                        condition,
+                        r"^inputs\.build_packages && failure\(\) && steps\.[a-z0-9_]+\.outcome == 'failure'$",
+                    )
+                else:
+                    self.assertEqual(condition, "inputs.build_packages")
+
+        for required_step in (
+            "Configure build and tests",
+            "Build and test targets",
+            "Save ccache",
+            "Run tests",
+            "Publish test summary",
+            "Upload test results",
+            "Upload QtTest reports",
+            "Verify binary",
+            "Summarize native caches",
+        ):
+            with self.subTest(step=required_step):
+                fields, _ = step(workflow, required_step, job="build")
+                self.assertNotIn("inputs.build_packages", fields.get("if", ("",))[0])
+
+    def test_only_nightly_tests_disables_windows_packaging(self):
+        for path in (
+            ".github/workflows/ci.yml",
+            ".github/workflows/release.yml",
+            ".github/workflows/sign-windows-release.yml",
+            ".github/workflows/build-selected-artifacts.yml",
+            ".github/workflows/warm-dependency-caches.yml",
+        ):
+            with self.subTest(path=path):
+                text = read(path)
+                found_windows_caller = False
+                for job_name, (_, lines) in mapping(under(text.splitlines(), "jobs", 0), 2).items():
+                    job_fields = mapping(lines, 4)
+                    if job_fields.get("uses", ("",))[0] == "./.github/workflows/build-windows.yml":
+                        found_windows_caller = True
+                        settings = mapping(under(lines, "with", 4), 6)
+                        if "build_packages" in settings:
+                            self.assertEqual(settings["build_packages"][0], "true", f"{path}:{job_name}")
+                self.assertTrue(found_windows_caller, f"expected a build-windows.yml caller in {path}")
+        nightly = read(".github/workflows/nightly-runtime-tests.yml")
+        windows_lines = mapping(under(nightly.splitlines(), "jobs", 0), 2)["windows"][1]
+        settings = mapping(under(windows_lines, "with", 4), 6)
+        self.assertEqual(settings["build_packages"][0], "false")
+        self.assertEqual(settings["save_ccache"][0], "true")
+
+
 if __name__ == "__main__":
     unittest.main()

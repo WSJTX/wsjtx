@@ -471,7 +471,13 @@ git() {
         write_jobs = {name for name, body in self.warmer_jobs().items() if "actions: write" in body}
         self.assertEqual(
             write_jobs,
-            {"refresh-linux-images", "refresh-tsan-image", "prune-linux-ccache", "prune-msys2-cache"},
+            {
+                "refresh-linux-images",
+                "refresh-tsan-image",
+                "prune-linux-ccache",
+                "prune-msys2-cache",
+                "prune-windows-ccache",
+            },
         )
 
     def test_ci_rerun_only_retries_first_attempts_blocked_on_the_promoted_image(self):

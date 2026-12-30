@@ -121,6 +121,7 @@ jobs:
       image_set: ${{ steps.detect.outputs.image_set }}
       hamlib_branch: ${{ steps.detect.outputs.hamlib_branch }}
       version: ${{ steps.detect.outputs.version }}
+      is_develop: ${{ steps.detect.outputs.is_develop }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -305,6 +306,11 @@ jobs:
             exit 1
           fi
 
+          is_develop=false
+          if [ "${GITHUB_REF:-}" = "refs/heads/develop" ]; then
+            is_develop=true
+          fi
+
           {
             echo "linux_images=$linux_images"
             echo "linux_arm64=$linux_arm64"
@@ -317,6 +323,7 @@ jobs:
             echo "image_set=$image_set"
             echo "hamlib_branch=$HAMLIB_BRANCH"
             echo "version=$VERSION"
+            echo "is_develop=$is_develop"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -600,6 +607,38 @@ jobs:
           --ref refs/heads/develop
           --apply
 
+  # Keep the newest develop entry per Windows ccache configuration and cache version.
+  # Pruning is housekeeping, so its failure must not fail the warmer.
+  prune-windows-ccache:
+    needs:
+      - detect
+      - warm-windows-ccache
+    if: >-
+      always() && !cancelled() &&
+      needs.detect.outputs.is_develop == 'true' &&
+      needs.detect.outputs.windows == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    continue-on-error: true
+    outputs:
+      prune_outcome: ${{ steps.checkout.outcome == 'failure' && 'failure' || steps.prune.outcome }}
+    steps:
+      - id: checkout
+        uses: actions/checkout@v7
+      - id: prune
+        name: Prune superseded Windows ccache entries
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          python3 .github/scripts/prune_windows_ccache.py
+          --repository ${{ github.repository }}
+          --ref refs/heads/develop
+          --apply
+
   warm-macos-arm64-deps:
     concurrency:
       group: warm-macos-arm64-deps-${{ github.ref }}
@@ -717,6 +756,7 @@ jobs:
       - warm-windows-x86_64-deps
       - warm-windows-ccache
       - prune-msys2-cache
+      - prune-windows-ccache
       - warm-macos-arm64-deps
       - warm-macos-x86_64-deps
       - warm-macos-arm64-ccache
@@ -738,7 +778,7 @@ jobs:
           print("| --- | --- |")
           for name, job in json.loads(os.environ["JOBS"]).items():
               result = job["result"]
-              if name == "prune-msys2-cache":
+              if name in ("prune-msys2-cache", "prune-windows-ccache"):
                   result = job.get("outputs", {}).get("prune_outcome") or result
               print(f"| {name} | {result} |")
           print("\nSkipped jobs did not validate their caches. See each job's cache summary for restore and build details.")

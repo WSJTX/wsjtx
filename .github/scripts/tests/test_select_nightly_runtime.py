@@ -240,9 +240,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('  schedule:\n    - cron: "17 6 * * *"\n  workflow_dispatch:\n', WORKFLOW)
         self.assertIn("concurrency:\n  group: nightly-runtime-tests\n  cancel-in-progress: false\n", WORKFLOW)
 
-    def test_reads_only_except_the_failure_report(self):
+    def test_reads_only_except_cache_pruning_and_failure_report(self):
         self.assertIn("permissions:\n  contents: read\n  packages: read\n  actions: read\n", WORKFLOW)
-        self.assertEqual(re.findall(r"^ *[a-z-]+: write$", WORKFLOW, re.MULTILINE), ["      issues: write"])
+        self.assertEqual(
+            re.findall(r"^ *[a-z-]+: write$", WORKFLOW, re.MULTILINE),
+            ["      actions: write", "      issues: write"],
+        )
+        self.assertIn("    permissions:\n      actions: write\n      contents: read\n", job(WORKFLOW, "prune-windows-caches"))
         self.assertIn("    permissions:\n      issues: write\n", job(WORKFLOW, "report-failure"))
 
     def test_runs_only_in_the_project_repository(self):
@@ -289,15 +293,41 @@ class WorkflowTests(unittest.TestCase):
         for line in (
             "version: ${{ needs.prepare.outputs.version }}",
             'hamlib_branch: "4.7.2"',
+            "build_packages: false",
+            "save_ccache: true",
             "artifact_retention_days: 1",
         ):
             with self.subTest(line=line):
                 self.assertIn(f"\n      {line}\n", windows)
-        # The nightly saves no compiler cache (build-windows.yml still refreshes its dependency caches on a
-        # miss outside pull requests) and selects no tests: Windows runs every test.
-        for absent in ("save_ccache", "recache", "cold_build", "runtime_tests"):
+        # The nightly skips unused Windows packaging, keeps develop's Windows ccache warm daily,
+        # and selects no tests: Windows runs every test.
+        for absent in ("recache", "cold_build", "runtime_tests"):
             with self.subTest(absent=absent):
                 self.assertNotIn(absent, windows)
+
+    def test_windows_cache_pruning_is_housekeeping_after_windows_on_develop(self):
+        prepare = job(WORKFLOW, "prepare")
+        self.assertIn("      is_develop: ${{ steps.ref.outputs.is_develop }}\n", prepare)
+        self.assertIn('if [ "${GITHUB_REF:-}" = "refs/heads/develop" ]; then', prepare)
+        prune = job(WORKFLOW, "prune-windows-caches")
+        self.assertIn("    needs: [prepare, windows]\n", prune)
+        self.assertIn("always() && !cancelled() &&", prune)
+        self.assertIn("needs.prepare.outputs.run_tests == 'true' &&", prune)
+        self.assertIn("needs.prepare.outputs.is_develop == 'true'", prune)
+        self.assertIn("    timeout-minutes: 5\n", prune)
+        self.assertIn("    continue-on-error: true\n", prune)
+        self.assertEqual(prune.count("        timeout-minutes: 2\n"), 2)
+        for script in ("prune_windows_ccache.py", "prune_msys2_cache.py"):
+            with self.subTest(script=script):
+                self.assertRegex(
+                    prune,
+                    rf"python3 \.github/scripts/{re.escape(script)}\s+"
+                    r"--repository \$\{\{ github\.repository \}\}\s+"
+                    r"--ref refs/heads/develop\s+"
+                    r"--apply\b",
+                )
+        self.assertIn("if: always() && !cancelled() && steps.checkout.outcome == 'success'", prune)
+        self.assertNotIn("prune-windows-caches", job(WORKFLOW, "report-failure"))
 
     def test_a_failed_scheduled_run_opens_or_updates_one_issue(self):
         report = job(WORKFLOW, "report-failure")
