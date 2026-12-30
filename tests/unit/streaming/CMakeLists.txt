@@ -211,6 +211,7 @@ endif ()
 # drop for the other modes, and no refusal for MSK144.
 add_executable (test_streaming_backlog test_streaming_backlog.cpp
   ${CMAKE_SOURCE_DIR}/Ft8MtdDecodeScheduler.cpp)
+wsjt_enable_qt_automoc (test_streaming_backlog)
 target_include_directories (test_streaming_backlog PRIVATE ${CMAKE_SOURCE_DIR})
 add_dependencies (test_streaming_backlog wsjt-codec test_decoder_engine)
 target_link_libraries (test_streaming_backlog ${WSJT_QT_PACKAGE}::Test)
@@ -916,6 +917,7 @@ if (WIN32)
   set_property (TARGET spectrum_gui_model APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--stack,16777216")
 endif ()
 add_executable (test_streaming_spectrum test_streaming_spectrum.cpp)
+wsjt_enable_qt_automoc (test_streaming_spectrum)
 add_dependencies (test_streaming_spectrum wsjt-codec spectrum_gui_model test_decoder_engine test_decoder_engine_q65
   test_decoder_engine_fst4 test_decoder_engine_jt4)
 target_link_libraries (test_streaming_spectrum ${WSJT_QT_PACKAGE}::Test)

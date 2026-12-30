@@ -8,6 +8,7 @@ if (WSJT_CAPTURE_QTTEST_REPORTS)
   file (MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/qttest-reports")
 endif ()
 
+# Targets with only conditional test registrations must enable AUTOMOC at creation.
 function (wsjt_add_qt_test name executable)
   wsjt_enable_qt_automoc (${executable})
   set (report_options "")
