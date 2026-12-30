@@ -8354,7 +8354,6 @@ void Configuration::impl::mark_rig_offline ()
   dispatched_rx_ = {};
   dispatched_tx_ = {};
   refused_rx_frequency_ = 0;
-  station_offset_hold_ = false;
   mode_awaits_frequency_ = false;
   mode_held_by_deferral_ = false;
   cached_rig_state_.tune (false);

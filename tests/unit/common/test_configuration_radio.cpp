@@ -2601,6 +2601,16 @@ private slots:
     configuration_->transceiver_ptt (false);
     if (split) k.answer (tx);
     QCOMPARE (k.failures, 0);
+
+    // The radio may come back on the frequency of the old offset.
+    d.stations_.station_list ({});
+    configuration_->hold_tx_for_station_offset ();
+    d.mark_rig_offline ();
+    QVERIFY (configuration_->tx_start_held () && !configuration_->radio_mode_ready ());
+    configuration_->transceiver_frequency (14075000, nominal);
+    configuration_->resend_tx_frequency ();
+    for (int i = k.commands.size () - (split ? 2 : 1); i >= 0 && i < k.commands.size (); ++i) k.answer (k.commands.at (i));
+    QVERIFY (!configuration_->tx_start_held ());
     d.stations_.station_list ({});
   }
 

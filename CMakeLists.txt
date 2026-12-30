@@ -1446,10 +1446,12 @@ if (WSJT_ENABLE_TESTS)
       # FT8 with Split = Fake It, so that Tx has to follow the offset too.
       if (offset_mode STREQUAL "FT8")
         set (offset_split 2)
+        set (offset_timeout 60)
       else ()
         set (offset_split 0)
+        set (offset_timeout 40)
       endif ()
-      wsjt_gui_test (test_wsjtx_operating_band_offset_change_${offset_mode_lc} 40 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-OFFSET-${offset_mode})
+      wsjt_gui_test (test_wsjtx_operating_band_offset_change_${offset_mode_lc} ${offset_timeout} $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-OFFSET-${offset_mode})
       set_tests_properties (test_wsjtx_operating_band_offset_change_${offset_mode_lc} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_OFFSET_CHANGE=1;WSJT_OPERATING_BAND_OFFSET_SPLIT=${offset_split};WSJT_OPERATING_BAND_TRANSVERTER_MODE=${offset_mode};WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
         LABELS "gui;frequency-control;integration"

@@ -532,7 +532,8 @@ public:
   Frequency refused_rx_frequency () const;
 
   // The station offset for the dial was changed: transmission is held until the radio has accepted
-  // the receive frequency that the new offset gives.
+  // the receive frequency that the new offset gives. Closing the rig does not end it, because the
+  // radio may come back on the frequency of the old offset.
   void hold_tx_for_station_offset ();
   bool station_offset_hold () const;
 

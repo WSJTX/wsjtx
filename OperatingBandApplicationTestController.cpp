@@ -86,6 +86,13 @@ namespace
   using Frequency = Radio::Frequency;
   using Frequencies = FrequencyList_v2_101;
 
+  // Split = Rig needs rigctld to tell the VFOs apart: without --vfo it answers for VFO A when asked
+  // about VFO B. Its commands then name the VFO.
+  bool offsetSplitRig ()
+  {
+    return qEnvironmentVariableIntValue ("WSJT_OPERATING_BAND_OFFSET_SPLIT") == TransceiverFactory::split_mode_rig;
+  }
+
   // A real Hamlib rigctld serving its dummy radio over the network, so the
   // application sees a non-dummy backend: "Monitor returns to last used
   // frequency" is then the user's choice instead of forced on. The executable
@@ -111,7 +118,9 @@ namespace
         if (!probe.listen (QHostAddress::LocalHost, 0)) return {};
         port = probe.serverPort ();
       }
-      process.start (executable, {"-m", "1", "-T", "127.0.0.1", "-t", QString::number (port)});
+      QStringList arguments {"-m", "1", "-T", "127.0.0.1", "-t", QString::number (port)};
+      if (offsetSplitRig ()) arguments << "--vfo";
+      process.start (executable, arguments);
       if (!process.waitForStarted (5000)) return {};
       for (int i = 0; i < 50; ++i)
         {
@@ -148,7 +157,7 @@ namespace
         command.remove (0, 1);
       if (command != "F" && command != "\\set_freq" && command != "I" && command != "\\set_split_freq")
         return false;
-      return !words.isEmpty () && words.first ().toDouble () > limit_hz;
+      return !words.isEmpty () && words.last ().toDouble () > limit_hz;
     }
 
     // Returns host:port to give the application.
@@ -606,7 +615,7 @@ void OperatingBandApplicationTestController::finishTransverterStartup ()
         QTcpSocket socket;
         socket.connectToHost (QHostAddress::LocalHost, rigctl.section (':', 1).toUShort ());
         if (!socket.waitForConnected (1000)) {std::cerr << "radio query: no connection to [" << rigctl.toStdString () << "]: " << socket.errorString ().toStdString () << "\n"; return 0;}
-        socket.write ("f\n");
+        socket.write (offsetSplitRig () ? "f VFOA\n" : "f\n");
         socket.flush ();
         if (!socket.waitForReadyRead (2000)) {std::cerr << "radio query: no answer\n"; return 0;}
         auto const line = socket.readLine ().trimmed ();
@@ -679,7 +688,7 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
     QTcpSocket socket;
     socket.connectToHost (QHostAddress::LocalHost, qEnvironmentVariable ("WSJT_OPERATING_BAND_RIGCTL").section (':', 1).toUShort ());
     if (!socket.waitForConnected (1000)) return QByteArray {};
-    socket.write (question);
+    socket.write (offsetSplitRig () ? QByteArray {question}.trimmed () + " VFOA\n" : QByteArray {question});
     return socket.waitForReadyRead (2000) ? socket.readLine ().trimmed () : QByteArray {};
   };
   auto const radioFor = [&] (Radio::FrequencyDelta offset) {return QByteArray::number (static_cast<qulonglong> (dial + offset));};
@@ -689,8 +698,7 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
     bool const split = config.split_mode () && window_->m_monitoring; // Monitor off leaves split
     config.transceiver_ptt (true);
     if (!waitUntil ([&] {return ask ("t\n") == "1";}, "The radio was not keyed.")) return false;
-    auto const vfo_b = qEnvironmentVariableIntValue ("WSJT_OPERATING_BAND_OFFSET_SPLIT") == TransceiverFactory::split_mode_rig;
-    auto const on = ask (vfo_b && split ? "i\n" : "f\n");
+    auto const on = ask (offsetSplitRig () && split ? "i\n" : "f\n");
     config.transceiver_ptt (false);
     if (!waitUntil ([&] {return ask ("t\n") == "0" && !window_->m_rigState.ptt () && ask ("f\n") == radioFor (offset);},
                     "The radio did not go back to receive.")) return false;
@@ -732,6 +740,21 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
   if (!require (!tuning && !enabled, "Tune or Enable Tx started while Tx was held.")) return false;
   if (!require (ask ("t\n") == "0", "The radio was keyed.")) return false;
   if (!require (window_->statusBar ()->currentMessage ().isEmpty (), "A retry was reported again.")) return false;
+  // A Doppler correction changes the refused frequency, which is not another refusal to report.
+  window_->m_operatingFrequency.setDesiredCorrection (10, 0);
+  if (!waitUntil ([&] {
+        if (config.refused_rx_frequency () != dial + bad + 10) window_->reapplyCurrentRigFrequencyCorrection ();
+        return config.refused_rx_frequency () == dial + bad + 10;
+      }, "The corrected frequency was not refused.")) return false;
+  window_->m_operatingFrequency.setDesiredCorrection (0, 0);
+  if (!require (window_->statusBar ()->currentMessage ().isEmpty (), "A new correction was reported again.")) return false;
+  // A dial step is tried, and refused, rather than left waiting behind the retries.
+  window_->stepDial (1000, MainWindow::FrequencyChangeIntent::NominalRequest);
+  if (!waitUntil ([&] {return window_->statusBar ()->currentMessage ().contains (Radio::frequency_MHz_string (dial + 1000, 6));},
+                  "The dial step was not tried.")) return false;
+  if (!waitUntil ([&] {return window_->m_operatingFrequency.rx () == dial && config.refused_rx_frequency () == dial + bad;},
+                  "The dial did not go back after a refused step.")) return false;
+  window_->statusBar ()->clearMessage ();
 
   // Corrected at the worst moment: while a retry is on its way, so that it cannot be sent yet.
   bool corrected {false};
@@ -766,9 +789,38 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
   if (!waitUntil ([&] {return config.refused_rx_frequency () == dial + bad;}, "Enable Tx did not send the new offset.")) return false;
   setOffset (good + 50000);
   if (!waitUntil (released, "Without Monitor a corrected offset did not end the hold.")) return false;
+
+  // So does another band, although without Monitor the dial alone is not sent.
+  setOffset (bad);
+  window_->setAutoTxEnabled (true, MainWindow::TxControlOrigin::Local);
+  if (!waitUntil ([&] {return config.refused_rx_frequency () == dial + bad;}, "Enable Tx did not send the refused offset.")) return false;
+  if (!require (window_->requestNominalFrequencyChange (144174000, MainWindow::FrequencyRequestOrigin::User),
+                "The dial was not changed.")) return false;
+  window_->m_guiTimer.start ();
+  if (!waitUntil ([&] {return released () && ask ("f\n") == "144174000";}, "Another band did not end the hold.")) return false;
+  window_->m_guiTimer.stop ();
+  config.stations ()->station_list ({{QStringLiteral ("3cm"), good + 50000, {}}});
+  if (!require (window_->requestBandChange (dial, MainWindow::FrequencyRequestOrigin::User), "The dial was not changed back.")) return false;
+  if (!waitUntil ([&] {return released () && ask ("f\n") == radioFor (good + 50000);}, "The radio did not come back.")) return false;
+
+  // The rig is closed and opened again, and the radio is still on the frequency of the old offset.
+  window_->setMonitorEnabled (false);
+  setOffset (good);
+  config.transceiver_offline ();
+  window_->on_readFreq_clicked ();
+  if (!require (config.tx_start_held (), "Closing the rig ended the hold.")) return false;
+  if (!waitUntil ([&] {return config.is_transceiver_online () && !window_->m_operatingFrequency.recoveryRequired ();}, "The rig did not open again.")) return false;
+  config.transceiver_ptt (true);
+  if (!require (ask ("t\n") == "0" && ask ("f\n") == radioFor (good + 50000), "The radio was keyed or moved after the rig was opened again.")) return false;
+  ui->tuneButton->click ();
+  if (!waitUntil (released, "Tune did not send the new offset after the rig was opened again.")) return false;
+  if (!keysOn (good)) return false;
+  setOffset (good + 50000);
   if (!require (!setOffset (good), "An offset was sent without Monitor.")) return false;
   ui->monitorButton->click ();
+  window_->m_guiTimer.start ();
   if (!waitUntil (released, "Monitor did not send the new offset.")) return false;
+  window_->m_guiTimer.stop ();
   if (!keysOn (good)) return false;
 
   // After a refused band the dial goes back, which ends the hold.

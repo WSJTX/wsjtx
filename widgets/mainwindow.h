@@ -1770,7 +1770,7 @@ private:
   // labels in status bar
   QLabel tx_status_label;
   bool m_radioModeStatusVisible {false};
-  std::pair<quint64, QString> m_refusalShown;  // rig connection and text, so that a retry is not reported again
+  std::pair<quint64, Frequency> m_refusalShown;  // rig connection and dial plus offset, so that a retry or a new Doppler correction is not reported again
   bool m_pendingRigTune {false};
   bool m_tx_inhibited {false};
   QLabel config_label;
@@ -2247,6 +2247,7 @@ private:
   bool resendHeldDial (bool transmitting_requested = false);
   // After Settings: if the station (transverter) offset for the unchanged dial
   // changed, the radio still has the old mapping, so send the dial again.
+  bool stationOffsetChanged (Radio::Frequency dial_before, Radio::FrequencyDelta offset_before) const;
   bool reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,
                                             Radio::FrequencyDelta offset_before);
   void restoreOperatingBandSelection ();

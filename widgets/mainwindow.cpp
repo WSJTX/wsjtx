@@ -1578,6 +1578,14 @@ MainWindow::MainWindow(QDir const& temp_directory,
                    }
                }
              resendHeldDial ();
+             // The refused request is retried until the operator acts, so a dial step does not wait for it.
+             if (result.refused && m_queuedDialStep && !m_operatingFrequency.snapshot ().pendingRx)
+               {
+                 auto const step = *m_queuedDialStep;
+                 m_queuedDialStep.reset ();
+                 if (nominalFrequencyChangeAllowed (FrequencyRequestOrigin::Automatic))
+                   applyDialStep (step.target, step.intent);
+               }
              if (!m_config.refused_rx_frequency ()) m_refusalShown = {};
              // No other dial was requested: the radio stays where it is, which is not where the dial
              // and the station offset say.
@@ -4140,6 +4148,9 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
   auto const station_offset_before = dial_before_settings
     ? m_config.stations ()->offset (dial_before_settings) : 0;
   if (QDialog::Accepted == m_config.exec ()) {
+    // Before anything below can open a message box, during which a transmission could start.
+    if (stationOffsetChanged (dial_before_settings, station_offset_before))
+      m_config.hold_tx_for_station_offset ();
     resetReceiveContext ("settings changed");
     updateJttySentExchange ();  // the contest exchange may have changed
     applyFootswitchSettings ();
@@ -5623,7 +5634,7 @@ void MainWindow::noteUnresolvedRefusal (Frequency dial)
   auto const refused = m_config.refused_rx_frequency ();
   auto message = tr ("Tx is held: the radio does not accept %1 MHz").arg (Radio::frequency_MHz_string (refused, 6));
   if (refused != dial) message += tr (" (%1 MHz on the dial)").arg (Radio::frequency_MHz_string (dial, 6));
-  auto const shown = std::make_pair (m_config.frequency_generation (), message);
+  auto const shown = std::make_pair (m_config.frequency_generation (), dial + m_config.stations ()->offset (dial));
   if (shown == m_refusalShown) return;
   m_refusalShown = shown;
   // What was armed must not start by itself when the radio accepts the frequency later.
@@ -5661,7 +5672,7 @@ void MainWindow::updateRadioModeStatus ()
                         "Correct the station offset in Settings | Frequencies or choose another band; "
                         "transmission is held until the radio accepts the frequency.");
         }
-      else if (m_config.station_offset_hold ())
+      else if (m_config.station_offset_hold () && !m_config.radio_mode_yielded ())
         {
           tx_status_label.setText (tr ("Waiting for the new station offset; Tx is held"));
           details = tr ("The radio is not yet on the frequency that the dial and the new station offset call for. "
@@ -12999,7 +13010,7 @@ void MainWindow::stepDial (FrequencyDelta delta, FrequencyChangeIntent intent)
     ? m_queuedDialStep->target : m_operatingFrequency.rx ();
   auto const target = OperatingFrequency::shiftedDial (base, delta);
   if (!target) return;
-  if (pending)
+  if (pending && (!m_config.refused_rx_frequency () || m_operatingFrequency.snapshot ().pendingRx))
     {
       // CAT accepts one RX request at a time. Fold further steps into its successor.
       m_queuedDialStep = DialStep {pending, *target, intent};
@@ -16696,12 +16707,17 @@ bool MainWindow::tryRequestNominalFrequencyChange (Frequency frequency,
   return true;
 }
 
+bool MainWindow::stationOffsetChanged (Radio::Frequency dial_before,
+                                       Radio::FrequencyDelta offset_before) const
+{
+  return dial_before && dial_before == m_operatingFrequency.rx ()
+    && m_config.stations ()->offset (dial_before) != offset_before;
+}
+
 bool MainWindow::reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,
                                                       Radio::FrequencyDelta offset_before)
 {
-  if (!dial_before || dial_before != m_operatingFrequency.rx ()
-      || m_config.stations ()->offset (dial_before) == offset_before
-      || !m_config.is_transceiver_online ()) return false;
+  if (!stationOffsetChanged (dial_before, offset_before)) return false;
   m_config.hold_tx_for_station_offset ();
   auto const sent = resendHeldDial ();
   updateRadioModeStatus ();
@@ -16712,9 +16728,11 @@ bool MainWindow::reapplyDialAfterStationOffsetChange (Radio::Frequency dial_befo
 // but its dial drives the radio all the same, and a request that is being retried is replaced.
 bool MainWindow::resendHeldDial (bool transmitting_requested)
 {
-  if (!m_config.dial_resend_needed () || !m_config.is_transceiver_online ()
-      || !(transmitting_requested || m_monitoring || m_mode == "Echo" || m_config.replaces_retry ())) return false;
-  if (transmitting_requested && m_config.radio_mode_yielded () && !m_config.prepare_radio_mode ()) return false;
+  bool const other_dial = m_config.refused_rx_frequency () && m_operatingFrequency.outstandingRxOutdated ();
+  if (!(m_config.dial_resend_needed () || other_dial) || m_config.rig_restore_hold ()
+      || !(transmitting_requested ? m_config.transceiver_online () : m_config.is_transceiver_online ())
+      || !(transmitting_requested || m_monitoring || m_mode == "Echo" || other_dial || m_config.replaces_retry ())) return false;
+  if (m_config.radio_mode_yielded () && !(transmitting_requested && m_config.prepare_radio_mode ())) return false;
   m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation ());
   if (!m_operatingFrequency.reapplyRx ([this] (RigFrequency::Request const& request) {
         return dispatchNominalFrequency (request, FrequencyRequestOrigin::Automatic, true);
