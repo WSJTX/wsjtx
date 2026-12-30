@@ -165,6 +165,7 @@ set (UG_IMGS
   images/r3666-config-screen-80.png
   images/r3666-main-ui-80.png
   images/r4148-txmac-ui.png
+  images/radio-network-login.png
   images/RadioTab.png
   images/reporting.png
   images/rig_tuning.png

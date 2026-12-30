@@ -92,9 +92,14 @@ wildcards (*) and exclusions (!).
 external controller can block _WSJT-X_ from transmitting when another
 transmitter is active on the same band.
 
-- *Audio over a network:* _WSJT-X_ can optionally take its receive
-audio from, and send its transmit audio to, a net-audio server,
-instead of a local sound card.
+- *Direct Hamlib network audio:* In builds with Hamlib streaming
+support, _WSJT-X_ can receive and transmit audio directly over the
+network with supported transceivers (including Icom LAN network models,
+*FlexRadio SmartSDR*, and *Elecraft K4 network (experimental)*) instead
+of using a local sound card. The *Radio* tab adds *Network login*
+fields for transceivers that require a username and password, and the
+*Audio* tab adds controls for receive and transmit stream routing and
+*Input attenuation*. See <<RADIO,Radio>> and <<AUDIO,Audio>>.
 
 - *T/R switching from a serial port input* allows a footswitch or
 external controller wired to a serial port to switch the _WSJT-X_
