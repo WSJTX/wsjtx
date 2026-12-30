@@ -1443,9 +1443,15 @@ if (WSJT_ENABLE_TESTS)
     # the radio itself, in FT8 with Monitor on and in Echo with Monitor off.
     foreach (offset_mode FT8 Echo)
       string (TOLOWER ${offset_mode} offset_mode_lc)
+      # FT8 with Split = Fake It, so that Tx has to follow the offset too.
+      if (offset_mode STREQUAL "FT8")
+        set (offset_split 2)
+      else ()
+        set (offset_split 0)
+      endif ()
       wsjt_gui_test (test_wsjtx_operating_band_offset_change_${offset_mode_lc} 40 $<TARGET_FILE:wsjtx> --operating-band-test --rig-name CTEST-OPERATING-BAND-OFFSET-${offset_mode})
       set_tests_properties (test_wsjtx_operating_band_offset_change_${offset_mode_lc} PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_OFFSET_CHANGE=1;WSJT_OPERATING_BAND_TRANSVERTER_MODE=${offset_mode};WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WSJT_OPERATING_BAND_START_TRANSVERTER=1;WSJT_OPERATING_BAND_START_OFF_TABLE=1;WSJT_OPERATING_BAND_OFFSET_CHANGE=1;WSJT_OPERATING_BAND_OFFSET_SPLIT=${offset_split};WSJT_OPERATING_BAND_TRANSVERTER_MODE=${offset_mode};WSJT_RIGCTLD_EXECUTABLE=${WSJT_RIGCTLD_EXECUTABLE}"
         LABELS "gui;frequency-control;integration"
         PROCESSORS 1)
     endforeach ()

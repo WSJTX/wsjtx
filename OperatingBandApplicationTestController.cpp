@@ -420,6 +420,10 @@ QString OperatingBandApplicationTestController::prepareSettings (QSettings * set
               // The application's radio refuses frequencies above 200 MHz; the test asks rigctld directly.
               rigctl = refusingProxy ().start (rigctl.section (':', 1).toUShort ());
               if (rigctl.isEmpty ()) return "Cannot start the refusing proxy.";
+              // PTT by CAT: with VOX nothing could key the radio and the test would prove nothing.
+              settings->setValue ("Configuration/PTTMethod", QVariant::fromValue (TransceiverFactory::PTT_method_CAT));
+              settings->setValue ("Configuration/SplitMode", QVariant::fromValue (
+                TransceiverFactory::SplitMode (qEnvironmentVariableIntValue ("WSJT_OPERATING_BAND_OFFSET_SPLIT"))));
             }
           settings->setValue ("Configuration/Rig", "Hamlib NET rigctl");
           settings->setValue ("Configuration/CATNetworkPort", rigctl);
@@ -678,10 +682,30 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
     socket.write (question);
     return socket.waitForReadyRead (2000) ? socket.readLine ().trimmed () : QByteArray {};
   };
-  auto const radio_before = ask ("f\n");
+  auto const radioFor = [&] (Radio::FrequencyDelta offset) {return QByteArray::number (static_cast<qulonglong> (dial + offset));};
+  auto const released = [&] {return !config.tx_start_held () && config.radio_mode_ready ();};
+  // Keys the radio and asks it where it transmits.
+  auto const keysOn = [&] (Radio::FrequencyDelta offset) {
+    bool const split = config.split_mode () && window_->m_monitoring; // Monitor off leaves split
+    config.transceiver_ptt (true);
+    if (!waitUntil ([&] {return ask ("t\n") == "1";}, "The radio was not keyed.")) return false;
+    auto const vfo_b = qEnvironmentVariableIntValue ("WSJT_OPERATING_BAND_OFFSET_SPLIT") == TransceiverFactory::split_mode_rig;
+    auto const on = ask (vfo_b && split ? "i\n" : "f\n");
+    config.transceiver_ptt (false);
+    if (!waitUntil ([&] {return ask ("t\n") == "0" && !window_->m_rigState.ptt () && ask ("f\n") == radioFor (offset);},
+                    "The radio did not go back to receive.")) return false;
+    auto const tx = split ? window_->m_operatingFrequency.tx () : dial;
+    std::cerr << "Keyed on " << on.toStdString () << ", offset " << offset << "\n";
+    return require (on == QByteArray::number (static_cast<qulonglong> (tx + offset)) && split == (tx != dial),
+                    "The radio transmitted on a frequency from before the offset change.");
+  };
 
   // Stopped so that no period can start between Enable Tx and the refusal.
   window_->m_guiTimer.stop ();
+  // A transmit dial of its own: rigctld answers for VFO A when asked about VFO B, so Hamlib would
+  // take an equal one as already set.
+  ui->TxFreqSpinBox->setValue (700);
+  if (!keysOn (good)) return false;
   if (!require (window_->setAutoTxEnabled (true, MainWindow::TxControlOrigin::Local) && window_->m_auto,
                 "Enable Tx did not switch on.")) return false;
   if (!require (setOffset (bad), "The new offset was not sent.")) return false;
@@ -691,6 +715,8 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
                 && window_->m_operatingFrequency.rx () == dial,
                 "The refusal closed rig control or moved the dial.")) return false;
   if (!require (window_->statusBar ()->currentMessage ().contains ("Tx is held")
+                && window_->statusBar ()->currentMessage ().contains (
+                     Radio::frequency_MHz_string (dial + bad, 6) + " MHz (" + Radio::frequency_MHz_string (dial, 6) + " MHz on the dial)")
                 && window_->tx_status_label.text ().contains ("Tx is held"),
                 "The operator was not told.")) return false;
   if (!require (!window_->m_auto && !ui->autoButton->isChecked (), "Enable Tx stayed on.")) return false;
@@ -707,11 +733,43 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
   if (!require (ask ("t\n") == "0", "The radio was keyed.")) return false;
   if (!require (window_->statusBar ()->currentMessage ().isEmpty (), "A retry was reported again.")) return false;
 
-  if (!require (setOffset (good), "The corrected offset was not sent.")) return false;
-  if (!waitUntil ([&] {return !config.refused_rx_frequency () && config.radio_mode_ready ();},
-                  "Tx stayed held after the offset was corrected.")) return false;
-  if (!require (!window_->m_auto && window_->m_operatingFrequency.rx () == dial && ask ("f\n") == radio_before,
-                "Enable Tx came back by itself, or the dial or the radio moved.")) return false;
+  // Corrected at the worst moment: while a retry is on its way, so that it cannot be sent yet.
+  bool corrected {false};
+  bool sent_at_once {false};
+  auto const in_flight = connect (&config, &Configuration::frequency_result, this, [&] (RigFrequency::Result const& result) {
+    if (corrected || result.outcome != RigFrequency::Outcome::Pending || result.request.path != RigFrequency::Path::Rx) return;
+    corrected = true;
+    sent_at_once = setOffset (good);
+  });
+  bool const recovered = waitUntil ([&] {return corrected && released ();}, "Tx stayed held after the offset was corrected.");
+  disconnect (in_flight);
+  if (!recovered) return false;
+  if (!require (!sent_at_once, "The offset was not corrected during a retry.")) return false;
+  if (!require (!window_->m_auto && window_->m_operatingFrequency.rx () == dial
+                && !window_->statusBar ()->currentMessage ().contains ("Tx is held"),
+                "Enable Tx came back by itself, the dial moved or the good frequency was reported as refused.")) return false;
+  if (!keysOn (good)) return false;
+
+  // Without Monitor the radio is left alone, and not keyed, until the operator asks for it.
+  scenario_ = "station offset without Monitor";
+  ui->monitorButton->click ();
+  if (!require (!window_->m_monitoring && !setOffset (good + 50000), "An offset was sent without Monitor.")) return false;
+  config.transceiver_ptt (true);
+  if (!require (config.tx_start_held () && ask ("t\n") == "0" && ask ("f\n") == radioFor (good),
+                "Tx was not held, or the radio moved.")) return false;
+  ui->tuneButton->click ();
+  if (!require (!window_->m_tune && !ui->tuneButton->isChecked (), "Tune started before the radio had moved.")) return false;
+  if (!waitUntil (released, "Tune did not send the new offset.")) return false;
+  if (!keysOn (good + 50000)) return false;
+  if (!require (!setOffset (bad) && !window_->setAutoTxEnabled (true, MainWindow::TxControlOrigin::Local),
+                "Enable Tx started before the radio had moved.")) return false;
+  if (!waitUntil ([&] {return config.refused_rx_frequency () == dial + bad;}, "Enable Tx did not send the new offset.")) return false;
+  setOffset (good + 50000);
+  if (!waitUntil (released, "Without Monitor a corrected offset did not end the hold.")) return false;
+  if (!require (!setOffset (good), "An offset was sent without Monitor.")) return false;
+  ui->monitorButton->click ();
+  if (!waitUntil (released, "Monitor did not send the new offset.")) return false;
+  if (!keysOn (good)) return false;
 
   // After a refused band the dial goes back, which ends the hold.
   scenario_ = "refused band";
@@ -722,6 +780,18 @@ bool OperatingBandApplicationTestController::refusedStationOffset ()
   if (!require (window_->m_operatingFrequency.rx () == dial && config.radio_mode_ready ()
                 && !window_->statusBar ()->currentMessage ().contains ("Tx is held"),
                 "The dial did not go back, or Tx was reported as held.")) return false;
+
+  // Changed during a transmission: that one goes on, and the radio moves when it ends.
+  scenario_ = "station offset during a transmission";
+  config.transceiver_ptt (true);
+  if (!waitUntil ([&] {return window_->m_rigState.ptt ();}, "The radio was not keyed.")) return false;
+  auto const keyed_on = ask ("f\n");
+  if (!require (!setOffset (good + 50000) && ask ("f\n") == keyed_on, "The radio moved during a transmission.")) return false;
+  config.transceiver_ptt (false);
+  window_->m_guiTimer.start ();
+  if (!waitUntil (released, "The new offset was not sent after the transmission.")) return false;
+  window_->m_guiTimer.stop ();
+  if (!keysOn (good + 50000)) return false;
   window_->m_guiTimer.start ();
   return true;
 }

@@ -1577,6 +1577,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
                      showStatusWarning (message);
                    }
                }
+             resendHeldDial ();
              if (!m_config.refused_rx_frequency ()) m_refusalShown = {};
              // No other dial was requested: the radio stays where it is, which is not where the dial
              // and the station offset say.
@@ -5619,11 +5620,9 @@ void MainWindow::startPendingRigTune ()
 
 void MainWindow::noteUnresolvedRefusal (Frequency dial)
 {
-  auto const offset = m_config.stations ()->offset (dial);
-  auto const message = offset
-    ? tr ("Tx is held: the radio does not accept %1 MHz (%2 MHz with the station offset)")
-        .arg (Radio::frequency_MHz_string (dial + offset, 6), Radio::frequency_MHz_string (dial, 6))
-    : tr ("Tx is held: the radio does not accept %1 MHz").arg (Radio::frequency_MHz_string (dial, 6));
+  auto const refused = m_config.refused_rx_frequency ();
+  auto message = tr ("Tx is held: the radio does not accept %1 MHz").arg (Radio::frequency_MHz_string (refused, 6));
+  if (refused != dial) message += tr (" (%1 MHz on the dial)").arg (Radio::frequency_MHz_string (dial, 6));
   auto const shown = std::make_pair (m_config.frequency_generation (), message);
   if (shown == m_refusalShown) return;
   m_refusalShown = shown;
@@ -5661,6 +5660,12 @@ void MainWindow::updateRadioModeStatus ()
           details = tr ("The radio is not on the frequency that the dial and the station offset call for. "
                         "Correct the station offset in Settings | Frequencies or choose another band; "
                         "transmission is held until the radio accepts the frequency.");
+        }
+      else if (m_config.station_offset_hold ())
+        {
+          tx_status_label.setText (tr ("Waiting for the new station offset; Tx is held"));
+          details = tr ("The radio is not yet on the frequency that the dial and the new station offset call for. "
+                        "Monitor, Tune and Enable Tx send it; transmission is held until the radio accepts it.");
         }
       else if (m_config.tx_antenna_hold ())
         {
@@ -11140,6 +11145,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     ui->labUTC->setText(utc);
     if (m_bestSP.timeout (t)) setBestSPArmed (false, tr ("Best S+P timed out."));
     if(!m_monitoring and !m_diskData) ui->signal_meter_widget->setValue(0,0);
+    resendHeldDial ();                   // what a transmission held back
     m_sec0=nsec;
     displayDialFrequency ();
   }
@@ -13036,6 +13042,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
              && rigFrequencyChangeDecision (RigFrequencyChangePolicy::ChangeKind::NominalQsy).allowed)
       {
         if (m_auto) auto_tx_mode (false);
+        resendHeldDial (true);
         if (!m_config.tx_start_held () && m_config.prepare_radio_mode ())
           {
             m_pendingRigTune = true;
@@ -16692,17 +16699,30 @@ bool MainWindow::tryRequestNominalFrequencyChange (Frequency frequency,
 bool MainWindow::reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,
                                                       Radio::FrequencyDelta offset_before)
 {
-  // Echo never monitors but its dial drives the radio all the same.
-  if (dial_before && dial_before == m_operatingFrequency.rx ()
-      && m_config.stations ()->offset (dial_before) != offset_before
-      && (m_monitoring || m_mode == "Echo") && m_config.is_transceiver_online ())
-    {
-      m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation ());
-      return m_operatingFrequency.reapplyRx ([this] (RigFrequency::Request const& request) {
+  if (!dial_before || dial_before != m_operatingFrequency.rx ()
+      || m_config.stations ()->offset (dial_before) == offset_before
+      || !m_config.is_transceiver_online ()) return false;
+  m_config.hold_tx_for_station_offset ();
+  auto const sent = resendHeldDial ();
+  updateRadioModeStatus ();
+  return sent;
+}
+
+// Without Monitor the radio is left alone until the operator wants to transmit. Echo never monitors
+// but its dial drives the radio all the same, and a request that is being retried is replaced.
+bool MainWindow::resendHeldDial (bool transmitting_requested)
+{
+  if (!m_config.dial_resend_needed () || !m_config.is_transceiver_online ()
+      || !(transmitting_requested || m_monitoring || m_mode == "Echo" || m_config.replaces_retry ())) return false;
+  if (transmitting_requested && m_config.radio_mode_yielded () && !m_config.prepare_radio_mode ()) return false;
+  m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation ());
+  if (!m_operatingFrequency.reapplyRx ([this] (RigFrequency::Request const& request) {
         return dispatchNominalFrequency (request, FrequencyRequestOrigin::Automatic, true);
-      });
-    }
-  return false;
+      })) return false;
+  m_config.resend_tx_frequency ();
+  if (transmitting_requested)
+    showStatusWarning (tr ("The frequency is being sent to the radio. Try again in a moment."));
+  return true;
 }
 
 bool MainWindow::reapplyCurrentRigFrequencyCorrection ()

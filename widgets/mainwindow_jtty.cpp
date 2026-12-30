@@ -105,6 +105,7 @@ void MainWindow::updateJttyDecodeHeadings()
 bool MainWindow::liveEntryTxHeld ()
 {
   bool const sending = m_transmitting || m_jttyTxLifecycle.active ();
+  if (!sending) resendHeldDial (true);
   if (!sending && (m_config.rig_restore_hold () || m_config.tx_start_held ()))
     {
       updateRadioModeStatus ();
@@ -113,6 +114,8 @@ bool MainWindow::liveEntryTxHeld ()
                          : m_config.refused_rx_frequency ()
                          ? tr ("Not sent: Tx is held because the radio does not accept %1 MHz.")
                              .arg (Radio::frequency_MHz_string (m_config.refused_rx_frequency (), 6))
+                         : m_config.station_offset_hold ()
+                         ? tr ("Not sent: the radio is not yet on the frequency for the new station offset. Try again in a moment.")
                          : tr ("Not sent: Tx is held until the radio reports the Tx antenna chosen for this band."));
       return true;
     }

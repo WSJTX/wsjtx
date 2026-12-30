@@ -156,6 +156,7 @@ bool MainWindow::prepareAutoTxEnable (TxControlOrigin origin, TxEnableIntent int
 {
   if (!canEnableAutoTx (origin, intent)) return false;
   cancelRigTune ();
+  if (origin == TxControlOrigin::Local) resendHeldDial (true);
   if (!m_config.tx_start_held () && m_config.prepare_radio_mode ()) return true;
   updateRadioModeStatus ();
   return false;
@@ -510,6 +511,7 @@ void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
     }
   if (checked) endQsoRepeat (QsoRepeatEnd::Superseded);
   cancelRigTune ();
+  if (checked && origin == TxControlOrigin::Local) resendHeldDial (true);
   bool const recovering_mode = checked && !m_config.radio_mode_ready ();
   if (checked && (m_config.tx_start_held ()
                   || (origin == TxControlOrigin::Automatic && m_config.radio_mode_yielded ())

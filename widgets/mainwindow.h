@@ -2243,6 +2243,8 @@ private:
                                    double msk144_tr_period = 0.);
   bool requestAlternateBandFrequency (Frequency);
   bool reapplyCurrentRigFrequencyCorrection ();
+  // Sends the dial again if Tx is held for it and no such request is on its way.
+  bool resendHeldDial (bool transmitting_requested = false);
   // After Settings: if the station (transverter) offset for the unchanged dial
   // changed, the radio still has the old mapping, so send the dial again.
   bool reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,

@@ -950,6 +950,8 @@ public:
   void handle_frequency_result (RigFrequency::Result const&);
   void handle_frequency_observation (RigFrequency::Evidence const&);
   void reproject_frequencies ();
+  void resubmit_frequency (RigFrequency::Path, bool present_offset);
+  bool station_offset_outdated (std::optional<FrequencyAdapter::Mapping> const&) const;
   void transceiver_mode (MODE);
   void transceiver_ptt (bool);
   void transceiver_audio (bool);
@@ -963,6 +965,7 @@ public:
   bool tx_antenna_hold_ {false};
   bool rig_restore_hold_ {false};
   Frequency refused_rx_frequency_ {0};
+  bool station_offset_hold_ {false};
   bool mode_policy_ready () const;
   void transceiver_modulator_start (TxEvidence::TxRequest const&);
   void transceiver_enqueue_jtty_pcm (QByteArray const&, TxAudioQueueEpoch, qint64);
@@ -2267,6 +2270,36 @@ bool Configuration::tx_antenna_hold () const
 auto Configuration::refused_rx_frequency () const -> Frequency
 {
   return m_->refused_rx_frequency_;
+}
+
+void Configuration::hold_tx_for_station_offset ()
+{
+  m_->station_offset_hold_ = true;
+}
+
+bool Configuration::station_offset_hold () const
+{
+  return m_->station_offset_hold_;
+}
+
+bool Configuration::dial_resend_needed () const
+{
+  if (!station_offset_hold () && !refused_rx_frequency ()) return false;
+  auto const rx = m_->frequency_adapter_.snapshot (RigFrequency::Path::Rx);
+  return (!rx.pending && !rx.queued) || replaces_retry ()
+    || m_->station_offset_outdated (m_->frequency_adapter_.latest (RigFrequency::Path::Tx));
+}
+
+bool Configuration::replaces_retry () const
+{
+  auto const rx = m_->frequency_adapter_.snapshot (RigFrequency::Path::Rx);
+  return m_->station_offset_outdated (rx.queued ? rx.queued : rx.pending);
+}
+
+void Configuration::resend_tx_frequency ()
+{
+  m_->resubmit_frequency (RigFrequency::Path::Tx, true);
+  m_->dispatch_frequencies ();
 }
 
 bool Configuration::radio_mode_yielded () const
@@ -6928,6 +6961,9 @@ QString Configuration::impl::tx_hold_text () const
   if (refused_rx_frequency_)
     return tr ("The radio does not accept %1 MHz. Correct the station offset or choose another band first.")
       .arg (Radio::frequency_MHz_string (refused_rx_frequency_, 6));
+  if (station_offset_hold_)
+    return tr ("The radio is not yet on the frequency for the new station offset. "
+               "Turn Monitor on to send it, then try again.");
   if (iq_audio_ && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name))
     return tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
                "Choose or confirm it in the Radio IQ Spectrum window first.");
@@ -8318,6 +8354,7 @@ void Configuration::impl::mark_rig_offline ()
   dispatched_rx_ = {};
   dispatched_tx_ = {};
   refused_rx_frequency_ = 0;
+  station_offset_hold_ = false;
   mode_awaits_frequency_ = false;
   mode_held_by_deferral_ = false;
   cached_rig_state_.tune (false);
@@ -9001,7 +9038,15 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
     {
       // A retry is pending for a moment, which does not end the refusal.
       if (translated->refused) refused_rx_frequency_ = result.request.target;
-      else if (translated->outcome == RigFrequency::Outcome::Established) refused_rx_frequency_ = 0;
+      else if (translated->outcome == RigFrequency::Outcome::Established)
+        {
+          refused_rx_frequency_ = 0;
+          // A request from before the offset change does not end the hold. The Tx request need not
+          // be confirmed: a key-down carries the latest one.
+          if (!station_offset_outdated (frequency_adapter_.snapshot (RigFrequency::Path::Rx).established)
+              && !station_offset_outdated (frequency_adapter_.latest (RigFrequency::Path::Tx)))
+            station_offset_hold_ = false;
+        }
       if (translated->outcome == RigFrequency::Outcome::Deferred)
         mode_held_by_deferral_ = !radio_mode_policy_.ready () && !radio_mode_policy_.yielded ();
       else if (translated->outcome == RigFrequency::Outcome::Established)
@@ -9150,21 +9195,29 @@ void Configuration::impl::reproject_frequencies ()
   frequency_adapter_.default_projection (
     {0, calibration_.intercept, calibration_.slope_ppm, !frequency_calibration_disabled_});
   if (!rig_active_) return;
-  for (auto path : {RigFrequency::Path::Rx, RigFrequency::Path::Tx})
-    {
-      auto const snapshot = frequency_adapter_.snapshot (path);
-      auto const mapping = snapshot.queued ? snapshot.queued : snapshot.pending ? snapshot.pending : snapshot.established;
-      if (!mapping) continue;
-      FrequencyAdapter::Projection projection;
-      projection.offset = mapping->projection.offset;
-      projection.intercept = calibration_.intercept;
-      projection.slope_ppm = calibration_.slope_ppm;
-      projection.calibrated = !frequency_calibration_disabled_;
-      frequency_adapter_.submit (
-        {frequency_adapter_.generation (), ++legacy_frequency_id_, path, mapping->request.target}, projection);
-      frequency_kinds_[path == RigFrequency::Path::Rx ? 0 : 1] = RigFrequencyChangePolicy::ChangeKind::TxPathCorrection;
-    }
+  for (auto path : {RigFrequency::Path::Rx, RigFrequency::Path::Tx}) resubmit_frequency (path, false);
   dispatch_frequencies ();
+}
+
+void Configuration::impl::resubmit_frequency (RigFrequency::Path path, bool present_offset)
+{
+  auto const mapping = frequency_adapter_.latest (path);
+  if (!mapping) return;
+  auto const target = mapping->request.target;
+  FrequencyAdapter::Projection projection;
+  projection.offset = !present_offset ? mapping->projection.offset : target ? stations_.offset (target) : 0;
+  projection.intercept = calibration_.intercept;
+  projection.slope_ppm = calibration_.slope_ppm;
+  projection.calibrated = !frequency_calibration_disabled_;
+  frequency_adapter_.submit (
+    {frequency_adapter_.generation (), ++legacy_frequency_id_, path, target}, projection);
+  frequency_kinds_[path == RigFrequency::Path::Rx ? 0 : 1] = RigFrequencyChangePolicy::ChangeKind::TxPathCorrection;
+}
+
+bool Configuration::impl::station_offset_outdated (std::optional<FrequencyAdapter::Mapping> const& mapping) const
+{
+  return mapping && mapping->request.target
+    && mapping->projection.offset != stations_.offset (mapping->request.target);
 }
 
 void Configuration::impl::transceiver_mode (MODE m)
