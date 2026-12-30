@@ -109,8 +109,12 @@ T/R status and assert PTT.
 Queued spots are preserved across retries when WSPRnet is slow or
 unavailable.
 
-- _Cloudlog_ and _Wavelog_ integration has been improved, and *eQSL*
-uploads now use a secure protocol to protect your login credentials.
+- *Cloudlog, Wavelog, and eQSL.cc:* Cloudlog and Wavelog integration
+adds connection testing with server-populated station profiles,
+Wavelog API v2 scoped tokens (`wl2_`), HTTPS-first connections, and
+optional live radio status reporting. eQSL.cc uploads now use HTTPS
+`POST` requests with a masked password field. See
+<<REPORTING,Reporting>>.
 
 - *Band Activity* shows `U.S.A.` and the correct state for a K-family
 callsign operating portable from a different state, instead of the

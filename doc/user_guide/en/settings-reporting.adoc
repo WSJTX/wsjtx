@@ -62,7 +62,63 @@ explanation as you type and cannot be saved in these fields. Existing
 mistaken destinations are cleared automatically when their configuration
 is loaded.
 
-- _Cloudlog or Wavelog_: Configure QSO uploads and optional live radio
-updates here. Enable only one publisher for each radio.
+- _Cloudlog or Wavelog_: Check *Upload QSOs to Cloudlog or Wavelog* to
+upload each logged QSO as an ADIF record. Enter your server's base
+address in *API URL*; if you paste a full QSO endpoint path such as
+`/index.php/api/qso` or `/index.php/api/v2/qso`, _WSJT-X_ strips the
+endpoint suffix automatically. Enter your key or token in *API Key*,
+which is masked as you type. Leave *Upload QSOs to Cloudlog or Wavelog*
+unchecked if WaveLogGate or another logging helper already uploads
+contacts from _WSJT-X_.
 
-- _eQSL.cc_: Enter your account details to upload logged contacts to eQSL.
+Click *Check Connection* to test your URL, credentials, and enabled
+options. When *Upload QSOs to Cloudlog or Wavelog* is checked, the test
+retrieves your station profiles from the server, populates the *Station
+profile* list, and checks your selected profile. On Wavelog servers, it
+also runs a dry-run QSO upload that validates the upload path without
+logging a contact. Choose your station from *Station profile*, or type a
+numeric profile ID directly. After a check, the button turns green if
+the connection is ready, orange if the key or token is valid but
+read-only or missing a required scope, and red if the configuration
+cannot be used. Hover over *Check Connection* to read the detailed
+status message. If the selected station profile ID is not found on the
+server, the button turns red while still populating *Station profile*
+with the available stations so you can pick one and check again.
+
+_WSJT-X_ accepts standard Cloudlog and Wavelog read/write API keys as
+well as Wavelog API v2 scoped tokens (Wavelog 3.1.0 or later). Any key
+starting with `wl2_` is recognized automatically as a Wavelog API v2
+token and sent as a Bearer token. Grant `qso:write` and `station:read`
+for QSO uploads, and `radio:write` for live radio status reporting.
+
+If *API URL* starts with `https://`, _WSJT-X_ connects only over HTTPS.
+If you enter an `http://` address for a local or LAN server, _WSJT-X_
+tries HTTPS first and falls back to HTTP only when HTTPS cannot be
+established. When *Check Connection* succeeds over HTTP fallback, it
+notes that in its tooltip and uses HTTP for the rest of the session. If
+a QSO upload fails later, _WSJT-X_ displays a warning dialog with the
+reason.
+
+Check *Report live radio status* to send your radio's current Tx
+frequency, Rx frequency, and mode to Cloudlog or Wavelog while rig
+control is online. This works with or without *Upload QSOs to Cloudlog
+or Wavelog*; when only live radio status is enabled, *Station profile*
+is not used. Enter an identifier in *Radio name* (default `WSJT-X`),
+using a different name for each running instance of _WSJT-X_. Updates
+are sent when frequency or mode changes and refreshed every minute while
+unchanged; upload failures appear on the status bar. Enable only one
+live-status publisher for each radio; leave *Report live radio status*
+unchecked if WaveLogGate or another companion application already
+reports that radio.
+
+- _eQSL.cc_: Check *Upload QSOs to eQSL.cc* to upload logged contacts to
+eQSL.cc. Enter your eQSL account details in *Username* and *Password*
+(the password field is masked as you type). If you have more than one
+QTH configured in eQSL.cc, enter the matching QTH nickname in *QTH*;
+otherwise leave it blank.
+
+Each logged contact is sent over HTTPS using a `POST` request so your
+credentials are not placed in the URL. The uploaded ADIF record contains
+the contacted callsign, mode (and submode when applicable), UTC start
+date and time, report sent, band, QTH nickname, and any logged comments
+as `QSLMSG`.
