@@ -72,6 +72,32 @@ class LinuxCcachePolicyTests(unittest.TestCase):
             action,
         )
 
+    def test_stale_recipe_restores_verified_ccache_identity_while_gating_saves(self):
+        verifier = self.read(".github/scripts/verify-linux-ci-image.sh")
+        self.assertIn("verify_ccache_signature=true", verifier)
+        self.assertIn('if [ "$verify_ccache_signature" = true ]; then', verifier)
+        self.assertIn(
+            'elif [ "${ccache_compatibility_id:-}" = "$expected_ccache_compatibility_id" ]; then',
+            verifier,
+        )
+        armhf_verifier = self.read(".github/scripts/verify-armhf-ci-image.sh")
+        self.assertIn(
+            'require_equal ccache_compatibility_id "$ccache_compatibility_id" "$actual_ccache_id"',
+            armhf_verifier,
+        )
+        self.assertIn(
+            'printf \'%sccache_compiler_check=string:%s\\n\' "$output_prefix" "$compiler_signature_sha256"',
+            armhf_verifier,
+        )
+        payload = self.read(".github/actions/build-linux-payload/action.yml")
+        restore_payload = payload.split("    - name: Restore ccache\n", 1)[1].split("\n    - name: ", 1)[0]
+        self.assertNotIn("recipe_match", restore_payload)
+        sanitizers = self.read(".github/actions/build-linux-sanitizers/action.yml")
+        restore_sanitizers = sanitizers.split("    - name: Restore sanitizer objects\n", 1)[1].split("\n    - name: ", 1)[0]
+        self.assertNotIn("recipe_match", restore_sanitizers)
+        self.assertNotIn("recipe_match", self.armhf_step("Restore armhf ccache"))
+        self.assertNotIn("recipe_match", self.armhf_step("Restore compatible armhf ccache"))
+
     def test_sanitizer_save_requires_trusted_successful_build(self):
         action = self.read(".github/actions/build-linux-sanitizers/action.yml")
         save = self.sanitizer_step("Save sanitizer objects")
