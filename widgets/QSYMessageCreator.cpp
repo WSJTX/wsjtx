@@ -1,8 +1,10 @@
 #include "QSYMessageCreator.h"
 #include "WindowGeometryGuard.hpp"
+#include <optional>
 #include <utility>
 #include <QApplication>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QRadioButton>
 #include <QButtonGroup>
 #include <QObject>
@@ -26,6 +28,32 @@
 #include "widgets/QSYMessageParser.h"
 #include "QSYMessageCreator.h"
 #include "ui_QSYMessageCreator.h"
+
+namespace
+{
+  bool is_fm_subband (QString const& band)
+  {
+    return band == "A" || band == "B" || band == "C" || band == "D" || band == "E";
+  }
+
+  struct FmMhzRange
+  {
+    int min;
+    int max;
+    int default_mhz;
+  };
+
+  std::optional<FmMhzRange> fm_mhz_range (QString const& band, int region)
+  {
+    if (region <= 0) return std::nullopt;
+    if (band == "A") return region == 2 ? FmMhzRange {50, 53, 52} : FmMhzRange {50, 53, 50};
+    if (band == "B") return region == 2 ? FmMhzRange {144, 147, 146} : FmMhzRange {144, 145, 145};
+    if (band == "C") return region == 2 ? std::optional<FmMhzRange> {FmMhzRange {222, 223, 223}} : std::nullopt;
+    if (band == "D") return region == 2 ? FmMhzRange {440, 449, 446} : FmMhzRange {430, 439, 433};
+    if (band == "E") return region == 2 ? FmMhzRange {1290, 1299, 1294} : FmMhzRange {1290, 1299, 1297};
+    return std::nullopt;
+  }
+}
 
 QSYMessageCreator::QSYMessageCreator(QSettings * settings, RegionProvider region_provider, QWidget *parent)
     : QWidget(parent),
@@ -614,43 +642,30 @@ void QSYMessageCreator::onfmSpinBoxValueChanged()
 }
 
 void QSYMessageCreator::setupfmSpinBox(QString band) {
-  if ((band =="A" || band == "B" || band == "C" || band == "D" || band == "E") && (current_region () > 0)) {
-    ui->label_2_FM->setHidden(false);
-    ui->fmSpinBox->setHidden(false);
-    ui->label_2_FM->setText("Region " + QString::number(current_region ()) + " MHz");
-    if (current_region ()==2) {
-      if(band=="A") {
-        ui->fmSpinBox->setRange(50,53);
-      } else if(band=="B") {
-        ui->fmSpinBox->setRange(144,147);
-      } else if(band=="C") {
-        ui->fmSpinBox->setRange(222,223);
-      } else if(band=="D") {
-        ui->fmSpinBox->setRange(440,449);
-      } else if(band=="E") {
-        ui->fmSpinBox->setRange(1290,1299);
-      }
-    } else { //not region 2
-      if(band=="A") {
-        ui->fmSpinBox->setRange(50,53);
-      } else if(band=="B") {
-        ui->fmSpinBox->setRange(144,145);
-      } else if(band=="C") {
-        ui->label_2_FM->setHidden(true);
-      } else if(band=="D") {
-        ui->fmSpinBox->setRange(430,439);
-      } else if(band=="E") {
-        ui->fmSpinBox->setRange(1290,1299);
-      }
-    }
+  configure_fm_spin_box (band, false);
+}
+
+void QSYMessageCreator::configure_fm_spin_box (QString const& band, bool preserve_current) {
+  auto const range = fm_mhz_range (band, current_region ());
+  if (!range) {
+    ui->label_2_FM->setHidden(true);
+    ui->fmSpinBox->setHidden(true);
+    return;
+  }
+  ui->label_2_FM->setHidden(false);
+  ui->fmSpinBox->setHidden(false);
+  ui->label_2_FM->setText("Region " + QString::number(current_region ()) + " MHz");
+  int const current_value = ui->fmSpinBox->value();
+  QSignalBlocker block {ui->fmSpinBox};
+  ui->fmSpinBox->setRange(range->min, range->max);
+  if (preserve_current && current_value >= range->min && current_value <= range->max) {
+    ui->fmSpinBox->setValue(current_value);
+  } else {
     auto it = MHzFreqMap.find(band);
-    int defaultValue = -1;
-    int value =  (it != MHzFreqMap.constEnd()) ? it.value() : defaultValue;
-    if(value >=0) {
-      ui->fmSpinBox->setValue(value);
-    }
-    else {
-      ui->fmSpinBox->setValue(ui->fmSpinBox->minimum());
+    if (it != MHzFreqMap.constEnd() && it.value() >= range->min && it.value() <= range->max) {
+      ui->fmSpinBox->setValue(it.value());
+    } else {
+      ui->fmSpinBox->setValue(range->default_mhz);
     }
   }
 }
@@ -803,9 +818,13 @@ void QSYMessageCreator::on_button1_clicked()
   QString theBand = getBand();
   QChar theMode = getMode(theBand, current_region ());
   QString message = WriteMessage(ui->DxBaseLabel->text(), theBand, theMode);
+  if (message.isEmpty ()) return;
   QPair<QString,QChar>key(theBand,theMode);
   kHzFreqMap.insert(key, ui->kHzBox->value());
-  if(!theMode.isLetter() && (theBand=="A" || theBand=="B" || theBand=="C" || theBand=="D" || theBand=="E")) MHzFreqMap.insert(theBand, ui->fmSpinBox->value());
+  if (!theMode.isLetter () && fm_mhz_range (theBand, current_region ()))
+    {
+      MHzFreqMap.insert (theBand, ui->fmSpinBox->value ());
+    }
   Q_EMIT sendMessage(message);
 }
 
@@ -813,9 +832,13 @@ void QSYMessageCreator::on_saveMHzButton_clicked()
 {
   QString theBand = getBand();
   QChar theMode = getMode(theBand, current_region ());
+  if (theMode.isNull ()) return;
   QPair<QString,QChar>key(theBand,theMode);
   kHzFreqMap.insert(key, ui->kHzBox->value());
-  MHzFreqMap.insert(theBand, ui->fmSpinBox->value());
+  if (!theMode.isLetter () && fm_mhz_range (theBand, current_region ()))
+    {
+      MHzFreqMap.insert (theBand, ui->fmSpinBox->value ());
+    }
 }
 
 void QSYMessageCreator::on_saveMHzButton_2_clicked()
@@ -839,6 +862,7 @@ void QSYMessageCreator::on_button2_clicked()
   QString theBand = getBand();
   QChar theMode = getMode(theBand, current_region ());
   QString message = WriteMessage(ui->DxBaseLabel->text(), theBand, theMode);
+  if (message.isEmpty ()) return;
   QPair<QString,QChar>key(theBand,theMode);
   kHzFreqMap.insert(key, ui->kHzBox2->value());
   Q_EMIT sendMessage(message);
@@ -849,6 +873,7 @@ void QSYMessageCreator::on_button3_clicked()
   QString theBand = getBand();
   QChar theMode = getMode(theBand, current_region ());
   QString message = WriteMessage(ui->DxBaseLabel->text(), theBand, theMode);
+  if (message.isEmpty ()) return;
   QPair<QString,QChar>key(theBand,theMode);
   kHzFreqMap.insert(key, ui->kHzBox3->value());
   Q_EMIT sendMessage(message);
@@ -857,6 +882,7 @@ void QSYMessageCreator::on_button3_clicked()
 void QSYMessageCreator::on_genButton_clicked()
 {
   QString message = getGenMessage();
+  if (message.isEmpty ()) return;
   Q_EMIT sendMessage(message);
 }
 
@@ -895,6 +921,18 @@ void QSYMessageCreator::getDxBase(QString value)  {
   setkHzBox(theBand, theMode, ui->tabWidget->currentIndex());
   WriteMessage(ui->DxBaseLabel->text(), theBand, theMode);
   getGenMessage();
+}
+
+void QSYMessageCreator::refresh_for_region ()
+{
+  if (current_region () == IARURegions::R2) {
+    ui->radioBut24192->setText("24192 MHz");
+  } else {
+    ui->radioBut24192->setText("24048 MHz");
+  }
+  QString const theBand = getBand();
+  QChar const theMode = getMode(theBand, current_region ());
+  WriteMessage(ui->DxBaseLabel->text(), theBand, theMode);
 }
 
 void QSYMessageCreator::closeEvent (QCloseEvent * e)
@@ -1228,6 +1266,7 @@ void QSYMessageCreator::setMode(QString band, QChar mode, int region)
             if(mode=='5') ui->fmSpinBox->setValue(145);
           } else if(band=="C") {
             ui->label_2_FM->setHidden(true);
+            ui->fmSpinBox->setHidden(true);
           } else if(band=="D") {
             ui->fmSpinBox->setRange(430,439);
             if(mode=='0') ui->fmSpinBox->setValue(430);
@@ -1258,7 +1297,10 @@ void QSYMessageCreator::setMode(QString band, QChar mode, int region)
         ui->label_2_FM->setHidden(true);
         ui->fmSpinBox->setHidden(true);
       }      
-      QSYMessageCreator::MHzFreqMap.insert(band,ui->fmSpinBox->value());
+      firstTime = false;
+      if (fm_mhz_range (band, region)) {
+        QSYMessageCreator::MHzFreqMap.insert(band,ui->fmSpinBox->value());
+      }
     } //end mode !isLetter ( is FM )
   } //end vhf tab
   else if(ui->tabWidget->currentIndex() == 0) {  //HF tab
@@ -1381,70 +1423,74 @@ QChar QSYMessageCreator::getMode(QString band,int region)
     ui->label_2_FM->setHidden(true);
     ui->fmSpinBox->setHidden(true);
     if (ui->radioButFM->isChecked()) {
-      if ((band =="A" || band == "B" || band == "C" || band == "D" || band == "E") && (current_region () > 0)) {
-        if(current_region () !=2 &&(band=="C"))  {
-          ui->label_2_FM->setHidden(true);
-          ui->fmSpinBox->setHidden(true);
-          mode = '0';
-        } else {
-          ui->label_2_FM->setText("Region " + QString::number(current_region ()) + " MHz");
-          ui->label_2_FM->setHidden(false);
-          ui->fmSpinBox->setHidden(false);
-          if((ui->fmSpinBox->text().toInt() < getBandEdge(band)) || ((band=="A" ) && (initVHFMode.isLetter()))) {
-            initVHFMode='0';
-            setupfmSpinBox(band);
-            if(firstTime) {
-              firstTime = false;
-              if(region ==2) {
-                if(band=="A") {
-                  ui->fmSpinBox->setRange(50,53);
-                  ui->fmSpinBox->setValue(52);
-                  ui->kHzBox->setValue(525);
-                } else if(band=="B") {
-                  ui->fmSpinBox->setRange(144,147);
-                  ui->fmSpinBox->setValue(146);
-                  ui->kHzBox->setValue(520);
-                } else if(band=="C") {
-                  ui->fmSpinBox->setRange(222,223);
-                  ui->fmSpinBox->setValue(223);
-                  ui->kHzBox->setValue(500);
-                } else if(band=="D") {
-                  ui->fmSpinBox->setRange(440,449);
-                  ui->fmSpinBox->setValue(446);
-                  ui->kHzBox->setValue(000);
-                } else if(band=="E") {
-                  ui->fmSpinBox->setRange(1290,1299);
-                  ui->fmSpinBox->setValue(1294);
-                  ui->kHzBox->setValue(000);
-                }
-              }  else {
-                if(band=="A") {
-                  ui->fmSpinBox->setRange(50,53);
-                  ui->fmSpinBox->setValue(50);
-                  ui->kHzBox->setValue(800);
-                } else if(band=="B") {
-                  ui->fmSpinBox->setRange(144,145);
-                  ui->fmSpinBox->setValue(145);
-                  ui->kHzBox->setValue(500);
-                } else if(band=="D") {
-                  ui->fmSpinBox->setRange(430,439);
-                  ui->fmSpinBox->setValue(433);
-                  ui->kHzBox->setValue(650);
-                } else if(band=="E") {
-                  ui->fmSpinBox->setRange(1290,1299);
-                  ui->fmSpinBox->setValue(1297);
-                  ui->kHzBox->setValue(500);
-                }
+      auto const active_region = current_region ();
+      auto const range = fm_mhz_range (band, active_region);
+      if (range) {
+        ui->label_2_FM->setText("Region " + QString::number(active_region) + " MHz");
+        ui->label_2_FM->setHidden(false);
+        ui->fmSpinBox->setHidden(false);
+        bool const range_mismatch = ui->fmSpinBox->minimum() != range->min
+          || ui->fmSpinBox->maximum() != range->max
+          || ui->fmSpinBox->value() < range->min
+          || ui->fmSpinBox->value() > range->max;
+        if (range_mismatch || ((band=="A") && (initVHFMode.isLetter()))) {
+          initVHFMode='0';
+          configure_fm_spin_box (band, true);
+          if(firstTime) {
+            firstTime = false;
+            QSignalBlocker block {ui->fmSpinBox};
+            QSignalBlocker khz_block {ui->kHzBox};
+            if(active_region ==2) {
+              if(band=="A") {
+                ui->fmSpinBox->setRange(50,53);
+                ui->fmSpinBox->setValue(52);
+                ui->kHzBox->setValue(525);
+              } else if(band=="B") {
+                ui->fmSpinBox->setRange(144,147);
+                ui->fmSpinBox->setValue(146);
+                ui->kHzBox->setValue(520);
+              } else if(band=="C") {
+                ui->fmSpinBox->setRange(222,223);
+                ui->fmSpinBox->setValue(223);
+                ui->kHzBox->setValue(500);
+              } else if(band=="D") {
+                ui->fmSpinBox->setRange(440,449);
+                ui->fmSpinBox->setValue(446);
+                ui->kHzBox->setValue(000);
+              } else if(band=="E") {
+                ui->fmSpinBox->setRange(1290,1299);
+                ui->fmSpinBox->setValue(1294);
+                ui->kHzBox->setValue(000);
+              }
+            } else {
+              if(band=="A") {
+                ui->fmSpinBox->setRange(50,53);
+                ui->fmSpinBox->setValue(50);
+                ui->kHzBox->setValue(800);
+              } else if(band=="B") {
+                ui->fmSpinBox->setRange(144,145);
+                ui->fmSpinBox->setValue(145);
+                ui->kHzBox->setValue(500);
+              } else if(band=="D") {
+                ui->fmSpinBox->setRange(430,439);
+                ui->fmSpinBox->setValue(433);
+                ui->kHzBox->setValue(650);
+              } else if(band=="E") {
+                ui->fmSpinBox->setRange(1290,1299);
+                ui->fmSpinBox->setValue(1297);
+                ui->kHzBox->setValue(500);
               }
             }
+            setkHzVHF(ui->kHzBox->value());
           }
-          mode = modeFromSpinBox(band, ui->fmSpinBox->value());
         }
+        mode = modeFromSpinBox(band, ui->fmSpinBox->value());
       } else {
         ui->label_2_FM->setHidden(true);
         ui->fmSpinBox->setHidden(true);
-        mode='0';
+        mode = (active_region <= 0 && is_fm_subband (band)) ? QChar {} : QChar {'0'};
       }
+      firstTime = false;
     }
     else if (ui->radioButSSB->isChecked()) {
         mode = 'V';

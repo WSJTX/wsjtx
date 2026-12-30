@@ -637,6 +637,7 @@ public:
   Q_SIGNAL void supplemental_history_sources_changed () const;
   Q_SIGNAL void worked_before_status_changed () const;
   Q_SIGNAL void rescan_log_requested () const;
+  Q_SIGNAL void region_changed (IARURegions::Region) const;
 
   //
   // These signals are emitted and reflect transceiver state changes

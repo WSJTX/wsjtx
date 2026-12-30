@@ -80,6 +80,7 @@ public:
   QTabWidget tabWidget;
 
   Q_SLOT void getDxBase(QString value);
+  Q_SLOT void refresh_for_region ();
 
   void write_settings ();
 
@@ -102,6 +103,7 @@ private:
   Ui::QSYMessageCreator *ui;
   QString getBand();
   void setBand(QString band);
+  void configure_fm_spin_box (QString const& band, bool preserve_current);
   void setup();
 
   int m_kHzVHF = 123;

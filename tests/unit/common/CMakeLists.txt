@@ -484,6 +484,18 @@ add_executable (test_qsy_message_parser
 target_link_libraries (test_qsy_message_parser ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_qsy_message_parser test_qsy_message_parser)
 
+wsjt_qt_wrap_ui (test_qsy_message_creator_UIS ${CMAKE_SOURCE_DIR}/widgets/QSYMessageCreator.ui)
+add_executable (test_qsy_message_creator
+  test_qsy_message_creator.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/QSYMessageCreator.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/QSYMessageParser.cpp
+  ${test_qsy_message_creator_UIS}
+)
+target_include_directories (test_qsy_message_creator PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries (test_qsy_message_creator PRIVATE wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+wsjt_add_qt_test (test_qsy_message_creator test_qsy_message_creator)
+set_tests_properties (test_qsy_message_creator PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
 add_executable (test_spec_op_label
   test_spec_op_label.cpp
   ${CMAKE_SOURCE_DIR}/widgets/SpecOpLabel.cpp

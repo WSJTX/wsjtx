@@ -5878,7 +5878,9 @@ void Configuration::impl::accept ()
       if (region >= IARURegions::ALL && region < IARURegions::SENTINAL) next_identity.region = region;
     }
   next_identity.use_dynamic_grid = ui_->use_dynamic_grid->isChecked ();
+  bool const region_changed = next_identity.region != station_identity_.region ();
   station_identity_.commit (std::move (next_identity));
+  if (region_changed) Q_EMIT self_->region_changed (station_identity_.region ());
   FD_exchange_= ui_->Field_Day_Exchange->text ().toUpper ();
   RTTY_exchange_= ui_->RTTY_Exchange->text ().toUpper ();
   Contest_Name_= ui_->Contest_Name->text ().toUpper ();

@@ -7357,6 +7357,7 @@ void MainWindow::on_actionQSYMessage_Creator_triggered()
     m_QSYMessageCreatorWidget.reset (new QSYMessageCreator {m_settings, [this] { return m_config.region (); }});
     // hook up termination signal
     connect (this, &MainWindow::finished, m_QSYMessageCreatorWidget.data (), &QSYMessageCreator::close);
+    connect (&m_config, &Configuration::region_changed, m_QSYMessageCreatorWidget.data (), &QSYMessageCreator::refresh_for_region);
     //connect to signal from QSYMessageCreator
     connect (m_QSYMessageCreatorWidget.data (), &QSYMessageCreator::sendMessage, this, &MainWindow::update_tx5);
     connect (m_QSYMessageCreatorWidget.data (), &QSYMessageCreator::sendQSYMessageCreatorStatus, this, &MainWindow::setQSYMessageCreatorStatus);

@@ -2216,14 +2216,23 @@ private Q_SLOTS:
     QVERIFY (combo);
     QCOMPARE (combo->itemText (1), combo->itemText (2));
     auto const r2 = combo->findData (QVariant::fromValue (IARURegions::R2), Qt::EditRole);
+    QList<IARURegions::Region> observed;
+    QObject listener;
+    connect (configuration_.get (), &Configuration::region_changed, &listener, [&] (IARURegions::Region region) {
+      QCOMPARE (configuration_->region (), region);
+      observed.append (region);
+    });
     combo->setCurrentIndex (r2);
+    QVERIFY (observed.isEmpty ());
     dialog_->accept ();
     QCOMPARE (configuration_->region (), IARURegions::R2);
+    QCOMPARE (observed, QList<IARURegions::Region> {IARURegions::R2});
     dialog_->accept ();
     QCOMPARE (configuration_->region (), IARURegions::R2);
     combo->setCurrentIndex (0);
     dialog_->reject ();
     QCOMPARE (configuration_->region (), IARURegions::R2);
+    QCOMPARE (observed.size (), 1);
     QCOMPARE (combo->currentIndex (), r2);
     QCoreApplication::removeTranslator (&translator);
   }
