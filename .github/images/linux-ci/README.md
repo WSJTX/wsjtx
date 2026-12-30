@@ -56,7 +56,7 @@ The image also carries the commit-pinned Hamlib direct-audio fork under
 that prefix, avoiding a Hamlib source build on each run. During the first image
 rollout, an older validated generation may temporarily fall back to building
 the same pinned commit from source.
-The Jammy publisher caches the Qt build layers in the registry under `linux-jammy:buildcache`.
+The Jammy publisher caches its intermediate build layers in the registry under `linux-jammy:buildcache` with `mode=max`. The Bookworm ARM64, Noble normal, Noble TSan, and ARMHF cross-builder publishers use the same registry `buildcache` pattern.
 Noble remains an internal ASan/UBSan builder in the same promoted generation;
 it is not part of the six-image release dependency selection.
 
@@ -242,8 +242,8 @@ The weekly retention job keeps `stable`, preserves unrecognized and untagged
 versions, retains at least the newest three recognized package versions, and
 deletes only recognized build, validated-build, and candidate versions older
 than 60 days. Manual retention runs are dry-run only; scheduled runs apply the
-printed plan. The ARMHF `buildcache` tag is protected as an unrecognized tag;
-older cache manifests left untagged when it moves are also preserved.
+printed plan. The builder `buildcache` tags are protected as unrecognized tags;
+older cache manifests left untagged when they move are also preserved.
 
 The Buildx jobs deliberately disable provenance and SBOM attachment. Even a
 single-platform attestation is represented through an image index with

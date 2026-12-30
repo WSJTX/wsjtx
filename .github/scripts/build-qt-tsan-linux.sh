@@ -1,14 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+skip_manifest=false
+if [ "${1:-}" = --skip-manifest ]; then
+  skip_manifest=true
+  shift
+fi
+
 if [ "$#" -ne 1 ]; then
-  echo "Usage: build-qt-tsan-linux.sh PREFIX" >&2
+  echo "Usage: build-qt-tsan-linux.sh [--skip-manifest] PREFIX" >&2
   exit 2
 fi
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
-# shellcheck source=.github/scripts/tsan-linux-deps-config.sh
-. "${script_dir}/tsan-linux-deps-config.sh"
+if [ "$skip_manifest" = true ]; then
+  # shellcheck source=.github/scripts/tsan-toolchain-config.sh
+  . "${script_dir}/tsan-toolchain-config.sh"
+  # shellcheck source=.github/scripts/qt5-source-config.sh
+  . "${script_dir}/qt5-source-config.sh"
+  TSAN_QT_VERSION=$QT5_VERSION
+  TSAN_QT_SOURCE_SHA256=$QT5_SOURCE_SHA256
+  TSAN_QT_SOURCE_URL=$QT5_SOURCE_URL
+else
+  # shellcheck source=.github/scripts/tsan-linux-deps-config.sh
+  . "${script_dir}/tsan-linux-deps-config.sh"
+fi
 
 prefix=$1
 tsan_require_toolchain
@@ -134,6 +150,8 @@ if [ "$actual_version" != "$TSAN_QT_VERSION" ]; then
   exit 1
 fi
 
-tsan_write_dependency_manifest qt "$prefix"
+if [ "$skip_manifest" = false ]; then
+  tsan_write_dependency_manifest qt "$prefix"
+fi
 cleanup_build_root
 trap - EXIT

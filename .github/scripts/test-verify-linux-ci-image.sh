@@ -305,6 +305,7 @@ cp .github/scripts/verify-linux-ci-image.sh \
   .github/scripts/linux-ci-image-config.sh \
   .github/scripts/fftw-version.sh \
   .github/scripts/boost-version.sh \
+  .github/scripts/tsan-toolchain-config.sh \
   .github/scripts/tsan-linux-deps-config.sh \
   .github/scripts/qt5-source-config.sh \
   "$tsan_config_dir/"

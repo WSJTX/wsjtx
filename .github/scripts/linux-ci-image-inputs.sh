@@ -49,6 +49,7 @@ linux_ci_image_inputs() {
         "${common[@]}" \
         "${qt6_source[@]}" \
         .github/images/linux-ci/Dockerfile.jammy \
+        .github/scripts/jammy-cmake-config.sh \
         .github/scripts/qt5-source-config.sh \
         .github/scripts/build-qt-linux.sh \
         .github/scripts/build-hamlib-linux.sh \
@@ -74,6 +75,7 @@ linux_ci_image_inputs() {
         .github/scripts/build-qt6-linux-armhf.sh \
         .github/cmake/armhf-toolchain.cmake \
         .github/images/linux-ci/qt6-sdk-packages.sh \
+        .github/images/linux-ci/install-armhf-base-sysroot.sh \
         .github/images/linux-ci/install-armhf-sysroot.sh \
         .github/scripts/armhf-toolchain-config.sh \
         .github/scripts/armhf-ci-image-config.sh \
@@ -121,6 +123,7 @@ linux_ci_image_inputs() {
       printf '%s\n' \
         "${common[@]}" \
         .github/images/linux-ci/Dockerfile.noble \
+        .github/scripts/tsan-toolchain-config.sh \
         .github/scripts/tsan-linux-deps-config.sh \
         .github/scripts/qt5-source-config.sh \
         .github/scripts/build-qt-tsan-linux.sh \

@@ -4,8 +4,10 @@
 # shellcheck disable=SC2034
 
 _armhf_config_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
-# shellcheck source=.github/scripts/linux-ci-image-config.sh
-. "$_armhf_config_dir/linux-ci-image-config.sh"
+if [ -f "$_armhf_config_dir/linux-ci-image-config.sh" ]; then
+  # shellcheck source=.github/scripts/linux-ci-image-config.sh
+  . "$_armhf_config_dir/linux-ci-image-config.sh"
+fi
 # shellcheck source=.github/scripts/armhf-toolchain-config.sh
 . "$_armhf_config_dir/armhf-toolchain-config.sh"
 unset _armhf_config_dir
