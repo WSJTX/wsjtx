@@ -1122,6 +1122,63 @@ private:
     QCOMPARE (refusals.count (), 1);
   }
 
+  Q_SLOT void aKeyDownUnavailableRefusalIsNotARigFailure ()
+  {
+    QStringList notices;
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start (false, true);
+    hamlib.treat_interlock_as_refusal (true);
+    QSignalSpy refusals {fixture.transceiver.get (), &Transceiver::keyDownRefused};
+    QObject::connect (fixture.transceiver.get (), &Transceiver::receiveStatus,
+                      [&] (QString const& text) { notices << text; });
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    fixture.ptt_error = "refusing PTT on slice A owned by another station";
+    fixture.ptt_error_code = -RIG_ENAVAIL;
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QVERIFY (!fixture.state.ptt ());
+    QCOMPARE (refusals.count (), 1);
+    QCOMPARE (notices.size (), 1);
+    QVERIFY (notices.first ().contains ("another station"));
+
+    // Stopping the transmission that never started keeps CAT online with no second notice.
+    fixture.ptt_error = nullptr;
+    fixture.state.ptt (false);
+    fixture.transceiver->set (fixture.state, 4);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+    QCOMPARE (notices.size (), 1);
+  }
+
+  Q_SLOT void aPttOffUnavailableStillFailsTheRig ()
+  {
+    RigFixture fixture {RIG_VFO_A};
+    QVERIFY (fixture.registered);
+    auto& hamlib = fixture.start (false, true);
+    hamlib.treat_interlock_as_refusal (true);
+    fixture.state.online (true);
+    fixture.state.frequency (7074000);
+    fixture.state.mode (Transceiver::USB);
+    fixture.transceiver->set (fixture.state, 2);
+    fixture.state.ptt (true);
+    fixture.transceiver->set (fixture.state, 3);
+    QVERIFY2 (fixture.failure.isEmpty (), qPrintable (fixture.failure));
+
+    fixture.ptt_error = "slice unavailable";
+    fixture.ptt_error_code = -RIG_ENAVAIL;
+    fixture.state.ptt (false);
+    fixture.transceiver->set (fixture.state, 4);
+
+    QVERIFY2 (fixture.failure.contains ("PTT off"), qPrintable (fixture.failure));
+  }
+
   Q_SLOT void aPttOffRefusedAtOpenAsRejectedIsNotARigFailure ()
   {
     if (!HAVE_HAMLIB_STREAM_API)

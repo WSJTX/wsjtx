@@ -134,6 +134,21 @@ namespace
 #endif
   }
 
+  bool is_smartsdr_model (rig_model_t model)
+  {
+#ifdef RIG_MODEL_SMARTSDR_A
+    if (model >= RIG_MODEL_SMARTSDR_A && model <= RIG_MODEL_SMARTSDR_H) return true;
+#endif
+#ifdef RIG_MODEL_SMARTSDR
+    if (model == RIG_MODEL_SMARTSDR) return true;
+#endif
+#ifdef RIG_MODEL_SMARTSDR_IQ
+    if (model == RIG_MODEL_SMARTSDR_IQ) return true;
+#endif
+    Q_UNUSED (model);
+    return false;
+  }
+
   bool radio_iq_availability (rig_model_t model)
   {
 #if HAVE_HAMLIB_IQ_API && defined (RIG_MODEL_SMARTSDR_IQ)
@@ -639,6 +654,7 @@ HamlibTransceiver::HamlibTransceiver (logger_type * logger,
     {
       // printf("Hamlib open params: power_on=%d power_off=%d ptt_share=%d\n",(params.poll_interval & rig__power) == rig__power,(params.poll_interval & rig__power_off) == rig__power_off,(params.poll_interval & ptt__share) == ptt__share);
       if (params.poll_interval & do__pwr) { do_pwr_ = true; do_swr_ = true;}
+      if (is_smartsdr_model (model_number)) interlock_refusal_ = true;
       if ((params.poll_interval & iq__audio) == iq__audio)
         {
           interlock_refusal_ = true;
@@ -1861,17 +1877,20 @@ void HamlibTransceiver::do_ptt (bool on)
           auto const rc = rig_set_ptt (m_->rig_.data (), RIG_VFO_CURR
                                        , RIG_PTT_RIG_MICDATA == ptt_type && m_->back_ptt_port_
                                        ? RIG_PTT_ON_DATA : RIG_PTT_ON);
-          if (radio_refused (rc))
+          if (radio_refused (rc) || (interlock_refusal_ && -RIG_ENAVAIL == rc))
             {
-              // A refusal (Tx is inhibited on this band, or another client is keyed) is not a
-              // connection failure: closing the rig would also drop the IQ stream and its slice.
+              // A refusal (Tx is inhibited on this band, another client is keyed, or the slice
+              // belongs to another multiFLEX station) is not a connection failure: closing the rig
+              // would drop CAT and, for Radio IQ, the IQ stream and its slice.
               ptt_on_ = false;
               if (m_->iq_receiver_) m_->iq_receiver_->setKeyed (false);
               m_->stream_session_->setTransmitting (false);
               key_down_refused ();
               // Before the notice: the application's stop clears the status line.
               Q_EMIT keyDownRefused ();
-              Q_EMIT receiveStatus (interlock_text (rc, interlock_lines_before)
+              Q_EMIT receiveStatus (-RIG_ENAVAIL == rc
+                                    ? tr ("The radio refused to transmit: this slice belongs to another station or is unavailable")
+                                    : interlock_text (rc, interlock_lines_before)
                                     ? tr ("The radio refused to transmit: its interlock is preventing transmission")
                                     : tr ("The radio refused to transmit: another client may be transmitting"));
               update_PTT (false);
