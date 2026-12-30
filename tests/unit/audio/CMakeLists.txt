@@ -281,7 +281,7 @@ target_compile_definitions (test_wsjt_codec_slot_encode PRIVATE
 add_dependencies (test_wsjt_codec_slot_encode wsjt-codec)
 # The GUI's stack: the test runs the GUI's Fox generation, foxfilt's 2.4 MB array, in process.
 if (WIN32)
-  set_property (TARGET test_wsjt_codec_slot_encode APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--stack,16777216")
+  target_link_options (test_wsjt_codec_slot_encode PRIVATE "LINKER:--stack,16777216")
 endif ()
 # Without a console (a Windows runner) QtTest writes to the debugger, not to ctest.
 set (slot_encode_environment "QT_FORCE_STDERR_LOGGING=1")

@@ -8,9 +8,10 @@
 #
 # C & C++ setup
 #
-set (CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra")
-
-set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror -Wall -Wextra -fexceptions -frtti")
+add_compile_options (
+  "$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wall;-Wextra>"
+  "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Werror;-Wall;-Wextra;-fexceptions;-frtti>"
+  )
 
 if (WIN32 AND WSJTX_QT_MAJOR STREQUAL "6")
   foreach (windows_flags IN ITEMS CMAKE_C_FLAGS CMAKE_CXX_FLAGS)
@@ -28,99 +29,67 @@ if (WIN32 AND WSJTX_QT_MAJOR STREQUAL "6")
 endif ()
 
 if (NOT APPLE)
-  set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-pragmas")
-  if (${OPENMP_FOUND})
-    if (OpenMP_C_FLAGS)
-      set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OpenMP_C_FLAGS}")
-      set (CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${OpenMP_C_FLAGS}")
-    endif ()
+  add_compile_options (
+    "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-Wno-pragmas>"
+    "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CONFIG:Release,MinSizeRel>>:-fdata-sections;-ffunction-sections>"
+    )
+
+  # Keep the driver flags on both compile and link commands. Fortran OpenMP
+  # is selected separately for each library variant.
+  if (OpenMP_FOUND)
+    foreach (lang IN ITEMS C CXX)
+      if (OpenMP_${lang}_FLAGS)
+        add_compile_options ("$<$<COMPILE_LANGUAGE:${lang}>:SHELL:${OpenMP_${lang}_FLAGS}>")
+        add_link_options ("$<$<LINK_LANGUAGE:${lang}>:SHELL:${OpenMP_${lang}_FLAGS}>")
+      endif ()
+    endforeach ()
   endif ()
-  set (CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -fdata-sections -ffunction-sections")
-  set (CMAKE_C_FLAGS_MINSIZEREL "${CMAKE_C_FLAGS_MINSIZEREL} -fdata-sections -ffunction-sections")
-  set (CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -fdata-sections -ffunction-sections")
-  set (CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS_MINSIZEREL} -fdata-sections -ffunction-sections")
-endif (NOT APPLE)
-
-if (WIN32)
-  set (CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
-endif (WIN32)
-
-if (APPLE AND ${CMAKE_CXX_COMPILER_ID} MATCHES "Clang")
-  set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -stdlib=libc++")
-else ()
-  set (CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -pthread")
-  set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread")
 endif ()
 
+if (APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options ("$<$<COMPILE_LANGUAGE:CXX>:-stdlib=libc++>")
+  add_link_options ("$<$<LINK_LANGUAGE:CXX>:-stdlib=libc++>")
+else ()
+  add_compile_options ("$<$<COMPILE_LANGUAGE:C,CXX>:-pthread>")
+  add_link_options ("$<$<LINK_LANGUAGE:C,CXX>:-pthread>")
+endif ()
 
 #
 # Fortran setup
 #
-set (General_FFLAGS "-Wall -Wno-conversion -Wno-c-binding-type -fno-second-underscore")
-
-# FFLAGS depend on the compiler
-get_filename_component (Fortran_COMPILER_NAME ${CMAKE_Fortran_COMPILER} NAME)
-
-if (Fortran_COMPILER_NAME MATCHES "gfortran.*")
-  # gfortran
-
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
   # Procedure trampolines require executable stack memory on affected targets.
-  set (CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -Werror=trampolines")
-
-  # CMake compiler test is supposed to do this but doesn't yet
-  if (CMAKE_OSX_DEPLOYMENT_TARGET)
-    set (CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
-  endif (CMAKE_OSX_DEPLOYMENT_TARGET)
-  if (CMAKE_OSX_SYSROOT)
-    set (CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -isysroot ${CMAKE_OSX_SYSROOT}")
-  endif (CMAKE_OSX_SYSROOT)
-
-  # Decoder callbacks are module procedures, so all gfortran builds can keep
-  # the process stack non-executable.
-  if (UNIX AND NOT APPLE AND Fortran_COMPILER_NAME MATCHES "gfortran.*")
-    set (CMAKE_Fortran_FLAGS "${CMAKE_Fortran_FLAGS} -Wa,--noexecstack")
+  add_compile_options (
+    "$<$<COMPILE_LANGUAGE:Fortran>:-Werror=trampolines>"
+    "$<$<AND:$<COMPILE_LANGUAGE:Fortran>,$<CONFIG:Release>>:-funroll-loops>"
+    "$<$<AND:$<COMPILE_LANGUAGE:Fortran>,$<CONFIG:Debug>>:-ggdb;-O0;-fbacktrace;-fcheck=all;-fbounds-check>"
+    "$<$<AND:$<COMPILE_LANGUAGE:Fortran>,$<CONFIG:Release,Debug>>:-fno-f2c;-ffpe-summary=invalid,zero,overflow,underflow;-Wall;-Wno-conversion;-Wno-c-binding-type;-fno-second-underscore>"
+    )
+  if (UNIX AND NOT APPLE)
+    add_compile_options ("$<$<COMPILE_LANGUAGE:Fortran>:-Wa,--noexecstack>")
   endif ()
-
-  set (CMAKE_Fortran_FLAGS_RELEASE "${CMAKE_Fortran_FLAGS_RELEASE} -funroll-loops -fno-f2c -ffpe-summary=invalid,zero,overflow,underflow ${General_FFLAGS}")
-
-  set (CMAKE_Fortran_FLAGS_DEBUG   "${CMAKE_Fortran_FLAGS_DEBUG} -ggdb -O0 -fbacktrace -fcheck=all -fbounds-check -fno-f2c -ffpe-summary=invalid,zero,overflow,underflow ${General_FFLAGS}")
-
-  # FPE traps currently disabled in Debug configuration builds until
-  # we decide if they are meaningful, without these FP instructions
-  # run in nonstop mode and do not trap
-  #set (CMAKE_Fortran_FLAGS_DEBUG   "${CMAKE_Fortran_FLAGS_DEBUG} ${CMAKE_Fortran_FLAGS_DEBUG}  -ffpe-trap=invalid,zero,overflow")
-
-elseif (Fortran_COMPILER_NAME MATCHES "ifort.*")
-  # ifort (untested)
-  set (CMAKE_Fortran_FLAGS_RELEASE "${CMAKE_Fortran_FLAGS_RELEASE} -f77rtl ${General_FFLAGS}")
-  set (CMAKE_Fortran_FLAGS_DEBUG   "${CMAKE_Fortran_FLAGS_DEBUG} -f77rtl ${General_FFLAGS}")
-elseif (Fortran_COMPILER_NAME MATCHES "g77")
-  # g77
-  set (CMAKE_Fortran_FLAGS_RELEASE "${CMAKE_Fortran_FLAGS_RELEASE} -funroll-all-loops -fno-f2c -m32 ${General_FFLAGS}")
-  set (CMAKE_Fortran_FLAGS_DEBUG   "${CMAKE_Fortran_FLAGS_DEBUG} -fbounds-check -fno-f2c -m32 ${General_FFLAGS}")
-
-else()
-  message ("CMAKE_Fortran_COMPILER full path: ${CMAKE_Fortran_COMPILER}")
-  message ("Fortran compiler: ${Fortran_COMPILER_NAME}")
-  message ("No optimized Fortran compiler flags are known, we just try -O3...")
-  set (CMAKE_Fortran_FLAGS_RELEASE "${CMAKE_Fortran_FLAGS_RELEASE} -O3 ${General_FFLAGS}")
-  set (CMAKE_Fortran_FLAGS_DEBUG   "${CMAKE_Fortran_FLAGS_DEBUG} -g -fbacktrace -fcheck=all -fbounds-check ${General_FFLAGS}")
-endif()
-
-#
-# Linker setup
-#
-if (NOT APPLE)
-  set (CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} -Wl,--gc-sections")
-  set (CMAKE_EXE_LINKER_FLAGS_MINSIZEREL "${CMAKE_EXE_LINKER_FLAGS_MINSIZEREL} -Wl,--gc-sections")
-endif (NOT APPLE)
-if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  # Only some distributions' GCC (Ubuntu's) links --as-needed by default;
-  # without it a program loads every library its static dependencies link,
-  # used or not.
-  set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--as-needed")
+elseif (CMAKE_Fortran_COMPILER_ID STREQUAL "Intel")
+  add_compile_options ("$<$<AND:$<COMPILE_LANGUAGE:Fortran>,$<CONFIG:Release,Debug>>:-f77rtl>")
+  add_link_options ("$<$<AND:$<LINK_LANGUAGE:Fortran>,$<CONFIG:Release,Debug>>:-f77rtl>")
 endif ()
 
+#
+# Executable linker options
+#
+set (_wsjt_executable "$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>")
+if (APPLE)
+  add_link_options (
+    "$<${_wsjt_executable}:LINKER:-headerpad_max_install_names>"
+    "$<${_wsjt_executable}:LINKER:-dead_strip_dylibs>"
+    )
+else ()
+  add_link_options ("$<$<AND:${_wsjt_executable},$<CONFIG:Release,MinSizeRel>>:LINKER:--gc-sections>")
+endif ()
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Avoid loading libraries used only by our static dependencies.
+  add_link_options ("$<${_wsjt_executable}:LINKER:--as-needed>")
+endif ()
+unset (_wsjt_executable)
 
 #
 # setup and test Fortran C/C++ interaction
@@ -180,8 +149,7 @@ if (WSJT_ENABLE_ASAN_UBSAN)
     -g1
     -O1
     )
-  target_link_libraries (wsjt_sanitizers INTERFACE
-    "-fsanitize=address,undefined")
+  target_link_options (wsjt_sanitizers INTERFACE "-fsanitize=address,undefined")
   link_libraries (wsjt_sanitizers)
   message (STATUS "AddressSanitizer and UndefinedBehaviorSanitizer enabled")
 elseif (WSJT_ENABLE_TSAN)
@@ -225,7 +193,7 @@ elseif (WSJT_ENABLE_TSAN)
     -g1
     -O1
     )
-  target_link_libraries (wsjt_sanitizers INTERFACE "-fsanitize=thread")
+  target_link_options (wsjt_sanitizers INTERFACE "-fsanitize=thread")
   link_libraries (wsjt_sanitizers)
   message (STATUS "ThreadSanitizer enabled")
 endif ()

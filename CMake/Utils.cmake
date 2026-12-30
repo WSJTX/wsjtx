@@ -154,9 +154,7 @@ add_executable (fst4sim lib/fst4/fst4sim.f90)
 wsjt_link_common_fortran (fst4sim)
 wsjt_add_simulator_usage_test (fst4sim "Usage:[ ]+fst4sim")
 if (WIN32)
-  set_target_properties (fst4sim PROPERTIES
-    LINK_FLAGS -Wl,--stack,0x4000000,--heap,0x6000000
-    )
+  target_link_options (fst4sim PRIVATE "LINKER:--stack,0x4000000,--heap,0x6000000")
 endif ()
 
 add_executable (ldpcsim240_101 lib/fst4/ldpcsim240_101.f90)
