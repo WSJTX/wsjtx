@@ -110,6 +110,14 @@ endif ()
 set (CMAKE_AUTOMOC ON)
 include_directories (${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_SOURCE_DIR})
 
+add_library (wsjt_test_logger OBJECT ${CMAKE_SOURCE_DIR}/Logger.cpp)
+set_target_properties (wsjt_test_logger PROPERTIES AUTOMOC OFF)
+target_link_libraries (wsjt_test_logger PUBLIC Boost::log_setup)
+
+add_library (wsjt_test_decoder_ipc OBJECT ${CMAKE_SOURCE_DIR}/DecoderIpc.cpp)
+set_target_properties (wsjt_test_decoder_ipc PROPERTIES AUTOMOC OFF)
+target_link_libraries (wsjt_test_decoder_ipc PUBLIC wsjt_cxx PRIVATE ${WSJT_QT_PACKAGE}::Core)
+
 add_subdirectory (unit/audio)
 add_subdirectory (unit/band_hopping)
 add_subdirectory (unit/common)

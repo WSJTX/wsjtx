@@ -2,8 +2,8 @@ add_executable (test_linrad_packet test_linrad_packet.cpp)
 target_link_libraries (test_linrad_packet ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_linrad_packet test_linrad_packet)
 
-add_executable (test_file_download test_file_download.cpp ${CMAKE_SOURCE_DIR}/Logger.cpp)
-target_link_libraries (test_file_download wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
+add_executable (test_file_download test_file_download.cpp)
+target_link_libraries (test_file_download wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 add_test (NAME test_file_download COMMAND test_file_download)
 
 add_executable (test_update_checker
@@ -15,18 +15,12 @@ target_link_libraries (test_update_checker ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PA
 wsjt_add_qt_test (test_update_checker test_update_checker)
 set_tests_properties (test_update_checker PROPERTIES TIMEOUT 30)
 
-add_executable (test_lotw_users
-  test_lotw_users.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-)
-target_link_libraries (test_lotw_users wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
+add_executable (test_lotw_users test_lotw_users.cpp)
+target_link_libraries (test_lotw_users wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_lotw_users test_lotw_users)
 
-add_executable (test_fox_verifier_url
-  test_fox_verifier_url.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-)
-target_link_libraries (test_fox_verifier_url wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
+add_executable (test_fox_verifier_url test_fox_verifier_url.cpp)
+target_link_libraries (test_fox_verifier_url wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_fox_verifier_url test_fox_verifier_url)
 
 add_executable (test_pskreporter_ipfix
@@ -139,29 +133,20 @@ add_executable (test_eqsl_upload test_eqsl_upload.cpp)
 target_link_libraries (test_eqsl_upload wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_eqsl_upload test_eqsl_upload)
 
-add_executable (test_message_client_adif test_message_client_adif.cpp ${CMAKE_SOURCE_DIR}/Logger.cpp)
-target_link_libraries (test_message_client_adif wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
+add_executable (test_message_client_adif test_message_client_adif.cpp)
+target_link_libraries (test_message_client_adif wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_client_adif test_message_client_adif)
 
-add_executable (test_message_client_replay
-  test_message_client_replay.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-  )
-target_link_libraries (test_message_client_replay wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
+add_executable (test_message_client_replay test_message_client_replay.cpp)
+target_link_libraries (test_message_client_replay wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_client_replay test_message_client_replay)
 
-add_executable (test_message_client_inhibit_status
-  test_message_client_inhibit_status.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-  )
-target_link_libraries (test_message_client_inhibit_status wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
+add_executable (test_message_client_inhibit_status test_message_client_inhibit_status.cpp)
+target_link_libraries (test_message_client_inhibit_status wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_client_inhibit_status test_message_client_inhibit_status)
 
-add_executable (test_message_client_parsing
-  test_message_client_parsing.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-  )
-target_link_libraries (test_message_client_parsing wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
+add_executable (test_message_client_parsing test_message_client_parsing.cpp)
+target_link_libraries (test_message_client_parsing wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_client_parsing test_message_client_parsing)
 
 add_executable (test_message_server
@@ -170,11 +155,8 @@ add_executable (test_message_server
 target_link_libraries (test_message_server wsjtx_udp-static ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_server test_message_server)
 
-add_executable (test_message_jtty_text
-  test_message_jtty_text.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-  )
-target_link_libraries (test_message_jtty_text wsjt_qt wsjtx_udp-static Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
+add_executable (test_message_jtty_text test_message_jtty_text.cpp)
+target_link_libraries (test_message_jtty_text wsjt_qt wsjtx_udp-static wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_message_jtty_text test_message_jtty_text)
 
 add_executable (test_cloudlog_connection_check
