@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <cmath>
+#include <optional>
 #include <sstream>
 #include <boost/log/trivial.hpp>
 #include <boost/log/utility/setup/console.hpp>
