@@ -1313,6 +1313,18 @@ add_executable (wsjtx MACOSX_BUNDLE
   )
 
 add_dependencies (wsjtx jt9 wsprd)
+if (APPLE)
+  # A decoder-only rebuild does not relink the app or run its post-build commands.
+  add_custom_target (wsjtx_bundle_jt9
+    COMMAND ${CMAKE_COMMAND}
+      "-DJT9=$<TARGET_FILE:jt9>"
+      "-DBUNDLE_DIR=$<TARGET_FILE_DIR:wsjtx>"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/StageJt9.cmake"
+    COMMENT "Checking bundled jt9"
+    VERBATIM
+    )
+  add_dependencies (wsjtx wsjtx_bundle_jt9)
+endif ()
 wsjt_qt_link_gui_entrypoint (wsjtx)
 wsjt_enable_qt_automoc (wsjtx)
 target_sources (wsjtx PRIVATE widgets/mainwindow_qso.cpp)
@@ -1491,17 +1503,6 @@ if (WSJT_ENABLE_TESTS)
       PROCESSORS 1)
   endforeach ()
 endif ()
-
-if (APPLE)
-  add_custom_command(
-      TARGET wsjtx
-      POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different 
-      "${CMAKE_BINARY_DIR}/jt9"
-      "$<TARGET_FILE_DIR:wsjtx>"
-      COMMENT "Copying $<TARGET_FILE_DIR:jt9> into the Contents/MacOS/ directory"
-  )
-endif (APPLE)
 
 if (WSJT_CREATE_WINMAIN)
   set_target_properties (wsjtx PROPERTIES WIN32_EXECUTABLE ON)
@@ -1981,13 +1982,6 @@ if (APPLE)
     "${CMAKE_POSTFLIGHT_SCRIPT}")
   configure_file ("${wsjtx_SOURCE_DIR}/Darwin/postupgrade.sh.in"
     "${CMAKE_POSTUPGRADE_SCRIPT}")
-  add_custom_command(
-          TARGET wsjtx POST_BUILD
-          COMMAND ${CMAKE_COMMAND} -E copy
-          $<TARGET_FILE:jt9>
-          $<TARGET_BUNDLE_CONTENT_DIR:wsjtx>/MacOS/
-          COMMENT "Copying jt9 into WSJT-X bundle"
-  )
 endif ()
 
 
