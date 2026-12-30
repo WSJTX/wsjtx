@@ -13,6 +13,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QTime>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtEndian>
@@ -246,6 +247,8 @@ namespace DecodeMargin
     static QRegularExpression const time {R"(\d{6}_(\d{4}(?:\d{2})?))"};
     auto digits = time.match (file_name).captured (1);
     digits = digits.leftJustified (6, '0');
+    // the decoder refuses a time that isn't one: digits that only look like it
+    if (!QTime::fromString (digits, "HHmmss").isValid ()) digits = "000000";
     return digits.mid (0, 2) + ':' + digits.mid (2, 2) + ':' + digits.mid (4, 2);
   }
 
@@ -536,7 +539,12 @@ namespace DecodeMargin
       if (std::none_of (workers_.cbegin (), workers_.cend (), current)) return;
       fail (tr ("The decoder stopped with code %1 %2").arg (code).arg (QString::fromLocal8Bit (worker->errors)));
     }, Qt::QueuedConnection);
-    connect (process, &QProcess::errorOccurred, this, [this, process] (QProcess::ProcessError error) {
+    connect (process, &QProcess::errorOccurred, this, [this, worker, process] (QProcess::ProcessError error) {
+      // queued as above: the decoder may be gone by now
+      auto const current = [worker, process] (std::unique_ptr<Worker> const& w) {
+        return w.get () == worker && w->process.get () == process;
+      };
+      if (std::none_of (workers_.cbegin (), workers_.cend (), current)) return;
       if (QProcess::FailedToStart == error) fail (tr ("Cannot start the decoder: %1").arg (process->errorString ()));
     }, Qt::QueuedConnection);
     QStringList args {"-a", ".", "-t", "."};

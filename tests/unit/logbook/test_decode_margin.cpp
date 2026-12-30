@@ -131,6 +131,7 @@ private Q_SLOTS:
     QCOMPARE (period_label ("261223_1807.wav"), QString {"18:07:00"});
     QCOMPARE (period_label ("210703_133430.wav"), QString {"13:34:30"});
     QCOMPARE (period_label ("recording.wav"), QString {"00:00:00"});
+    QCOMPARE (period_label ("202612_301807.wav"), QString {"00:00:00"});
 
     Decode decode;
     QVERIFY (parse_decode (QJsonDocument::fromJson (
@@ -234,6 +235,8 @@ private Q_SLOTS:
 
     // entered the wrong way round, the two are swapped
     s.my_call = "G3XYZ";
+    s.my_grid = "IO91";
+    s.dx_grid = "FN42";
     dialog.use_main_window ();
     dialog.start ();
     QTRY_VERIFY_WITH_TIMEOUT (prompt (), 60000);
@@ -242,6 +245,9 @@ private Q_SLOTS:
     QTRY_VERIFY_WITH_TIMEOUT (!dialog.running (), 60000);
     QCOMPARE (dialog.settings ().my_call, QString {"W9BAD"});
     QCOMPARE (dialog.settings ().dx_call, QString {"G3XYZ"});
+    // the grids change places with the calls, a report having none of its own
+    QCOMPARE (dialog.settings ().my_grid, QString {"FN42"});
+    QCOMPARE (dialog.settings ().dx_grid, QString {"IO91"});
 
     // Stop ends the run
     dialog.use_main_window ();

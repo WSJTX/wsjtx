@@ -237,7 +237,7 @@ DecodeMarginDialog::DecodeMarginDialog (QSettings * settings, SettingsFunction m
   decoder_form->addRow (tr ("Submode"), submode_);
   decoder_form->addRow (tr ("Depth"), depth_);
   decoder_form->addRow (tr ("Rx frequency (Hz)"), rx_ = spin ("rx", 0, 5000));
-  decoder_form->addRow (tr ("F Tol (Hz)"), tol_ = spin ("tol", 1, 2500));
+  decoder_form->addRow (tr ("F Tol (Hz)"), tol_ = spin ("tol", 1, 1000));
   decoder_form->addRow (tr ("Max Drift"), drift_ = spin ("drift", 0, 50));
   drift_->setToolTip (tr ("Maximum drift rate in units of symbol rate per transmission."));
   decoder_form->addRow (tr ("Last message sent"), progress_);
@@ -794,8 +794,7 @@ void DecodeMarginDialog::ask_station (QString const& message, QString const& sen
     if (DecodeMargin::same_station (sender, trial_.my_call))
       {
         trial_.my_call = trial_.dx_call;
-        trial_.my_grid = trial_.dx_grid;
-        trial_.dx_grid.clear ();
+        std::swap (trial_.my_grid, trial_.dx_grid);
       }
     else if (!DecodeMargin::same_station (sender, trial_.dx_call))
       {

@@ -52,6 +52,7 @@ public:
   void start ();
   void stop ();
   void clear_results ();       //!< the plot and answers; keeps recordings and settings
+  void write_settings ();
   bool running () const;
   DecodeMargin::Settings settings () const;
 
@@ -64,7 +65,6 @@ private:
   QString label (QString const& path) const;   //!< the name, with its folder if two are alike
   void limit_submodes ();
   void read_settings ();
-  void write_settings ();
   void show_settings (DecodeMargin::Settings const&);
   void choose_files ();
   void remove_files ();

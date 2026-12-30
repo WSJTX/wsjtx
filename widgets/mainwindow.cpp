@@ -2676,6 +2676,7 @@ MainWindow::~MainWindow()
     m_wav_load_coordinator.waitForFinished ();
   }
   if(m_sunNoiseDialog) m_sunNoiseDialog.reset ();
+  if(m_decodeMarginDialog) m_decodeMarginDialog.reset ();
   if(m_QSYMessageCreatorWidget) m_QSYMessageCreatorWidget.reset ();
   if(m_QSYMessageWidget) m_QSYMessageWidget.reset ();
   if(m_qsymonitorWidget) m_qsymonitorWidget.reset ();
@@ -6619,6 +6620,7 @@ void MainWindow::closeEvent(QCloseEvent * e)
   }
   m_astroWidget.reset ();
   if(m_sunNoiseDialog) m_sunNoiseDialog.reset ();
+  if(m_decodeMarginDialog) m_decodeMarginDialog.reset ();
   if(m_QSYMessageCreatorWidget) {
     QCloseEvent closeEvent;
     QApplication::sendEvent(m_QSYMessageCreatorWidget.data(), &closeEvent);
@@ -14471,6 +14473,7 @@ void MainWindow::saveToolWindowSettings ()
 {
   if (m_msgAvgWidget) m_msgAvgWidget->write_settings ();
   if (m_sunNoiseDialog) m_sunNoiseDialog->write_settings ();
+  if (m_decodeMarginDialog) m_decodeMarginDialog->write_settings ();
   if (m_foxLogWindow) m_foxLogWindow->write_settings ();
   if (m_contestLogWindow) m_contestLogWindow->write_settings ();
   if (m_QSYMessageCreatorWidget) m_QSYMessageCreatorWidget->write_settings ();
