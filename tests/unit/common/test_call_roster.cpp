@@ -20,6 +20,8 @@
 #include <QToolButton>
 #include <QWidget>
 
+#include <atomic>
+
 #include "Network/HeardByMqtt.hpp"
 #include "models/CallRosterModel.hpp"
 #include "models/CallRosterProxyModel.hpp"
@@ -1054,8 +1056,10 @@ void TestCallRoster::spotConsentToggleFlow ()
 void TestCallRoster::mqttLiveSpotIntegrationStallAndOutageRecovery ()
 {
   using namespace fake_broker;
+  using FeedState = CallRosterWidget::FeedState;
 
   qint64 const nowSec = QDateTime::currentSecsSinceEpoch ();
+  std::atomic<bool> sendRecovery {false};
   Broker broker {{[nowSec] (Broker& br, Conn& c) {
     if (!br.handshake (c)) return;
     QJsonObject validSpot {
@@ -1071,26 +1075,26 @@ void TestCallRoster::mqttLiveSpotIntegrationStallAndOutageRecovery ()
       {"sc", "W1AW"}, {"rc", "DL2AAA"}, {"md", "FT4"}, {"rp", -4},
       {"f", 14080500.0}, {"t", double (nowSec - 10)}, {"b", "20m"}};
 
-    Broker::send (c, Broker::publish ("pskr/filter/v2/20m/FT8/W1AW/JA1XYZ/FN31/PM95/291/339", json (validSpot)));
     Broker::send (c, Broker::publish ("pskr/filter/v2/20m/FT8//DL2AAA/FN31/JO62/291/230", json (emptySender)));
     Broker::send (c, Broker::publish ("pskr/filter/v2/20m/FT8/K9OTHER/DL2AAA/EN52/JO62/291/230", json (wrongSender)));
     Broker::send (c, Broker::publish ("pskr/filter/v2/20m/FT4/W1AW/DL2AAA/FN31/JO62/291/230", json (wrongMode)));
+    Broker::send (c, Broker::publish ("pskr/filter/v2/20m/FT8/W1AW/JA1XYZ/FN31/PM95/291/339", json (validSpot)));
 
     // First connection simulates a stalled leaf (unchanged status_topic).
-    br.listen (c, 4000, [] (Conn& conn, QString const& topic) {
+    br.listen (c, 30000, [] (Conn& conn, QString const& topic) {
         Broker::send (conn, Broker::publish (topic, "2026-12-21T00:00:00Z"));
         Broker::send (conn, Broker::publish (topic, "2026-12-21T00:00:00Z"));
       });
-  }, [nowSec] (Broker& br, Conn& c) {
-    // Second connection stays quiet briefly so we verify Stalled is preserved across
-    // reconnect (never flashing Live or Unavailable), then delivers a fresh spot.
+  }, [nowSec, &sendRecovery] (Broker& br, Conn& c) {
     if (!br.handshake (c)) return;
-    br.listen (c, 220);
+    while (!sendRecovery && br.running () && c.s->state () == QAbstractSocket::ConnectedState)
+      br.listen (c, 50);
+    if (!br.running () || c.s->state () != QAbstractSocket::ConnectedState) return;
     QJsonObject recovery {
       {"sc", "W1AW"}, {"rc", "JA1XYZ"}, {"md", "FT8"}, {"rp", -7},
       {"f", 14074500.0}, {"t", double (nowSec + 10)}, {"b", "20m"}};
     Broker::send (c, Broker::publish ("pskr/filter/v2/20m/FT8/W1AW/JA1XYZ/FN31/PM95/291/339", json (recovery)));
-    br.listen (c, 3000);
+    br.listen (c, 30000);
   }}};
   broker.start_and_wait ();
 
@@ -1109,10 +1113,8 @@ void TestCallRoster::mqttLiveSpotIntegrationStallAndOutageRecovery ()
 
   roster->setMqttOptions (fast (broker.port ()));
   CallRosterWidget::SpotTiming timing;
-  timing.silentAfterMs = 150;
   timing.checkWindowMs = 250;
-  timing.checkEveryMs = 300;
-  timing.silentRetryMs = 300;
+  timing.silentRetryMs = 60000;
   timing.reconnectOnSilent = true;
   timing.reconnectEveryMs = 60000;
   timing.reconnectDelayMinMs = 80;
@@ -1130,7 +1132,7 @@ void TestCallRoster::mqttLiveSpotIntegrationStallAndOutageRecovery ()
   // Showing with spots disabled makes zero connections.
   widget.show ();
   QVERIFY (QTest::qWaitForWindowExposed (&widget));
-  QTest::qWait (150);
+  QVERIFY (!roster->mqtt ()->running ());
   QCOMPARE (broker.connections (), 0);
 
   // Opt in: connects, attaches JA1XYZ FT8 spot, rejects empty/wrong sender and FT4 spot.
@@ -1145,36 +1147,40 @@ void TestCallRoster::mqttLiveSpotIntegrationStallAndOutageRecovery ()
   QVERIFY (pskBtn->toolTip ().contains ("Philip Gladstone"));
   QVERIFY (pskBtn->toolTip ().contains ("Tom Fanning M0LTE"));
 
-  // After quiet period, health check sees unchanged status_topic -> Stalled & degraded dimming.
-  // Across the silent-feed reconnect, status must stay Stalled (never flashing Live or Unavailable)
-  // until the fresh spot arrives and restores Live.
-  bool sawBadStateDuringSilentReconnect = false;
-  auto connGuard = connect (roster->mqtt (), &HeardByMqtt::status_changed, roster, [&] (QString const&) {
-      auto const s = roster->spotFeedState ();
-      if (broker.connections () >= 1 && s == CallRosterWidget::FeedState::Unavailable)
-        sawBadStateDuringSilentReconnect = true;
+  // The health check marks the feed Stalled. A new subscription alone must not clear that verdict.
+  auto * mqtt = roster->mqtt ();
+  QSignalSpy checks {mqtt, &HeardByMqtt::feed_checked};
+  QStringList unexpectedReconnectStatuses;
+  QObject reconnectContext;
+  auto const reconnectObserver = connect (mqtt, &HeardByMqtt::status_changed, &reconnectContext, [&] (QString const& status) {
+      if (!checks.isEmpty () && roster->spotFeedState () != FeedState::Stalled)
+        unexpectedReconnectStatuses << status;
     });
-  QTest::qWait (200);
+  timing.silentAfterMs = 0;
+  roster->setSpotTiming (timing);
   roster->tickNow (QDateTime::currentMSecsSinceEpoch ());
-  QTRY_COMPARE_WITH_TIMEOUT (roster->spotFeedState (), CallRosterWidget::FeedState::Stalled, 3000);
+  QVERIFY (mqtt->checking ());
+  QTRY_VERIFY_WITH_TIMEOUT (!checks.isEmpty (), 5000);
+  QCOMPARE (checks.first ().at (0).toBool (), false);
+  QCOMPARE (roster->spotFeedState (), FeedState::Stalled);
   QVERIFY (pskBtn->text ().contains ("Stalled"));
   QVERIFY (model->spotsFeedDegraded ());
   QVERIFY (model->index (0, CallRosterModel::Spot).data (CallRosterModel::HasSpotRole).toBool ());
   QVERIFY (!model->index (0, CallRosterModel::Spot).data (CallRosterModel::SpotRecentRole).toBool ());
 
-  QTRY_COMPARE_WITH_TIMEOUT (broker.connections (), 2, 3000);
-  // Immediately upon reconnect before the recovery spot arrives, status remains Stalled.
-  QTRY_VERIFY_WITH_TIMEOUT (roster->mqtt ()->subscribed (), 3000);
-  if (!model->spotAt (0).has_value () || model->spotAt (0)->snr != -7)
-    {
-      QCOMPARE (roster->spotFeedState (), CallRosterWidget::FeedState::Stalled);
-    }
-  QTRY_VERIFY_WITH_TIMEOUT (model->spotAt (0).has_value () && model->spotAt (0)->snr == -7, 3000);
-  QCOMPARE (roster->spotFeedState (), CallRosterWidget::FeedState::Live);
-  QVERIFY (!sawBadStateDuringSilentReconnect);
+  QTRY_COMPARE_WITH_TIMEOUT (mqtt->stats ().connects, 2, 5000);
+  QCOMPARE (broker.connections (), 2);
+  QVERIFY (mqtt->subscribed ());
+  QVERIFY2 (unexpectedReconnectStatuses.isEmpty (), qPrintable (unexpectedReconnectStatuses.join ('\n')));
+  QCOMPARE (roster->spotFeedState (), FeedState::Stalled);
+  QCOMPARE (mqtt->stats ().failures, 0);
+  disconnect (reconnectObserver);
+
+  sendRecovery = true;
+  QTRY_VERIFY_WITH_TIMEOUT (model->spotAt (0).has_value () && model->spotAt (0)->snr == -7, 5000);
+  QCOMPARE (roster->spotFeedState (), FeedState::Live);
   QVERIFY (!model->spotsFeedDegraded ());
   QVERIFY (model->index (0, CallRosterModel::Spot).data (CallRosterModel::SpotRecentRole).toBool ());
-  disconnect (connGuard);
 
   // When a spotted station exists (JA1XYZ) but another filter (search text) hides it while
   // DL2AAA still matches search text, Heard Me notice must reflect that other filters hid the
