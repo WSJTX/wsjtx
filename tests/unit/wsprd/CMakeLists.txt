@@ -10,7 +10,6 @@ add_executable (test_wav_metadata
   test_wav_metadata.c
   ${CMAKE_SOURCE_DIR}/lib/wsprd/wav_metadata.c)
 target_include_directories (test_wav_metadata PRIVATE ${CMAKE_SOURCE_DIR})
-set_target_properties (test_wav_metadata PROPERTIES AUTOMOC OFF)
 add_test (NAME test_wav_metadata COMMAND test_wav_metadata)
 set_tests_properties (test_wav_metadata PROPERTIES LABELS "decoder;wsprd" TIMEOUT 60)
 
@@ -122,7 +121,6 @@ add_executable (test_wspr_fano
   ${CMAKE_SOURCE_DIR}/lib/wsprd/fano.c
   ${CMAKE_SOURCE_DIR}/lib/wsprd/tab.c)
 target_include_directories (test_wspr_fano PRIVATE ${CMAKE_SOURCE_DIR})
-set_target_properties (test_wspr_fano PROPERTIES AUTOMOC OFF)
 add_test (NAME test_wspr_fano COMMAND test_wspr_fano)
 set_tests_properties (test_wspr_fano PROPERTIES LABELS "decoder;wspr" TIMEOUT 10)
 
@@ -132,7 +130,6 @@ foreach (component noncoherent demodulation)
     ${CMAKE_SOURCE_DIR}/lib/wsprd/wspr_noncoherent.c)
   target_include_directories (test_wspr_${component} PRIVATE ${CMAKE_SOURCE_DIR})
   target_link_libraries (test_wspr_${component} PRIVATE ${LIBM_LIBRARIES})
-  set_target_properties (test_wspr_${component} PROPERTIES AUTOMOC OFF)
   add_test (NAME test_wspr_${component} COMMAND test_wspr_${component})
   set_tests_properties (test_wspr_${component} PROPERTIES LABELS "decoder;wspr" TIMEOUT 60)
 endforeach ()

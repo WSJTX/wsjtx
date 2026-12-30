@@ -44,7 +44,6 @@ foreach (codec wsjtx map65)
   target_compile_definitions (test_rs_${codec} PRIVATE BIGSYM=1)
   target_include_directories (test_rs_${codec} PRIVATE ${codec_dir})
   target_compile_features (test_rs_${codec} PRIVATE c_std_99)
-  set_target_properties (test_rs_${codec} PROPERTIES AUTOMOC OFF)
   add_test (NAME test_rs_${codec} COMMAND test_rs_${codec})
   set_tests_properties (test_rs_${codec} PROPERTIES TIMEOUT 15)
 endforeach ()
@@ -53,8 +52,6 @@ add_executable (test_interleave63
   test_interleave63.f90
   ${CMAKE_SOURCE_DIR}/lib/interleave63.f90
   ${CMAKE_SOURCE_DIR}/lib/move.f90)
-set_target_properties (test_interleave63 PROPERTIES
-  AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 add_test (NAME test_interleave63 COMMAND test_interleave63)
 
 add_executable (test_jt65_xcor_silence

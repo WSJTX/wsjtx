@@ -129,6 +129,7 @@ set_tests_properties (test_configuration_history_sources_scaled PROPERTIES
 add_executable (test_direct_hamlib_recovery test_direct_hamlib_recovery.cpp)
 target_link_libraries (test_direct_hamlib_recovery ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 add_test (NAME test_direct_hamlib_recovery COMMAND test_direct_hamlib_recovery)
+wsjt_enable_qt_automoc (test_direct_hamlib_recovery)
 
 add_executable (test_callsign_validator
   test_callsign_validator.cpp
@@ -179,6 +180,7 @@ set_tests_properties (test_central_layout PROPERTIES ENVIRONMENT "QT_QPA_PLATFOR
 add_executable (test_multi_settings_permissions test_multi_settings_permissions.cpp)
 target_link_libraries (test_multi_settings_permissions wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test)
 add_test (NAME test_multi_settings_permissions COMMAND test_multi_settings_permissions)
+wsjt_enable_qt_automoc (test_multi_settings_permissions)
 
 add_executable (test_fox_operator_actions
   test_fox_operator_actions.cpp
@@ -226,6 +228,7 @@ wsjt_add_qt_test (test_http_user_agent test_http_user_agent)
 add_executable (test_hamlib_library_files test_hamlib_library_files.cpp)
 target_link_libraries (test_hamlib_library_files wsjt_qt ${WSJT_QT_PACKAGE}::Test)
 add_test (NAME test_hamlib_library_files COMMAND test_hamlib_library_files)
+wsjt_enable_qt_automoc (test_hamlib_library_files)
 
 add_executable (test_fox_guard_bands
   test_fox_guard_bands.cpp

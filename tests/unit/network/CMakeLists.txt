@@ -5,6 +5,7 @@ wsjt_add_qt_test (test_linrad_packet test_linrad_packet)
 add_executable (test_file_download test_file_download.cpp)
 target_link_libraries (test_file_download wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 add_test (NAME test_file_download COMMAND test_file_download)
+wsjt_enable_qt_automoc (test_file_download)
 
 add_executable (test_update_checker
   test_update_checker.cpp
@@ -88,6 +89,7 @@ add_executable (test_livecqview_window
 target_include_directories (test_livecqview_window PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/widgets ${CMAKE_BINARY_DIR})
 target_link_libraries (test_livecqview_window wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Widgets)
 add_test (NAME test_livecqview_window COMMAND test_livecqview_window)
+wsjt_enable_qt_automoc (test_livecqview_window)
 set_tests_properties (test_livecqview_window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
 add_executable (test_map65_pskreporter_settings

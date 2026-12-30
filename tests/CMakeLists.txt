@@ -9,6 +9,7 @@ if (WSJT_CAPTURE_QTTEST_REPORTS)
 endif ()
 
 function (wsjt_add_qt_test name executable)
+  wsjt_enable_qt_automoc (${executable})
   set (report_options "")
   if (WSJT_CAPTURE_QTTEST_REPORTS)
     # Some CTest entries match QtTest's console output to confirm a data row ran.
@@ -107,7 +108,6 @@ if (WSJT_BUILD_FORTRAN_OPENMP)
   add_compile_options ("$<$<AND:$<OR:$<COMPILE_LANGUAGE:C>,$<COMPILE_LANGUAGE:CXX>>,$<C_COMPILER_ID:GNU>>:${OpenMP_C_FLAGS}>")
 endif ()
 
-set (CMAKE_AUTOMOC ON)
 include_directories (${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_SOURCE_DIR})
 
 add_library (wsjt_test_logger OBJECT ${CMAKE_SOURCE_DIR}/Logger.cpp)
