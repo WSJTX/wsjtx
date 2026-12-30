@@ -2639,6 +2639,130 @@ private slots:
     QCOMPARE (k.failures, 0);
   }
 
+  // A changed station offset can put the radio on a frequency that it refuses.
+  void aRefusedReceiveFrequencyHoldsTransmission ()
+  {
+    auto& d = dialog ();
+    Keying k {*configuration_, d, TransceiverFactory::split_mode_none, 14074000};
+    auto const nominal = RigFrequencyChangePolicy::ChangeKind::NominalQsy;
+    QVERIFY (configuration_->transceiver_frequency (14074000, nominal));
+    k.answer ();
+    QVERIFY (configuration_->radio_mode_ready ());
+
+    d.stations_.station_list ({{QStringLiteral ("20m"), 56000000, {}}});
+    QVERIFY (configuration_->transceiver_frequency (14074000, nominal));
+    auto const refuse = [&] {
+      auto const request = k.commands.last ().frequency_request (RigFrequency::Path::Rx);
+      QCOMPARE (request.target, Radio::Frequency {70074000});
+      RigFrequency::Result result {request, RigFrequency::Outcome::Pending, RigFrequency::Basis::Retained, 14074000};
+      d.handle_frequency_result (result);
+      result.outcome = RigFrequency::Outcome::Deferred;
+      result.refused = true;
+      d.handle_frequency_result (result);
+    };
+    auto const retry = [&] {
+      d.frequency_adapter_.resume_deferred ();
+      d.dispatch_frequencies ();
+    };
+    auto const held = [&] {
+      return configuration_->refused_rx_frequency () == 70074000 && !configuration_->radio_mode_ready ();
+    };
+    refuse ();
+    QVERIFY (held ());
+    auto const sent = k.commands.size ();
+    configuration_->transceiver_ptt (true);
+    configuration_->transceiver_tune (true);
+    QCOMPARE (k.commands.size (), sent);
+    retry ();
+    QVERIFY (held ());
+    refuse ();
+    QVERIFY (held ());
+
+    d.stations_.station_list ({});
+    QVERIFY (configuration_->transceiver_frequency (14074000, nominal));
+    QVERIFY (held ());
+    retry ();
+    k.answer ();
+    QCOMPARE (configuration_->refused_rx_frequency (), Radio::Frequency {0});
+    QVERIFY (configuration_->radio_mode_ready ());
+    configuration_->transceiver_ptt (true);
+    QVERIFY (k.commands.last ().ptt ());
+    configuration_->transceiver_ptt (false);
+    QCOMPARE (k.failures, 0);
+  }
+
+  void aStationOffsetChangeHoldsTransmissionUntilBothFrequenciesFollow_data ()
+  {
+    QTest::addColumn<int> ("splitMode");
+    QTest::newRow ("none") << int (TransceiverFactory::split_mode_none);
+    QTest::newRow ("rig") << int (TransceiverFactory::split_mode_rig);
+    QTest::newRow ("fake it") << int (TransceiverFactory::split_mode_emulate);
+  }
+
+  void aStationOffsetChangeHoldsTransmissionUntilBothFrequenciesFollow ()
+  {
+    QFETCH (int, splitMode);
+    bool const split = splitMode != TransceiverFactory::split_mode_none;
+    auto& d = dialog ();
+    auto const nominal = RigFrequencyChangePolicy::ChangeKind::NominalQsy;
+    Keying k {*configuration_, d, splitMode, 14074000};
+    QVERIFY (configuration_->transceiver_frequency (14074000, nominal));
+    k.answer ();
+    if (split)
+      {
+        QVERIFY (configuration_->transceiver_tx_frequency (14073500, RigFrequencyChangePolicy::ChangeKind::TxPathCorrection));
+        k.answer ();
+      }
+    QVERIFY (configuration_->radio_mode_ready ());
+
+    // One request from before the change is still on its way.
+    QVERIFY (configuration_->transceiver_frequency (14075000, nominal));
+    auto const before = k.commands.last ();
+    d.stations_.station_list ({{QStringLiteral ("20m"), 1000000, {}}});
+    configuration_->hold_tx_for_station_offset ();
+    QVERIFY (configuration_->dial_resend_needed ());
+    auto const sent = k.commands.size ();
+    configuration_->transceiver_ptt (true);
+    QCOMPARE (k.commands.size (), sent);
+    k.answer (before);
+    QVERIFY (configuration_->tx_start_held ());
+    QVERIFY (configuration_->dial_resend_needed ());
+
+    // The receive frequency alone does not do: a key-down would carry the old transmit frequency.
+    if (split)
+      {
+        QVERIFY (configuration_->transceiver_frequency (14075000, nominal));
+        k.answer ();
+        QVERIFY (configuration_->tx_start_held ());
+        QVERIFY (configuration_->dial_resend_needed ());
+      }
+
+    QVERIFY (configuration_->transceiver_frequency (14075000, nominal));
+    auto const rx = k.commands.last ();
+    configuration_->resend_tx_frequency ();
+    auto const tx = k.commands.last ();
+    QVERIFY (!configuration_->dial_resend_needed ());
+    k.answer (rx);
+    QVERIFY (configuration_->radio_mode_ready ());
+    configuration_->transceiver_ptt (true);
+    QVERIFY (k.commands.last ().ptt ());
+    if (split) QCOMPARE (k.commands.last ().tx_frequency (), Radio::Frequency {15073500});
+    configuration_->transceiver_ptt (false);
+    if (split) k.answer (tx);
+    QCOMPARE (k.failures, 0);
+
+    // The radio may come back on the frequency of the old offset.
+    d.stations_.station_list ({});
+    configuration_->hold_tx_for_station_offset ();
+    d.mark_rig_offline ();
+    QVERIFY (configuration_->tx_start_held () && !configuration_->radio_mode_ready ());
+    configuration_->transceiver_frequency (14075000, nominal);
+    configuration_->resend_tx_frequency ();
+    for (int i = k.commands.size () - (split ? 2 : 1); i >= 0 && i < k.commands.size (); ++i) k.answer (k.commands.at (i));
+    QVERIFY (!configuration_->tx_start_held ());
+    d.stations_.station_list ({});
+  }
+
   // A mode change that waits for an Rx correction the transceiver defers is
   // held with it. The correction's retry carries no mode, so the mode is sent
   // on its own once the request is established.

@@ -599,7 +599,10 @@ private:
     QTest::newRow ("rejected, Fake It") << int {-RIG_ERJCTED} << true << true << true;
     QTest::newRow ("no answer") << int {-RIG_ETIMEOUT} << true << false << false;
     QTest::newRow ("connection lost") << int {-RIG_EIO} << true << false << false;
-    QTest::newRow ("another rig") << int {-RIG_ERJCTED} << false << false << false;
+    QTest::newRow ("another rig, rejected") << int {-RIG_ERJCTED} << false << false << true;
+    QTest::newRow ("another rig, invalid frequency") << int {-RIG_EINVAL} << false << false << true;
+    QTest::newRow ("another rig, protocol error") << int {-RIG_EPROTO} << false << false << false;
+    QTest::newRow ("another rig, no answer") << int {-RIG_ETIMEOUT} << false << false << false;
   }
 
   Q_SLOT void aRefusedFrequencyIsNotARigFailure ()

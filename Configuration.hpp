@@ -532,6 +532,32 @@ public:
   void set_tx_antenna_hold (bool hold);
   bool tx_antenna_hold () const;
 
+  // The radio's own frequency for a receive frequency that it refused, zero when none is refused.
+  // The radio is then not where the dial and the station offset say, so transmission is held
+  // (radio_mode_ready () is false) until it accepts one.
+  Frequency refused_rx_frequency () const;
+
+  // The station offset for the dial was changed: transmission is held until the radio has accepted
+  // the receive frequency that the new offset gives. Closing the rig does not end it, because the
+  // radio may come back on the frequency of the old offset.
+  void hold_tx_for_station_offset ();
+  bool station_offset_hold () const;
+
+  // Transmission is held for one of the two reasons above and no request with the present station
+  // offset is on its way, so the dial has to be sent again. replaces_retry () says that a refused
+  // request with an older offset is still being retried.
+  bool dial_resend_needed () const;
+  bool replaces_retry () const;
+
+  // Send the latest transmit frequency again with the present station offset.
+  void resend_tx_frequency ();
+
+  // Transmission is held for a reason that preparing the radio mode does not end.
+  bool tx_start_held () const
+  {
+    return tx_antenna_hold () || refused_rx_frequency () || station_offset_hold ();
+  }
+
   // While set, transmission is held (radio_mode_ready () is false): a radio IQ rig is being opened
   // again and what this application had is not yet sent to the new connection. prepare_radio_mode ()
   // is not held: restoring the dial needs it. It does not hold another rig that was

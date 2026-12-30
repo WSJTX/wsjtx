@@ -38,6 +38,7 @@
 #include <memory>
 #include <optional>
 
+class StationList;
 class QHBoxLayout;
 class WaitFeaturesApplicationTestController;
 namespace DecoderIpc {class Session;}
@@ -1025,6 +1026,7 @@ private:
   void startPendingRigTune ();
   void cancelRigTune ();
   void updateRadioModeStatus ();
+  void noteUnresolvedRefusal (Frequency dial);
   void set_mode (QString const& mode, ModeEntry::RetunePolicy = ModeEntry::RetunePolicy::Working);
   void dispatchTxRequest (TxEvidence::TxRequest const& request);
   void beginTxEvidenceSession ();
@@ -1769,6 +1771,7 @@ private:
   // labels in status bar
   QLabel tx_status_label;
   bool m_radioModeStatusVisible {false};
+  std::pair<quint64, Frequency> m_refusalShown;  // rig connection and dial plus offset, so that a retry or a new Doppler correction is not reported again
   bool m_pendingRigTune {false};
   bool m_tx_inhibited {false};
   QLabel config_label;
@@ -2242,10 +2245,12 @@ private:
                                    double msk144_tr_period = 0.);
   bool requestAlternateBandFrequency (Frequency);
   bool reapplyCurrentRigFrequencyCorrection ();
-  // After Settings: if the station (transverter) offset for the unchanged dial
-  // changed, the radio still has the old mapping, so send the dial again.
-  bool reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,
-                                            Radio::FrequencyDelta offset_before);
+  // Sends the dial again if Tx is held for it and no such request is on its way.
+  bool resendHeldDial (bool transmitting_requested = false);
+  // After Settings: if the station (transverter) offset for the dial changed, the radio still has
+  // the old mapping, so send the dial again.
+  bool stationOffsetChanged (StationList const& stations_before) const;
+  bool reapplyDialAfterStationOffsetChange (StationList const& stations_before);
   void restoreOperatingBandSelection ();
   void WSPR_history(Frequency dialFreq, int ndecodes);
   QString beacon_start_time (int n = 0);

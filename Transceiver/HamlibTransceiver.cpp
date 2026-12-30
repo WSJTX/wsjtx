@@ -1342,7 +1342,8 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
       // The radio answered, so the connection is alive. Closing the rig would only have the same
       // frequency restored and refused again. A radio that refuses the frequency it is on has
       // another fault. The poll can set the current dial again, which does not end the refusal.
-      bool const refused = interlock_refusal_ && (-RIG_EPROTO == rc || -RIG_ERJCTED == rc)
+      // A protocol error is an answer only from a radio IQ rig; from others it can be a garbled reply.
+      bool const refused = (-RIG_ERJCTED == rc || -RIG_EINVAL == rc || (interlock_refusal_ && -RIG_EPROTO == rc))
         && !state ().ptt () && still_on && still_on != f && refuse_frequency (RigFrequency::Path::Rx);
       if (applying_frequency_request (RigFrequency::Path::Rx)) frequency_refused_ = refused;
       if (refused)
