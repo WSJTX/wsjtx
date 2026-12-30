@@ -49,6 +49,24 @@ once, including FT4 and WSPR. A double click on a call label on the
 waterfall sets up a reply to that station. This feature is new and
 still being tested. See <<RADIO_IQ,Radio IQ Spectrum>>.
 
+- *Call Roster in Active Stations:* In standard operating modes (such as
+FT8, FT4, and the ARRL International Digital Contest), *Active Stations*
+now displays a sortable *Call Roster* of locally decoded stations with
+customizable columns, quick filters (*CQ/Ready*, *Hide B4*, *Only
+Wanted*, and text search), and direct calling for live FT8 and FT4
+decodes. Optional PSK Reporter spot reception adds a *Spot* column and
+*Heard Me* filter showing stations that recently reported hearing your
+signal on the current band and mode. See <<ACTIVE_STATIONS,Active
+Stations>>.
+
+- *Dockable graphs and station lists:* *Wide Graph*, *Fast Graph*, and
+*Echo Graph* can be docked above or below the Main Window, and *Active
+Stations*, *Heard by*, and *LiveCQView* can be docked around the Main
+Window or grouped as tabs in a single docked or floating window.
+_WSJT-X_ remembers the layout across restarts and mode changes; *View |
+Reset Window Layout* restores the default floating windows. See
+<<VIEW_MENU,View Menu>> and <<CONTROLS_MISCELLANEOUS,Miscellaneous>>.
+
 - *Active Stations* window in Q65 mode now offers features for
 counting QSOs in the ADIF log on the current band and on particular
 days, such as the days of a contest.

@@ -88,12 +88,18 @@ a few Hz.
 [[CONTROLS_FAST]]
 === Fast Graph
 
-The waterfall palette used for the Fast Graph is the same as the one
-selected on the Wide Graph.  Three sliders at the bottom of the Fast
-Graph window can be used to optimize gain and zero-offset for the
-displayed information.  Hover the mouse over a control to display a
-tip reminding you of its function.  Clicking the *Auto Level* button
-produces reasonable settings as a starting point.
+The *Fast Graph* window can be resized freely (and docked above or below
+the Main Window; see <<CONTROLS_MISCELLANEOUS,Miscellaneous>>), scaling
+the spectrograms, spectrum traces, and time-axis labels to fit the
+available space. It follows the *Interface theme* chosen under *File |
+Settings | General | Display* and uses the waterfall palette selected on
+the *Wide Graph*, switching to red-only tones under *Night (Red)* or
+system contrast colors when active.
+
+Three sliders at the bottom of the window adjust *Waterfall gain*,
+*Waterfall zero*, and *Spectrum zero*. Hover the mouse over a control to
+display a tip reminding you of its function. Clicking *Auto Level* sets
+reasonable starting levels for the sliders.
 
 image::fast-graph-controls.png[align="center",alt="Fast Graph Controls"]
 

@@ -72,48 +72,166 @@ stop its feed. Drag a tab out or double-click it to float it again.
 Window when docked. _WSJT-X_ remembers the layout. *View -> Reset
 Window Layout* separates the lists without reopening closed ones.
 
+image::docked-workspace.png[align="center",alt="Main Window with docked Wide Graph and tabbed Active Stations and Heard by panels",width=900]
+
 [[ACTIVE_STATIONS]]
 .Active Stations
 
-*Active Stations* is a window with two distinct purposes. The first
-can help you work the most distant stations, in particular for the
-distance-scored ARRL International Digital Contest. You can set the
-maximum length of the list and the maximum "`Age`" of displayed
-decodes, measured in Rx sequences.  You can request display of only
-ready-to-be-called stations: those whose most recent transmission is a
-CQ, RR73, or 73 message. For the ARRL International Digital Contest
-the window displays scoring *Rate* (points in the most recent hour),
-your total accumulated *Score*, and the number of *Band Changes* in
-the past hour.
+*Active Stations* adapts to the current operating mode. In standard
+decoded-message modes (such as FT8, FT4, FST4, JT65, JT9, JT4, and
+MSK144, including the *ARRL International Digital Contest*), it displays
+the *Call Roster*, a sortable table of stations decoded locally on the
+current band and mode. In FT8 *Fox* mode, it switches to a
+frequency-sorted list of band decodes (with a *My call only* filter)
+where clicking a calling station queues that Hound. In *Q65* mode (with
+_QMAP_ or in *Q65 Pileup* mode), it displays the Q65 station list
+described later in this section.
 
-image::active_stations.png[align="center",alt="Active Stations"]
+image::active_stations.png[align="center",alt="Active Stations Call Roster"]
 
-In standard operating modes, *Active Stations* shows a sortable *Call Roster*
-of locally decoded stations. You can optionally enable *Receive PSK Reporter
-spots* from the *Options* menu to show a *Spot* column listing the most recent
-signal report (dB and age, retained for 30 minutes) from locally decoded
-stations that have reported hearing your callsign on the current band and mode.
+In the *Call Roster*, each decoded station appears on one row (your own
+callsign is omitted) and updates in place as newer transmissions arrive.
+Earlier details such as grid locator, state, azimuth, distance, and
+contest points are kept when later messages from that station omit a
+grid. Switching bands, operating mode, special operating activity,
+callsign, grid, or configuration clears the roster. Stations not heard
+within *Options | Max Age* (1 to 30 minutes, default 2 minutes) age out
+automatically. Choose *Options | Clear Roster* (or *Clear Roster* from
+the right-click menu) to empty the table manually.
 
-*Options | Max Age* defaults to 2 minutes to keep the roster focused on
-stations you have heard recently. If reports often arrive after stations
-have dropped off the list, try 5 to 10 minutes. A longer list may include
-stations that have already moved on. If you decode a station again while
-its report is still within the 30-minute window, the report reappears
-alongside the new decode.
+Stations calling you appear in bold. Stations already worked on the
+current band appear with `B4` in *Status* and strike-through text in
+*Call* (unless calling you). Once logbook history has finished loading,
+an unworked DXCC entity or grid on the current band is marked with `*`
+in bold. Hover over any row for a tooltip showing the full latest
+message, entity, grid, state, distance and bearing, wanted status, and
+any recent PSK Reporter report.
 
-Reception is off by default and connects only while *Active Stations* is open
-(a minimized window still counts as open), sending your station callsign
-(*My Call*) over an encrypted TLS connection to `mqtt.pskreporter.info` on port
-1884 (with an optional *Advanced server settings* override in *PSK Reporter spot
-settings...*). Receiving spots in the Call Roster is separate from uploading
-your own decodes in *Settings | Reporting*. A blank *Spot* cell means no recent
-matching report. Some stations do not upload to PSK Reporter. If the feed
-stalls or becomes unavailable, local decodes and calling remain usable and
-the status button reports the feed state. When both *Active Stations* and
-*Heard by* use the same broker, TLS setting, and callsign, they share one
-connection. Data from
-https://pskreporter.info/[PSK Reporter] by Philip Gladstone. Live spots from
-https://www.mqtt.pskreporter.info/[mqtt.pskreporter.info] by Tom Fanning M0LTE.
+Eight columns are shown by default (see the table below). Toggle
+optional columns from *Options | Columns* or by right-clicking any
+column header or row (*Call* cannot be hidden). Drag column headers to
+reorder columns, drag dividers to resize them, and click any header to
+sort ascending or descending (blank cells stay at the bottom in either
+direction, and ties break by callsign). The default sort is *Age*
+ascending so the newest decodes stay at the top. Choose *Options |
+Columns | Reset Default Columns* to restore default columns, order,
+sizing, and sort. *Options | Use Decode Highlight Colors* (checked by
+default) applies your <<DECODE_RULES,Colors & Alerts>> row and callsign
+colors to roster rows, and *Options | Font* selects either a custom
+table font (*Choose Table Font…*) or the decoded-text font (*Use
+Decoded Text Font*).
+
+.Call Roster columns
+[cols="1,1,4",options="header"]
+|===
+|Column |Shown |Description
+|*Call* |Default |Decoded sender callsign (always visible; strike-through when worked on band unless calling you).
+|*Calling* |Default |`CQ` (or directed CQ text), `RR73`/`73`, target callsign, or your callsign with exchange when calling you.
+|*SNR* |Default |Received signal report in dB.
+|*Freq* |Default |Audio frequency offset in Hz.
+|*Grid* |Default |Maidenhead locator (`*` marks a new grid on the current band).
+|*DXCC* |Default |DXCC (or WAE) entity name (`*` marks a new entity on the current band).
+|*Age* |Default |Elapsed time since the station's latest decode.
+|*Status* |Default |Custom *Mark as Wanted* rule names (`*<name>`), `B4`, and `LoTW`; sorting ranks Wanted stations first.
+|*Spot* |Optional |Latest PSK Reporter report of your signal (`dB/age`); shown automatically when *Receive PSK Reporter spots* is on.
+|*CQ* |Optional |CQ zone.
+|*ITU* |Optional |ITU zone.
+|*Cont* |Optional |Continent code.
+|*State* |Optional |US state estimated from grid for US-family callsigns.
+|*Az* |Optional |Great-circle azimuth in degrees.
+|*Dist* |Optional |Great-circle distance in km (or miles when *Display distance in miles* is checked in *Settings \| General*).
+|*Tx* |Optional |Station transmit period (`Even` or `Odd`).
+|*Pts* |Optional |ARRL International Digital Contest distance points; shown automatically in that contest mode.
+|*Message* |Optional |Full text of the station's latest decoded message.
+|===
+
+Four toggle filters are available under *Options* and in a collapsible
+quick filter bar (hidden by default). Toggle the bar with *Options |
+Show Quick Filter Bar*, from the right-click menu, or by pressing
+*Ctrl+F* (*Cmd+F* on macOS), which opens the bar and focuses the search
+field (*Filter call / grid / DXCC…*). The search field matches text
+across callsign, *Calling*, grid, DXCC entity, state, and message; press
+*Esc* to clear the text and then return focus to the table.
+
+* *CQ/Ready* (*Options | CQ / Ready only*): shows only stations calling
+  `CQ` or `QRZ`, finishing a QSO (`RR73` or `73`), or calling you.
+* *Hide B4* (*Options | Hide worked on band (B4)*): hides stations
+  already worked on the current band.
+* *Only Wanted* (*Options | Only Wanted*): shows stations with an
+  unworked DXCC entity or grid on the current band, or flagged by a
+  custom *Mark as Wanted* rule in <<DECODE_RULES,Colors & Alerts>>.
+* *Heard Me* (*Options | Only stations that heard me*): available while
+  *Receive PSK Reporter spots* is enabled; shows only stations that have
+  recently reported hearing your signal on PSK Reporter. This filter is
+  not saved across restarts so the roster does not open blank before you
+  transmit. If it hides all decoded stations, a notice bar offers *Show
+  all local stations* to clear only *Heard Me*.
+
+When any roster filter is active, a summary button on the bottom status
+strip (such as `CQ/Ready ×` or `2 filters ×`) clears all roster filters
+when clicked. Main-window *Band Activity* filters (*CQ only*, *BP*, and
+Decode Rules hide rules) also govern which stations appear, and the
+station counter on the left shows `shown / total stations` whenever
+filters hide rows.
+
+Calling from the Call Roster is available during live FT8 and FT4
+reception (not during WAV playback; in *Hound* mode, only even-cycle Fox
+transmissions that are not reports to another Hound can be called). To
+select or call a station, double-click its cell in the *Call* column,
+select its row and press *Enter*, click *Call* (or *Call (Tx)*) on the
+status strip, or right-click the row and choose *Call <CALL>*. Calling
+follows *Double-click on call sets Tx enable* in *Settings | General*:
+when checked, the button reads *Call (Tx)* and calling enables Tx (hold
+*Alt* to populate *DX Call* and messages without enabling Tx); when
+unchecked, the button reads *Call* and selects the station in the main
+window only.
+
+Selecting a row with a single click or the arrow keys does not start a
+call, and double-clicking starts a call only in the *Call* column. If
+the selected station ages out or is hidden by a filter, the selection
+clears rather than moving to another row. If the table shifts between
+the first and second clicks of a double-click, the call is cancelled and
+a brief notice asks you to select the station again. Right-clicking a
+row offers *Call <CALL>* (when callable), *Copy Callsign (<CALL>)*,
+*Copy Grid (<GRID>)* (when a grid is known), the *Columns* submenu,
+*Show Quick Filter Bar*, and *Clear Roster*.
+
+You can optionally enable *Options | Receive PSK Reporter spots* to show
+the *Spot* column listing the most recent signal report (`dB/age`,
+retained for 30 minutes) from locally decoded stations that have
+reported hearing your callsign on the current band and mode. Reports up
+to 10 minutes old are highlighted; older reports are dimmed. Enabling
+spots for the first time displays a confirmation dialog explaining what
+is sent. *Options | Max Age* defaults to 2 minutes to keep the roster
+focused on stations heard recently. If reports often arrive after
+stations have dropped off the list, try 5 to 10 minutes; a longer window
+may include stations that have already moved on. If you decode a station
+again while its report is still within the 30-minute window, the report
+reappears alongside the new decode.
+
+Spot reception is off by default and connects only while *Active
+Stations* is open (including when minimized or in an unselected docked
+tab), sending your station callsign (*My Call*) over an encrypted TLS
+connection with certificate verification to `mqtt.pskreporter.info` on
+port 1884; it never falls back to plain TCP. Click the *PSK Reporter*
+status button on the status strip, or choose *Options | PSK Reporter
+spot settings…*, to check feed details or set an alternate TLS broker
+under *Advanced server settings*. Receiving spots in the Call Roster is
+separate from uploading your own decodes in *Settings | Reporting*. A
+blank *Spot* cell means no recent matching report; not all stations
+upload to PSK Reporter. If the feed stalls or becomes unavailable, local
+decodes and calling remain usable and the status button reports the feed
+state. When both *Active Stations* and *Heard by* use the same broker,
+TLS setting, and callsign, they share one connection. Data from
+https://pskreporter.info/[PSK Reporter] by Philip Gladstone. Live spots
+from https://www.mqtt.pskreporter.info/[mqtt.pskreporter.info] by Tom
+Fanning M0LTE.
+
+In *ARRL International Digital Contest* mode (selected on *Settings |
+Advanced*), the Call Roster automatically shows the *Pts* column and
+adds three contest counters to the status strip: *Rate* (points in the
+most recent hour), *Score* (total accumulated points), and *Bands* (band
+changes in the past hour, highlighted at 8 or more).
 
 When _WSJT-X_ is used together with sister program _QMAP_, the *Active
 Stations* window displays the frequencies, SNRs, Q65 sub-modes, and

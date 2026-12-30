@@ -97,6 +97,7 @@ set (UG_IMGS
   images/cqtype.png
   images/decode-menu.png
   images/diagnostic.png
+  images/docked-workspace.png
   images/download_samples.png
   images/Echo_10GHz.png
   images/Echo_1296.png
