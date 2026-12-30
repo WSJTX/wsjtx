@@ -36,10 +36,11 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         self.assertIsNotNone(match, name)
         return match.group("body")
 
-    def assert_cache_tiers(self, text, prefix):
+    def assert_cache_tiers(self, text, prefix, qualifier=""):
         primary = (
             f"{prefix}${{{{ steps.image.outputs.ccache_compatibility_id }}}}-"
-            "${{ steps.image.outputs.generation }}-${{ github.sha }}"
+            "${{ steps.image.outputs.generation }}-"
+            f"{qualifier}${{{{ github.sha }}}}"
             "${{ steps.ccache-key.outputs.suffix }}"
         )
         generation = (
@@ -211,7 +212,8 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         workflow = self.read(".github/workflows/build-linux.yml")
         self.assert_cache_tiers(workflow, "ccache-linux-armhf-"
                                 "${{ inputs.qt_major == '6' && 'qt6-' || '' }}"
-                                "${{ inputs.armhf_distro }}-")
+                                "${{ inputs.armhf_distro }}-",
+                                "${{ env.ARMHF_PACKAGE_ONLY == 'true' && 'package-' || '' }}")
         self.assertIn(
             "verify-armhf-ci-image.sh cross-builder armhf", workflow
         )
@@ -256,7 +258,10 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         compile_step = self.armhf_step("Cross-build ARMHF binaries")
         self.assertIn("ARMHF_BUILD_ONLY: ${{ inputs.armhf_build_only }}", compile_step)
         self.assertIn("-e ARMHF_BUILD_ONLY", compile_step)
+        self.assertIn("ARMHF_PACKAGE_ONLY: ${{ !inputs.armhf_build_only && inputs.armhf_tests == 'skip' }}", self.armhf_job("build-armhf"))
+        self.assertIn("-e ARMHF_PACKAGE_ONLY", compile_step)
         script = self.read(".github/scripts/build-linux-armhf-cross.sh")
+        self.assertIn('-DWSJT_ARMHF_PACKAGE_ONLY="$ARMHF_PACKAGE_ONLY"', script)
         self.assertIn("-DWSJT_ENABLE_TESTS=ON", script)
         skip_install = script.index('if [ "$ARMHF_BUILD_ONLY" = true ]; then', script.index("cmake --build"))
         for audit in ("validate_linux_build_executables", ".github/scripts/audit-armhf-cross-build.sh"):

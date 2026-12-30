@@ -216,6 +216,10 @@ option (WSJT_MACOS_INSTALL_TIME_FIXUP
   "Run legacy install-time BundleUtilities fixup for macOS bundles." OFF)
 option (WSJT_SKIP_QMAP "Skip building QMAP." OFF)
 option (WSJT_ENABLE_TESTS "Enable developer tests." ON)
+option (WSJT_ARMHF_PACKAGE_ONLY "Limit standalone tests to ARMHF package checks." OFF)
+if (WSJT_ARMHF_PACKAGE_ONLY AND NOT WSJT_ENABLE_TESTS)
+  message (FATAL_ERROR "ARMHF package checks require WSJT_ENABLE_TESTS for the decoder IPC test")
+endif ()
 option (WSJT_ENABLE_GUI_SMOKE_TESTS
   "Register GUI-driven smoke tests with CTest." OFF)
 option (WSJT_ENABLE_STREAM_TIMING_TESTS
@@ -909,6 +913,13 @@ if (WSJT_ENABLE_TESTS)
     endif ()
   endif ()
   add_subdirectory (tests/integration/codec_examples)
+
+  if (WSJT_ARMHF_PACKAGE_ONLY)
+    # The QEMU smoke job runs this executable directly with a 16 MiB /dev/shm.
+    set_property (DIRECTORY tests PROPERTY EXCLUDE_FROM_ALL TRUE)
+    set_property (DIRECTORY tests/integration/codec_examples PROPERTY EXCLUDE_FROM_ALL TRUE)
+    add_custom_target (armhf_package_checks ALL DEPENDS test_decoder_ipc_handshake)
+  endif ()
 
   # Golden output is pinned to the required GNU/Linux x86-64 decoder path.
   if (EXISTS "${CMAKE_SOURCE_DIR}/samples" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND

@@ -203,7 +203,7 @@ endif ()
 target_link_libraries (m65impl PRIVATE wsjt_fortran_openmp)
 wsjt_link_common_fortran (m65impl)
 
-if (WSJT_ENABLE_TESTS)
+if (WSJT_ENABLE_TESTS AND NOT WSJT_ARMHF_PACKAGE_ONLY)
   add_subdirectory (${CMAKE_SOURCE_DIR}/tests/unit/map65/decode_history
     ${CMAKE_CURRENT_BINARY_DIR}/decode_history)
   add_subdirectory (${CMAKE_SOURCE_DIR}/tests/unit/map65/messages_retention
