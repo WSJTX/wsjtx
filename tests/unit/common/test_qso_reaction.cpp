@@ -735,6 +735,68 @@ private slots:
     }
   }
 
+  void rr73ToAnotherSuffixOfOurCallDoesNotRestartTheQso()
+  {
+    auto snapshot = baseSnapshot();
+    snapshot.myCall = "W1AW/4GA";
+    snapshot.baseCall = "W1AW";
+    snapshot.dxCall = snapshot.hisCall = "K1ABC";
+    snapshot.hisGrid.clear();
+    snapshot.qsoProgress = QsoProgress::Rogers;
+    snapshot.selectedTxMessage = 4;
+    snapshot.autoEnabled = snapshot.autoSequenceEnabled = true;
+    auto const message = decode("W1AW/5MS <K1ABC> RR73");
+    auto const sequence = DecodedMessageReaction::planAutoSequence(
+      message, snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode, 25, 50);
+    if (!hasEffect(sequence, Effect::Kind::ProcessSyntheticMessageNow)) return;
+    snapshot.selectionOrigin = DecodedMessageReaction::SelectionOrigin::Synthetic;
+    auto const plan = DecodedMessageReaction::planProcessMessage(message, snapshot);
+    auto const state = finalState(plan, snapshot);
+    QVERIFY2(state.txMessage != 1 && state.txMessage != 2,
+             qPrintable(QString {"selected Tx%1: %2"}.arg(state.txMessage).arg(plan.reason)));
+  }
+
+  void baseCallMatchKeepsTheSelectedCompoundCall()
+  {
+    auto snapshot = baseSnapshot();
+    snapshot.dxCall = snapshot.hisCall = "W1AW/4GA";
+    snapshot.qsoProgress = QsoProgress::Report;
+    snapshot.selectionOrigin = DecodedMessageReaction::SelectionOrigin::Synthetic;
+    auto const plan = DecodedMessageReaction::planProcessMessage(decode("K1ABC W1AW/P -10"), snapshot);
+    QVERIFY2(plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted, qPrintable(plan.reason));
+    auto const newCall = textEffect(plan, Effect::Kind::SetDxCall);
+    QVERIFY2(newCall.isEmpty() || newCall == "W1AW/4GA", qPrintable("DX Call set to " + newCall));
+
+    if (!newCall.isEmpty()) snapshot.dxCall = snapshot.hisCall = newCall;
+    auto const reply = DecodedMessageReaction::planProcessMessage(decode("K1ABC <W1AW/4GA> R-12"), snapshot);
+    QVERIFY2(reply.disposition == DecodedMessageReaction::ReactionDisposition::Reacted, qPrintable(reply.reason));
+  }
+
+  void portableCallReplacesTheDxCallOutsideAnAutomaticQso()
+  {
+    using Origin = DecodedMessageReaction::SelectionOrigin;
+    auto const dxCallAfter = [] (QString const& dxCall, Origin origin, bool callingCq) {
+      auto snapshot = baseSnapshot();
+      snapshot.dxCall = snapshot.hisCall = dxCall;
+      snapshot.qsoProgress = callingCq ? QsoProgress::Calling : QsoProgress::Report;
+      snapshot.selectionOrigin = origin;
+      snapshot.doubleClicked = origin == Origin::ManualLeftPane;
+      snapshot.callingCq = snapshot.autoReply = callingCq;
+      auto const plan = DecodedMessageReaction::planProcessMessage(decode("K1ABC W1AW/P -10"), snapshot);
+      return textEffect(plan, Effect::Kind::SetDxCall);
+    };
+    QCOMPARE(dxCallAfter("W1AW/4GA", Origin::ManualLeftPane, false), QString {"W1AW/P"});
+    QCOMPARE(dxCallAfter("W1AW/4GA", Origin::Synthetic, true), QString {"W1AW/P"});
+    QCOMPARE(dxCallAfter("W1AW", Origin::Synthetic, false), QString {"W1AW/P"});
+
+    auto snapshot = baseSnapshot();
+    snapshot.dxCall = snapshot.hisCall = "KH7Z";
+    snapshot.qsoProgress = QsoProgress::Report;
+    snapshot.selectionOrigin = Origin::Synthetic;
+    QCOMPARE(textEffect(DecodedMessageReaction::planProcessMessage(
+      decode("W9XYZ RR73; K1ABC <KH1/KH7Z> -12"), snapshot), Effect::Kind::SetDxCall), QString {"KH1/KH7Z"});
+  }
+
   void signoffComesOnlyFromThePartner()
   {
     auto snapshot = baseSnapshot();

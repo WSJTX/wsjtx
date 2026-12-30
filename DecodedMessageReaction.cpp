@@ -274,11 +274,21 @@ namespace
           || messageContainsCall(messageWords, snapshot.hisCall));
   }
 
+  // The first field can also be a word such as DE, which addresses nobody in particular.
+  bool isAddressedToAnotherStation(DecodedText const& message, QsoReactionSnapshot const& snapshot)
+  {
+    auto const& fields = message.fields();
+    return message.isStandardMessage() && isResolvedCall(fields.destinationState)
+      && Radio::is_callsign(fields.destination)
+      && !isOurCall(fields.destination, snapshot);
+  }
+
   bool isAcceptableFreeText73(DecodedText const& message, QStringList const& messageWords,
                               QsoReactionSnapshot const& snapshot)
   {
     bool const is73 = messageWords.filter(QRegularExpression {"^(73|RR73)$"}).size();
     if (!is73 || snapshot.qsoProgress < QsoProgress::RogerReport) return false;
+    if (isAddressedToAnotherStation(message, snapshot)) return false;
     if (!message.isStandardMessage()) return snapshot.mode != "MSK144";
 
     return messageWords.contains(snapshot.baseCall)
@@ -495,6 +505,12 @@ namespace
       || (sameStation(analysis.hisCall, snapshot.dxCall)
           && (!isPartner(analysis.hisCall, message, snapshot)
               || (analysis.firstCall == "CQ" && !isCqFrom(analysis.hisCall, snapshot.dxCall, snapshot))));
+    // During a QSO a match on the base call alone, such as W1AW/P, keeps the selected W1AW/4GA.
+    bool const keepSelectedCall = !anotherStation && !snapshot.callingCq
+      && snapshot.qsoProgress > QsoProgress::Calling
+      && !isExplicitStationSelection(snapshot.selectionOrigin)
+      && DecodedMessageReaction::stationIdentity(analysis.hisCall, snapshot.mode, snapshot.specOp) == analysis.hisBaseCall
+      && !isCqFrom(analysis.hisCall, snapshot.dxCall, snapshot);
     if (snapshot.autoReply) {
       appendBoolEffect(plan, QsoReactionEffect::Kind::SetCallingCq, progress == QsoProgress::Calling);
     }
@@ -515,7 +531,7 @@ namespace
       bool const suppressCallChange = sameStation(message.fields().destination, snapshot.myCall)
         && message.fields().exchange == "73"
         && snapshot.respondPolicy == AutoRespondPolicy::MaxSignal;
-      if (!suppressCallChange) {
+      if (!suppressCallChange && !keepSelectedCall) {
         appendTextEffect(plan, QsoReactionEffect::Kind::SetDxCall, analysis.hisCall);
       }
     }

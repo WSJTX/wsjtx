@@ -26,6 +26,40 @@ class TestAutoSequenceReaction final
   Q_OBJECT
 
 private slots:
+  void signoffToAnotherStationDoesNotAdvance_data()
+  {
+    QTest::addColumn<QString>("myCall");
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<bool>("advances");
+
+    QTest::newRow("other suffix of our call") << "W1AW/4GA" << "W1AW/5MS <K1ABC> RR73" << false;
+    QTest::newRow("our full call") << "W1AW/4GA" << "W1AW/4GA <K1ABC> RR73" << true;
+    QTest::newRow("our base call") << "W1AW/4GA" << "W1AW K1ABC RR73" << true;
+    QTest::newRow("another station") << "W1AW" << "K9XYZ K1ABC RR73" << false;
+    QTest::newRow("to our partner") << "W1AW" << "K1ABC K9XYZ 73" << false;
+    QTest::newRow("dual message for us") << "W1AW" << "W1AW RR73; K9XYZ <K1ABC> -10" << true;
+    QTest::newRow("dual message for others") << "W1AW" << "K2ABC RR73; K9XYZ <K1ABC> -10" << false;
+    QTest::newRow("DE") << "W1AW" << "DE K9XYZ 73" << true;
+    QTest::newRow("free text") << "W1AW" << "TNX K1ABC 73" << true;
+  }
+
+  void signoffToAnotherStationDoesNotAdvance()
+  {
+    QFETCH(QString, myCall);
+    QFETCH(QString, text);
+    QFETCH(bool, advances);
+
+    auto snapshot = baseSnapshot();
+    snapshot.myCall = myCall;
+    snapshot.baseCall = "W1AW";
+    snapshot.dxCall = snapshot.hisCall = "K1ABC";
+    snapshot.qsoProgress = QsoProgress::Rogers;
+    snapshot.selectedTxMessage = 4;
+    auto const plan = DecodedMessageReaction::planAutoSequence(
+      decode(text), snapshot, DecodedMessageReaction::AutoSequencePhase::StandardDecode, 25, 50);
+    QCOMPARE(hasEffect(plan, Effect::Kind::ProcessSyntheticMessageNow), advances);
+  }
+
   void supersededRepeatCannotStopNewSelection()
   {
     for (auto const& mode : {QString {"MSK144"}, QString {"Q65"}}) {
@@ -613,7 +647,7 @@ private slots:
     snapshot.dxCall = dxCall;
     snapshot.hisCall = dxCall;
     snapshot.qsoProgress = QsoProgress::RogerReport;
-    DecodedText message {"0605 -10  0.3 1500 ~  K9XYZ W1AW 73"};
+    DecodedText message {"0605 -10  0.3 1500 ~  K1ABC/P W1AW 73"};
     QVERIFY(message.isStandardMessage());
 
     auto const plan = DecodedMessageReaction::planAutoSequence(
