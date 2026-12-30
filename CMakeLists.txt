@@ -1315,11 +1315,15 @@ add_executable (wsjtx MACOSX_BUNDLE
 add_dependencies (wsjtx jt9 wsprd)
 if (APPLE)
   # A decoder-only rebuild does not relink the app or run its post-build commands.
+  set (wsjtx_jt9_stamp "${CMAKE_CURRENT_BINARY_DIR}/wsjtx-jt9-$<CONFIG>.stamp")
   add_custom_target (wsjtx_bundle_jt9
     COMMAND ${CMAKE_COMMAND}
       "-DJT9=$<TARGET_FILE:jt9>"
       "-DBUNDLE_DIR=$<TARGET_FILE_DIR:wsjtx>"
+      "-DSTAMP=${wsjtx_jt9_stamp}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/StageJt9.cmake"
+    DEPENDS "$<TARGET_FILE:jt9>"
+    BYPRODUCTS "${wsjtx_jt9_stamp}"
     COMMENT "Checking bundled jt9"
     VERBATIM
     )
