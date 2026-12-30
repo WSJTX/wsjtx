@@ -208,6 +208,16 @@ class LinuxCcachePolicyTests(unittest.TestCase):
                 self.assertIn("      save_ccache: ${{ github.ref == 'refs/heads/develop' }}\n", body)
         self.assertEqual(re.findall(r"save_ccache: (?:true|\$\{\{ true \}\})", workflow), [])
 
+    def test_armhf_checks_generation_on_default_branch_before_compatible_fallback(self):
+        current = self.armhf_step("Restore armhf ccache")
+        fallback = self.armhf_step("Restore compatible armhf ccache")
+        prefix = "${{ steps.image.outputs.ccache_compatibility_id }}-"
+        self.assertNotIn(prefix + "\n", current)
+        self.assertIn(prefix + "${{ steps.image.outputs.generation }}-\n", current)
+        self.assertIn("if: steps.ccache.outputs.cache-primary-key != '' && steps.ccache.outputs.cache-matched-key == ''", fallback)
+        self.assertIn(prefix + "\n", fallback)
+        self.assertIn("key: ${{ steps.ccache.outputs.cache-primary-key }}", fallback)
+
     def test_armhf_verifies_and_forwards_cache_identity(self):
         workflow = self.read(".github/workflows/build-linux.yml")
         self.assert_cache_tiers(workflow, "ccache-linux-armhf-"
@@ -241,10 +251,6 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         self.assertIn("-e WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH", workflow)
         self.assertIn("cross_recipe_match", workflow)
         self.assertIn("runtime_recipe_match", workflow)
-        self.assertIn(
-            "if: inputs.save_ccache && (!inputs.armhf_build_only || github.ref == 'refs/heads/develop') && steps.image.outputs.recipe_match == 'true' && steps.ccache.outputs.cache-hit != 'true'",
-            workflow,
-        )
 
     def test_armhf_build_only_preserves_compilation_audits_and_pair_verification(self):
         workflow = self.read(".github/workflows/build-linux.yml")
@@ -366,7 +372,9 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         self.assertIn("(!inputs.armhf_build_only || github.ref == 'refs/heads/develop')", save)
         self.assertIn("inputs.save_ccache", save)
         self.assertIn("steps.image.outputs.recipe_match == 'true'", save)
+        self.assertIn("steps.ccache.outputs.cache-primary-key != ''", save)
         self.assertIn("steps.ccache.outputs.cache-hit != 'true'", save)
+        self.assertIn("steps.ccache-compatible.outputs.cache-hit != 'true'", save)
         self.assertIn("key: ${{ steps.ccache.outputs.cache-primary-key }}", save)
         self.assertNotIn("always()", save)
         self.assertNotIn("!cancelled()", save)
