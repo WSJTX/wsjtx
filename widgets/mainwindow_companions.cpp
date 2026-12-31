@@ -243,6 +243,7 @@ void MainWindow::prepareActiveStations ()
              this, &MainWindow::callFromRoster);
     auto * roster = m_ActiveStationsWidget->callRoster ();
     roster->setHiddenStationQuery ([this] (QString const& call) { return isStationHidden (call); });
+    roster->setHiddenPortableQuery ([this] (QString const& base) { return isStationHiddenPortable (base); });
     roster->setKnownPrefixResolver ([this] (QString const& token) { return isKnownDxccPrefix (token); });
     connect (roster, &CallRosterWidget::hideStationRequested, this, &MainWindow::hideStation);
     connect (roster, &CallRosterWidget::unhideStationRequested, this, &MainWindow::unhideStation);

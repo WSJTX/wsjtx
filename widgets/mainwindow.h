@@ -634,7 +634,8 @@ private slots:
   void showFilterStatusPopup ();
   FilterStatusSnapshot buildFilterStatusSnapshot (bool includeRecent = true);
   void recordHiddenDecode (DecodedText const& message, QString const& band, QString const& mode,
-                           QString const& reason, bool fromHiddenStation, bool hiddenCaller);
+                           QString const& reason, bool fromHiddenStation, bool hiddenCaller,
+                           bool playback = false);
   QString plainFilterReason (QString const& ruleKey, QString const& band) const;
   void read_ALLCALL7();
   void remove_old_files(const QString &directoryPath, int daysOld);
@@ -886,14 +887,17 @@ private:
   bool waitDecodeEligible (DecodedMessageReaction::WaitDecodeSource, QString const& mode, SpecialOperatingActivity) const;
   bool isActiveQsoPartner (QString const& sender) const;
   bool isStationHidden (QString const& sender) const;
+  bool isStationHiddenPortable (QString const& base) const;
   struct HiddenDecodePresentation;
   HiddenDecodePresentation hiddenDecodePresentation (DecodedText const&, QString const& sender,
     QString const& operatorCall, DecodeRules::BuiltinRuleSettings const * draft = nullptr) const;
   QString hiddenStationReason (DecodeRules::HiddenStationEntry const&) const;
   void refreshHiddenStationPresentation ();
+  void rebuildDisplayedHoundCallers ();
+  void pruneHiddenHoundQueue ();
   bool suppressHoundCaller (QString const&) const;
   void showHoundCallers ();
-  bool isKnownDxccPrefix (QString const& token) const;
+  bool isKnownDxccPrefix (QString const& token, std::optional<bool> includeWae = std::nullopt) const;
   DecodeOutputPlan::SelectionExclusions selectionExclusions (
     DecodeClassification const&, QDate const& todayUtc, DecodeRules::BuiltinRuleSettings const * draft = nullptr,
     bool example = false) const;
@@ -1941,6 +1945,7 @@ private:
   QString m_calls;
   QString m_CQtype;
   QString m_opCall;
+  QString m_rawHoundCallers;     //Unfiltered sorted Hound callers for live presentation refreshes
   QString m_houndCallers;        //Sorted list of Hound callers
   QString m_fm0;
   QString m_fm1;

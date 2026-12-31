@@ -2243,7 +2243,7 @@ transmitting periods.</string>
                 </sizepolicy>
                </property>
                <property name="toolTip">
-                <string>Open Colors &amp; Alerts to choose a different alert output device.</string>
+                <string>Open Colors, Alerts &amp; Filters to choose a different alert output device.</string>
                </property>
                <property name="text">
                 <string>Alert Output…</string>

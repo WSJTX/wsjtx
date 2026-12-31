@@ -232,6 +232,11 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
   m_tAutoOn=QDateTime::currentMSecsSinceEpoch()/1000;
   if(m_mode=="Echo") m_echoRunning=false;
   if (checked) setXIT (ui->TxFreqSpinBox->value ());
+  if (!checked)
+    {
+      refreshHiddenStationPresentation ();
+      refreshCallRosterPresentation ();
+    }
   check_button_color();
   return true;
 }

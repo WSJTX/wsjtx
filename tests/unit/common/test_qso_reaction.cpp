@@ -1068,6 +1068,7 @@ private slots:
                                  : DecodedMessageReaction::WaitDecodeSource::SlowDecoder;
         auto const ignored = DecodedMessageReaction::planWaitReplyCall(message, snapshot, source);
         QVERIFY(!hasEffect(ignored, Effect::Kind::SetAutoEnabled));
+        snapshot.waitStationIgnored = false;
         snapshot.tuning = true;
         QVERIFY(DecodedMessageReaction::planWaitReplyCall(message, snapshot, source).effects.isEmpty());
       }

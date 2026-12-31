@@ -1194,6 +1194,15 @@ private Q_SLOTS:
         QVERIFY (en && edit && !en->isChecked ());
         edit->setPlainText ("pota\tw1aw, k1abc");
         QVERIFY (en->isChecked ());
+        // Clearing Whitelist must automatically uncheck Enable and block accepting an empty enabled Whitelist.
+        edit->setPlainText ("");
+        QVERIFY (!en->isChecked ());
+        en->setChecked (true);
+        auto * box = modal->findChild<QDialogButtonBox *> ();
+        QVERIFY (box && box->button (QDialogButtonBox::Ok) && !box->button (QDialogButtonBox::Ok)->isEnabled ());
+        edit->setPlainText ("pota\tw1aw, k1abc");
+        QVERIFY (en->isChecked ());
+        QVERIFY (box->button (QDialogButtonBox::Ok)->isEnabled ());
         modal->accept ();
       });
       edit_wl->click ();
@@ -2926,6 +2935,81 @@ private Q_SLOTS:
     QVERIFY (!unhide->isVisible ());
     QCOMPARE (popup.focusWidget (), popup.findChild<QCheckBox *> ("filter_popup_bypass_check"));
     QVERIFY (!actionButton ("Unhide W1AW"));
+  }
+
+  void simple_decode_settings_keyboard_and_validation_regressions ()
+  {
+    loadConfiguration ();
+    dialog_->show ();
+    visitSimpleDecodeSettings ([&] (SimpleDecodeSettingsWidget& simple) {
+      // Keyboard Left/Right/Space toggles Color (col 1) and Sound (col 2) on highlights_tree_.
+      auto * tree = simple.findChild<QTreeWidget *> ("simple_highlights_tree");
+      QVERIFY (tree && tree->topLevelItemCount () > 0);
+      tree->setFocus (Qt::TabFocusReason);
+      QTreeWidgetItem * row_with_both {nullptr};
+      for (int i = 0; i < tree->topLevelItemCount (); ++i)
+        {
+          auto * item = tree->topLevelItem (i);
+          if (item->data (1, Qt::CheckStateRole).isValid () && item->data (2, Qt::CheckStateRole).isValid ())
+            {
+              row_with_both = item;
+              break;
+            }
+        }
+      QVERIFY (row_with_both);
+      tree->setCurrentItem (row_with_both, 0);
+      auto const color_before = row_with_both->checkState (1);
+      auto const sound_before = row_with_both->checkState (2);
+      QTest::keyClick (tree, Qt::Key_Right);
+      QCOMPARE (tree->currentColumn (), 1);
+      QTest::keyClick (tree, Qt::Key_Space);
+      QVERIFY (row_with_both->checkState (1) != color_before);
+      QTest::keyClick (tree, Qt::Key_Right);
+      QCOMPARE (tree->currentColumn (), 2);
+      QTest::keyClick (tree, Qt::Key_Space);
+      QVERIFY (row_with_both->checkState (2) != sound_before);
+
+      // Wanted list rejects semicolon prefix syntax pasted into the callsigns field.
+      auto * edit_orange = simple.findChild<QPushButton *> ("simple_edit_wanted_orange_button");
+      QVERIFY (edit_orange && !edit_orange->accessibleName ().isEmpty ());
+      QObject lifetime;
+      bool rejected_semicolon {false};
+      QTimer::singleShot (0, &lifetime, [&] {
+        auto * modal = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+        QVERIFY (modal);
+        auto close = qScopeGuard ([modal] { if (modal->isVisible ()) modal->reject (); });
+        auto * calls = modal->findChild<QPlainTextEdit *> ("wanted_dialog_calls_edit");
+        auto * box = modal->findChild<QDialogButtonBox *> ();
+        QVERIFY (calls && box && box->button (QDialogButtonBox::Ok));
+        calls->setPlainText ("DL;");
+        rejected_semicolon = !box->button (QDialogButtonBox::Ok)->isEnabled ();
+        modal->reject ();
+      });
+      edit_orange->click ();
+      QVERIFY (rejected_semicolon);
+    });
+    dialog_->reject ();
+
+    // Fallback menu switches write Configuration/Blacklisted (not Common/) and preserve MigrationPending edits.
+    QVERIFY (QDir {directory_.path ()}.mkdir ("fallback_switches"));
+    auto const ini = directory_.filePath ("fallback_switches/profile.ini");
+    {
+      QSettings seed {ini, QSettings::IniFormat};
+      seed.setValue ("Configuration/Blacklisted", false);
+      seed.setValue ("Configuration/Blacklist1", "TEST");
+      seed.setValue ("Configuration/DecodeHighlighting", QStringLiteral ("corrupt"));
+      seed.sync ();
+    }
+    configuration_.reset ();
+    settings_.reset (new QSettings {ini, QSettings::IniFormat});
+    loadConfiguration ();
+    QVERIFY (!configuration_->unified_decode_rules_available ());
+    QVERIFY (configuration_->set_decode_rule_menu_switch (QStringLiteral ("Blacklisted"), true));
+    {
+      QSettings verify {ini, QSettings::IniFormat};
+      QCOMPARE (verify.value ("Configuration/Blacklisted").toBool (), true);
+      QVERIFY (!verify.contains ("Common/Blacklisted"));
+    }
   }
 };
 

@@ -467,6 +467,7 @@ bool WaitFeaturesApplicationTestController::run ()
   if (!require (preview.filters_automatic_selection && !preview.hides_band_activity,
                 "The preview did not distinguish Wait's hidden-station veto from BP visual reveal.")) return false;
   window_->m_config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+  window_->ui->cbBypass->setChecked (false);
   if (!nextReception ()) return false;
   record ("K1ABC W1AW -10");
   if (!require (enableTxIs (true), "Removing the hidden station did not restore the reply.")) return false;
@@ -1214,11 +1215,26 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
                   && window_->m_hiddenCallers.first ().callsign == QLatin1String ("K9XYZ"),
                   "Unhide did not clear both portable variants while keeping the other caller.")) return false;
     auto * undo_btn = window_->bandActivityDisplay ()->findChild<QToolButton *> ("hideConfirmationUndoButton");
-    if (!require (undo_btn && !undo_btn->isHidden (), "Hide confirmation Undo button was not shown.")) return false;
+    auto * confirm_label = window_->bandActivityDisplay ()->findChild<QLabel *> ("hideConfirmationLabel");
+    if (!require (undo_btn && !undo_btn->isHidden ()
+                  && confirm_label && confirm_label->text ().contains (QLatin1String ("portable")),
+                  "Unhide of a portable-covered station did not show a portable-scope confirmation with Undo.")) return false;
+    undo_btn->click ();
+    if (!require (window_->isStationHidden (QStringLiteral ("PJ2/K8WNT"))
+                  && window_->isStationHidden (QStringLiteral ("K9XYZ")),
+                  "Unhide Undo did not restore the removed portable hide rule.")) return false;
+    window_->unhideStation (QStringLiteral ("PJ2/K8WNT"));
+    window_->unhideStation (QStringLiteral ("K9XYZ"));
+
+    window_->hideStation (QStringLiteral ("K9XYZ"), false);
+    if (!require (config.mutate_hidden_stations ([] (auto& list) {
+      list.append ({QStringLiteral ("W6KEEP"), false, true});
+    }), "Could not apply an unrelated edit after Hide.")) return false;
     undo_btn->click ();
     if (!require (!window_->isStationHidden (QStringLiteral ("K9XYZ"))
-                  && !window_->isStationHidden (QStringLiteral ("K8WNT")),
-                  "Undo reverted an unrelated unhide edit.")) return false;
+                  && window_->isStationHidden (QStringLiteral ("W6KEEP")),
+                  "Undo reverted an unrelated hidden-station edit.")) return false;
+    window_->unhideStation (QStringLiteral ("W6KEEP"));
 
     window_->hideStation (QStringLiteral ("K9XYZ"), false);
     if (!require (config.mutate_hidden_stations ([] (auto& list) {

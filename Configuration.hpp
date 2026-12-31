@@ -186,17 +186,20 @@ public:
   DecodeRules::BuiltinRuleSettings const& builtin_decode_rules () const;
   int imported_paused_ignore_entries () const;
   bool unified_decode_rules_available () const;
+  bool decode_rule_editor_active () const;
+  void raise_active_decode_rule_editor ();
   void select_decode_rules_page ();
   bool edit_decode_rules (QWidget * parent);
   bool edit_advanced_decode_rules (QWidget * parent);
   bool edit_hidden_stations (QWidget * parent);
   bool set_decode_rule_menu_switch (QString const& key, bool enabled);
+  bool set_decode_rule_menu_switches (QVector<QPair<QString, bool>> const& updates);
   bool set_worked_filter_mode (QString const& hide_key, QString const& skip_key, bool hide, bool skip);
   bool mutate_hidden_stations (std::function<void (QList<DecodeRules::HiddenStationEntry>&)> mutator);
   void set_builtin_decode_rule_preview (
     std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)>);
-  void set_country_abbreviated_names_provider (std::function<QStringList ()>);
-  void set_known_dxcc_prefix_resolver (std::function<bool (QString const&)>);
+  void set_country_abbreviated_names_provider (std::function<QStringList (std::optional<bool>)>);
+  void set_known_dxcc_prefix_resolver (std::function<bool (QString const&, std::optional<bool>)>);
   QStringList pass_keywords () const;
   QStringList blacklist_keywords () const;
   QStringList whitelist_keywords () const;
