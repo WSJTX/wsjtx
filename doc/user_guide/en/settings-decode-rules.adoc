@@ -36,11 +36,11 @@ disk in case you downgrade.
 [[WHAT_TO_NOTICE]]
 ==== Colors & Alerts
 
-image::colors.png[align="center",alt="Settings Colors, Alerts & Filters tab showing Audio Alerts bar, independent Color and Sound checkboxes on real decoded rows, Wanted lists, and DX Call/Grid controls",width=900]
+image::colors.png[align="center",alt="Settings Colors, Alerts & Filters tab showing Audio Alerts bar, independent Color and Sound checkboxes on highlight category rows, Wanted lists, and DX Call/Grid controls",width=900]
 
-Each built-in highlight category is shown as a sample decoded row in
-your decoded-text font and active theme colors, with separate *Color*
-and *Sound* checkboxes on the right.
+Each built-in highlight category is shown in your decoded-text font and
+active theme colors, with separate *Color* and *Sound* checkboxes on the
+right.
 
 image::colors-independent-columns.png[align="center",alt="Zoomed view of Message type rows showing independent Color and Sound checkboxes: New Continent with Color only, New DXCC with both Color and Sound, and New Grid with Sound only",width=780]
 
@@ -69,9 +69,8 @@ In the prefix field, append `+*+` to a one-letter prefix (such as
 `+K*+`) to match compound prefixes (`K`, `KA` to `KZ`), and list
 exceptions such as `KH6` or `KL7` in the excluded-prefix field. If an
 upgraded profile contains older pattern syntax that cannot be split
-automatically, you can edit the raw text directly; *Convert to
-structured fields* becomes available once the entries fit the three
-fields.
+automatically, the dialog opens the raw pattern text for direct editing
+instead.
 ====
 
 Below the list, checkboxes control *Highlight DX Call*, *Highlight DX
@@ -172,9 +171,9 @@ conditions match*:
 * *When:* *Receive band is* `6m`, and an *Any condition matches* group
   containing *Sender grid is within* `FN, FM, EM` or a subgroup with
   *Estimated distance* `800` to `2500 km` and *Estimated bearing* `45°`
-  to `135°`. Check *Recent grid fallback* so signal-report and `73`
-  messages reuse a grid heard from that sender within the last 600
-  seconds.
+  to `135°`. Set *Recent grid fallback* to `600` seconds so
+  signal-report and `73` messages reuse a grid heard from that sender
+  within the last 600 seconds.
 * *Then:* *Highlight* (*Whole decode row*) and *Mark as Wanted* (to mark
   the station in *Call Roster*).
 ====
@@ -222,11 +221,12 @@ Each custom rule can perform one or more of the following actions:
 
 [IMPORTANT]
 ====
-A custom *Hide from Band Activity* rule only hides rows in *Band
-Activity* (and is bypassed by *BP*). Audio alerts and automatic calling
-still follow your built-in settings. To hide a station in all windows,
-mute its alerts (including *My Call*), and skip it in automatic calling,
-add it to *Hidden stations*.
+A custom *Hide from Band Activity* rule hides matching rows in *Band
+Activity*, *Call Roster*, and waterfall callsign labels (and is bypassed
+by *BP*). Audio alerts and automatic calling still follow your built-in
+settings. To hide a station in all windows, mute its alerts (including
+*My Call*), and skip it in automatic calling, add it to *Hidden
+stations*.
 ====
 
 The highest matching custom rule for each action channel takes priority.

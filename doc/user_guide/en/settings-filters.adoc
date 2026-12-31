@@ -57,7 +57,8 @@ You can add a station to *Hidden stations* in three ways:
   then click *Apply* or *OK* to save.
 
 When you hide a station from the main window or Call Roster, an *Undo*
-bar appears briefly above *Band Activity* so you can revert a misclick.
+bar appears briefly at the lower-left of *Band Activity* so you can
+revert a misclick.
 
 By default, hiding matches only the exact sending callsign. Check
 *Include portable versions* (or click *Toggle Portable* in *Hidden
@@ -97,12 +98,12 @@ continent, and worked-before-on-band display filters, while *Hidden
 stations* and *Worked today* still apply.
 
 *Match keywords in* selects *Anywhere in message* or *Sending callsign
-starts with*. *Apply keyword & area filters to auto-calling only* leaves
-filtered rows visible in *Band Activity* while excluding them from *Wait
-& Pounce* and *Best S+P*. *Always show stations calling me* (off by
-default) keeps messages addressed to your callsign visible despite
-custom hides, *CQ only*, geography, and worked-before or worked-today
-display filters.
+starts with*. *Apply worked, keyword & area filters to auto-calling
+only* leaves filtered rows visible in *Band Activity* while excluding
+them from *Wait & Pounce*, *Best S+P*, and automatic CQ replies.
+*Always show stations calling me* (off by default) keeps messages
+addressed to your callsign visible despite custom hides, *CQ only*,
+geography, and worked-before or worked-today display filters.
 
 .Active Filters popup
 

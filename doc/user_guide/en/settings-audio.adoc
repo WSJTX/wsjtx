@@ -22,8 +22,8 @@ to prevent inadvertently transmitting them over the air.
 If you enable <<AUDIO_ALERTS,audio alerts>> and select the same device
 for alerts and transmit audio, _WSJT-X_ pauses automatic alerts and
 shows a warning below *Output*.
-Click *Alert Output…* to choose a different device on the *Colors &
-Alerts* tab.
+Click *Alert Output…* to choose a different device on the *Colors,
+Alerts & Filters* tab.
 
 +
 
