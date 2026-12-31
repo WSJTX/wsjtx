@@ -39,7 +39,7 @@ int main(int argc, char *argv[])
 
   // Override programs executable basename as application name.
   a.setApplicationName ("QMAP");
-  a.setApplicationVersion ("0.7");
+  a.setApplicationVersion ("0.8");
 
   dataDir = qmapDataDir();
   QFileInfo dataDirInfo {dataDir};
