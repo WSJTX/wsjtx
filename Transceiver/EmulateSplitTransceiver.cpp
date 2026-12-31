@@ -119,10 +119,16 @@ void EmulateSplitTransceiver::set (TransceiverState const& s, unsigned sequence_
 
 void EmulateSplitTransceiver::handle_frequency_result (RigFrequency::Result const& result)
 {
-  if (result.outcome == RigFrequency::Outcome::Established
-      && result.basis != RigFrequency::Basis::Emulated
-      && RigFrequency::same_operation (result.request, physical_request_))
-    physical_path_ = result.request.path;
+  if (RigFrequency::same_operation (result.request, physical_request_))
+    {
+      if (result.outcome == RigFrequency::Outcome::Established
+          && result.basis != RigFrequency::Basis::Emulated)
+        physical_path_ = result.request.path;
+      else if (result.refused)
+        // A refused QSY can supersede the RX restore after key-up. No tagged
+        // confirmation will follow, so let fresh dial readback resolve the path.
+        physical_request_ = {};
+    }
   Q_EMIT frequency_result (result);
 }
 
