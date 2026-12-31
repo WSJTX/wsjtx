@@ -25,6 +25,7 @@ image::log-qso.png[align="center",alt="Log QSO"]
 The *Copy DX spot* button copies a DX Cluster spot for the QSO to the
 clipboard in the format:
 
-`DX <callsign> <frequency in MHz> <mode> <received signal report>`
+`DX <frequency in kHz, one decimal place> <callsign> <mode> <Sent report> dB`
 
+The *Sent report* is your report of the DX station's signal.
 You can paste it into your DX Cluster client.

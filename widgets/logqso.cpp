@@ -122,9 +122,9 @@ LogQSO::LogQSO(QString const& programTitle, QSettings * settings
   connect (ui->addButton, &QPushButton::clicked, this, &LogQSO::on_addButton_clicked);
   auto copy_dx_spot_button = ui->buttonBox->addButton (tr ("Copy DX spot"), QDialogButtonBox::ActionRole);
   connect (copy_dx_spot_button, &QPushButton::clicked, this, [this] {
-    QApplication::clipboard ()->setText (QString {"DX %1 %2 %3 %4 db"}
+    QApplication::clipboard ()->setText (QString {"DX %1 %2 %3 %4 dB"}
+                                         .arg (QLocale::c ().toString (m_dialFreq / 1.e3, 'f', 1))
                                          .arg (ui->call->text ())
-                                         .arg (Radio::frequency_MHz_string (m_dialFreq, 6, QLocale::c ()))
                                          .arg (ui->mode->text ())
                                          .arg (ui->sent->text ()));
   });
