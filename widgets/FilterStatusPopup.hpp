@@ -29,6 +29,7 @@ struct HiddenCallerEntry
   QString callsign;
   QString utcText;
   QString message;
+  bool canUnhide {true};
 };
 
 struct RecentHiddenDecode
@@ -83,9 +84,12 @@ private:
   void positionAboveAnchor ();
 
   QPointer<QWidget> anchor_;
+  QRect last_anchor_rect_;
+  QPointer<QWidget> previous_focus_;
   QTimer refresh_timer_;
   std::function<FilterStatusSnapshot ()> pending_snapshot_;
   QCheckBox * bypass_check_ {nullptr};
+  QScrollArea * body_scroll_ {nullptr};
   QWidget * hidden_callers_section_ {nullptr};
   QToolButton * dismiss_button_ {nullptr};
   QPushButton * edit_button_ {nullptr};

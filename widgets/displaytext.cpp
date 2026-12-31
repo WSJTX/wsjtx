@@ -170,6 +170,7 @@ DisplayText::DisplayText(QWidget *parent)
   strip_layout->setContentsMargins (8, 3, 6, 3);
   strip_layout->setSpacing (6);
   hide_confirmation_label_->setObjectName (QStringLiteral ("hideConfirmationLabel"));
+  hide_confirmation_label_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
   hide_confirmation_secondary_->setObjectName (QStringLiteral ("hideConfirmationSecondaryButton"));
   hide_confirmation_secondary_->setAutoRaise (true);
   hide_confirmation_secondary_->setFocusPolicy (Qt::TabFocus);
@@ -183,7 +184,7 @@ DisplayText::DisplayText(QWidget *parent)
   hide_confirmation_close_->setToolTip (tr ("Dismiss"));
   hide_confirmation_close_->setAutoRaise (true);
   hide_confirmation_close_->setFocusPolicy (Qt::TabFocus);
-  strip_layout->addWidget (hide_confirmation_label_);
+  strip_layout->addWidget (hide_confirmation_label_, 1);
   strip_layout->addWidget (hide_confirmation_secondary_);
   strip_layout->addWidget (hide_confirmation_undo_);
   strip_layout->addWidget (hide_confirmation_close_);
@@ -368,6 +369,11 @@ void DisplayText::setHiddenStationQuery (std::function<bool (QString const&)> qu
   hidden_station_query_ = std::move (query);
 }
 
+void DisplayText::setHiddenPortableQuery (std::function<bool (QString const&)> query)
+{
+  hidden_portable_query_ = std::move (query);
+}
+
 void DisplayText::setKnownPrefixResolver (std::function<bool (QString const&)> resolver)
 {
   known_prefix_resolver_ = std::move (resolver);
@@ -379,6 +385,7 @@ void DisplayText::showHideConfirmation (QString const& text,
                                         std::function<void ()> onUndo)
 {
   hide_confirmation_label_->setText (text);
+  hide_confirmation_label_->setToolTip (text);
   hide_confirmation_on_secondary_ = std::move (onSecondary);
   hide_confirmation_on_undo_ = std::move (onUndo);
   hide_confirmation_secondary_->setText (secondaryLabel);
@@ -386,7 +393,8 @@ void DisplayText::showHideConfirmation (QString const& text,
   hide_confirmation_undo_->setVisible (static_cast<bool> (hide_confirmation_on_undo_));
   hide_confirmation_strip_->setVisible (true);
   updateHideConfirmationStrip ();
-  hide_confirmation_timer_.start ();
+  if (!hide_confirmation_strip_->underMouse () && !hide_confirmation_strip_->isAncestorOf (focusWidget ()))
+    hide_confirmation_timer_.start ();
 }
 
 void DisplayText::dismissHideConfirmation ()
@@ -424,7 +432,8 @@ bool DisplayText::eventFilter (QObject * watched, QEvent * event)
           if (static_cast<QKeyEvent *> (event)->key () == Qt::Key_Escape)
             {
               dismissHideConfirmation ();
-              return true;
+              // Forward Escape so MainWindow's Halt Tx shortcut remains reachable.
+              return false;
             }
           break;
         default:
@@ -660,7 +669,10 @@ void DisplayText::showContextMenu (QPoint const& position)
       if (call.contains (QLatin1Char ('/')))
         {
           auto const base = Radio::suggested_portable_base (call, known_prefix_resolver_);
-          if (!base.isEmpty () && base != call && !(hidden && hidden_station_query_ (base)))
+          bool const portable_covered = hidden_portable_query_
+            ? hidden_portable_query_ (base)
+            : (hidden && hidden_station_query_ && hidden_station_query_ (base));
+          if (!base.isEmpty () && base != call && !portable_covered)
             insert (tr ("Hide all %1 (incl. portable)").arg (base), [this, base] {
               Q_EMIT hideStationRequested (base, true);
             });
@@ -1513,6 +1525,12 @@ void DisplayText::highlight_callsign (QString const& callsign, StateColors const
 void DisplayText::highlight_callsign (QString const& callsign, Theme::Text role, bool last_period_only)
 {
   highlightCall (callsign, {{}, role}, last_period_only);
+}
+
+void DisplayText::highlight_displayed_callsign (QString const& callsign, Theme::Text role)
+{
+  if (callsign == QLatin1String {"0"} || !is_callsign_text (callsign)) return;
+  highlightDisplayedText (callsign, {{}, role}, false);
 }
 
 void DisplayText::highlight_callsign (QString const& callsign, QColor const& bg,

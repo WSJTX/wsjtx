@@ -20,24 +20,12 @@
 
 namespace
 {
-  bool has_valid_callsign_chars (QString const& normalized)
-  {
-    if (normalized.size () < 2 || normalized.size () > 20) return false;
-    bool has_alnum {false};
-    for (QChar const ch : normalized)
-      {
-        if (ch.isLetterOrNumber ()) has_alnum = true;
-        else if (ch != QLatin1Char ('/')) return false;
-      }
-    return has_alnum && !normalized.startsWith (QLatin1Char ('/')) && !normalized.endsWith (QLatin1Char ('/'));
-  }
-
   QString match_mode_text (DecodeRules::HiddenStationEntry const& entry)
   {
     if (!entry.include_portable_) return HiddenStationsDialog::tr ("Exact callsign");
     auto const base = entry.portable_base_.isEmpty ()
       ? Radio::suggested_portable_base (entry.callsign_) : entry.portable_base_;
-    return HiddenStationsDialog::tr ("All portable versions of %1").arg (base);
+    return HiddenStationsDialog::tr ("All portable versions of %1").arg (base.isEmpty () ? entry.callsign_ : base);
   }
 }
 
@@ -48,6 +36,7 @@ HiddenStationsDialog::HiddenStationsDialog (QList<DecodeRules::HiddenStationEntr
                                             std::function<bool (QString const&)> is_known_prefix)
   : QDialog {parent}
   , entries_ {entries}
+  , show_paused_migration_notice_ {show_paused_migration_notice}
   , is_known_prefix_ {std::move (is_known_prefix)}
 {
   setWindowTitle (tr ("Hidden Stations"));
@@ -110,7 +99,7 @@ HiddenStationsDialog::HiddenStationsDialog (QList<DecodeRules::HiddenStationEntr
   layout->addWidget (tree_, 1);
 
   auto * action_row = new QHBoxLayout;
-  toggle_portable_button_ = new QPushButton {tr ("Toggle &Portable"), this};
+  toggle_portable_button_ = new QPushButton {tr ("&Toggle Portable"), this};
   toggle_portable_button_->setObjectName (QStringLiteral ("hidden_station_toggle_portable_button"));
   remove_button_ = new QPushButton {tr ("&Remove"), this};
   remove_button_->setObjectName (QStringLiteral ("hidden_station_remove_button"));
@@ -161,6 +150,7 @@ HiddenStationsDialog::HiddenStationsDialog (QList<DecodeRules::HiddenStationEntr
     int const idx = tree_->indexOfTopLevelItem (item);
     if (idx < 0 || idx >= entries_.size ()) return;
     entries_[idx].enabled_ = item->checkState (0) == Qt::Checked;
+    update_migration_banner ();
   });
 
   rebuild_tree ();
@@ -188,7 +178,7 @@ void HiddenStationsDialog::add_entry ()
       show_validation (tr ("Enter a callsign to hide."));
       return;
     }
-  if (!has_valid_callsign_chars (normalized) || !Radio::is_callsign (normalized))
+  if (!DecodeRules::is_valid_hidden_station_callsign (normalized))
     {
       show_validation (tr ("\"%1\" is not a valid callsign.").arg (normalized));
       return;
@@ -205,6 +195,11 @@ void HiddenStationsDialog::add_entry ()
     }
   else
     {
+      if (entries_.size () >= DecodeRules::maximum_hidden_stations)
+        {
+          show_validation (tr ("Hidden Stations is limited to %1 entries.").arg (DecodeRules::maximum_hidden_stations));
+          return;
+        }
       DecodeRules::HiddenStationEntry entry {normalized};
       set_portable_mode (entry, portable);
       entries_.append (std::move (entry));
@@ -281,6 +276,7 @@ void HiddenStationsDialog::rebuild_tree (QString const& select_call)
       tree_->scrollToItem (to_select);
     }
   update_buttons ();
+  update_migration_banner ();
 }
 
 void HiddenStationsDialog::update_buttons ()
@@ -289,6 +285,14 @@ void HiddenStationsDialog::update_buttons ()
   toggle_portable_button_->setEnabled (has_selection);
   remove_button_->setEnabled (has_selection);
   clear_all_button_->setEnabled (!entries_.isEmpty ());
+}
+
+void HiddenStationsDialog::update_migration_banner ()
+{
+  if (!migration_banner_) return;
+  bool const has_paused = std::any_of (entries_.cbegin (), entries_.cend (),
+                                       [] (auto const& e) { return !e.enabled_; });
+  migration_banner_->setVisible (show_paused_migration_notice_ && has_paused);
 }
 
 void HiddenStationsDialog::show_validation (QString const& message)

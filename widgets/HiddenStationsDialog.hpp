@@ -37,9 +37,11 @@ private:
   void clear_all ();
   void rebuild_tree (QString const& select_call = {});
   void update_buttons ();
+  void update_migration_banner ();
   void show_validation (QString const& message);
 
   QList<DecodeRules::HiddenStationEntry> entries_;
+  bool show_paused_migration_notice_ {false};
   std::function<bool (QString const&)> is_known_prefix_;
   QLineEdit * call_edit_ {nullptr};
   QCheckBox * portable_check_ {nullptr};

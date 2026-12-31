@@ -1,5 +1,6 @@
 #include "FilterStatusPopup.hpp"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QGuiApplication>
 #include <QHash>
@@ -120,7 +121,18 @@ FilterStatusPopup::FilterStatusPopup (QWidget * parent)
   bp_note->setWordWrap (true);
   root->addWidget (bp_note);
 
-  hidden_callers_section_ = new QWidget {this};
+  body_scroll_ = new QScrollArea {this};
+  body_scroll_->setObjectName (QStringLiteral ("filter_popup_body_scroll"));
+  body_scroll_->setWidgetResizable (true);
+  body_scroll_->setFrameShape (QFrame::NoFrame);
+  body_scroll_->setHorizontalScrollBarPolicy (Qt::ScrollBarAlwaysOff);
+  body_scroll_->setFocusPolicy (Qt::NoFocus);
+  auto * body_container = new QWidget {body_scroll_};
+  auto * body_layout = new QVBoxLayout {body_container};
+  body_layout->setContentsMargins (0, 0, 0, 0);
+  body_layout->setSpacing (8);
+
+  hidden_callers_section_ = new QWidget {body_container};
   hidden_callers_section_->setObjectName (QStringLiteral ("filter_popup_hidden_callers_section"));
   auto * callers_outer = new QVBoxLayout {hidden_callers_section_};
   callers_outer->setContentsMargins (0, 0, 0, 0);
@@ -141,17 +153,17 @@ FilterStatusPopup::FilterStatusPopup (QWidget * parent)
   hidden_callers_layout_->setSpacing (3);
   callers_outer->addLayout (hidden_callers_layout_);
   hidden_callers_section_->hide ();
-  root->addWidget (hidden_callers_section_);
+  body_layout->addWidget (hidden_callers_section_);
 
-  root->addWidget (make_divider (this));
-  root->addWidget (make_section_heading (tr ("Active filters"), this));
+  body_layout->addWidget (make_divider (body_container));
+  body_layout->addWidget (make_section_heading (tr ("Active filters"), body_container));
   active_filters_layout_ = new QVBoxLayout;
   active_filters_layout_->setSpacing (3);
-  root->addLayout (active_filters_layout_);
+  body_layout->addLayout (active_filters_layout_);
 
-  root->addWidget (make_divider (this));
-  root->addWidget (make_section_heading (tr ("Recently hidden decodes"), this));
-  recent_scroll_ = new QScrollArea {this};
+  body_layout->addWidget (make_divider (body_container));
+  body_layout->addWidget (make_section_heading (tr ("Recently hidden decodes"), body_container));
+  recent_scroll_ = new QScrollArea {body_container};
   recent_scroll_->setObjectName (QStringLiteral ("filter_popup_recent_scroll"));
   recent_scroll_->setWidgetResizable (true);
   recent_scroll_->setFrameShape (QFrame::NoFrame);
@@ -162,7 +174,9 @@ FilterStatusPopup::FilterStatusPopup (QWidget * parent)
   recent_hidden_layout_->setContentsMargins (0, 0, 0, 0);
   recent_hidden_layout_->setSpacing (4);
   recent_scroll_->setWidget (recent_container);
-  root->addWidget (recent_scroll_);
+  body_layout->addWidget (recent_scroll_);
+  body_scroll_->setWidget (body_container);
+  root->addWidget (body_scroll_, 1);
 
   root->addWidget (make_divider (this));
   auto * footer = new QHBoxLayout;
@@ -187,9 +201,12 @@ FilterStatusPopup::FilterStatusPopup (QWidget * parent)
 void FilterStatusPopup::updateRows (QVBoxLayout * layout, QList<RowData> const& rows)
 {
   QHash<QString, Row *> existing;
+  int focused_old_index {-1};
+  auto * focused = focusWidget ();
   for (int index = 0; index < layout->count (); ++index)
     {
       auto * row = static_cast<Row *> (layout->itemAt (index)->widget ());
+      if (focused && row->isAncestorOf (focused)) focused_old_index = index;
       existing.insert (row->id, row);
     }
 
@@ -206,12 +223,34 @@ void FilterStatusPopup::updateRows (QVBoxLayout * layout, QList<RowData> const& 
       row->updateContent (data, bypass_check_);
     }
 
+  bool removed_focused {false};
   for (auto * row : existing)
     {
-      if (row->isAncestorOf (focusWidget ())) bypass_check_->setFocus (Qt::OtherFocusReason);
+      if (focused && row->isAncestorOf (focused)) removed_focused = true;
       layout->removeWidget (row);
       row->hide ();
       row->deleteLater ();
+    }
+  if (removed_focused)
+    {
+      QWidget * next_focus {nullptr};
+      if (focused_old_index >= 0)
+        {
+          for (int i = std::min (focused_old_index, layout->count () - 1); i < layout->count (); ++i)
+            {
+              auto * row = static_cast<Row *> (layout->itemAt (i)->widget ());
+              if (auto * btn = row->actionButton ()) { next_focus = btn; break; }
+            }
+          if (!next_focus)
+            {
+              for (int i = std::min (focused_old_index, layout->count ()) - 1; i >= 0; --i)
+                {
+                  auto * row = static_cast<Row *> (layout->itemAt (i)->widget ());
+                  if (auto * btn = row->actionButton ()) { next_focus = btn; break; }
+                }
+            }
+        }
+      (next_focus ? next_focus : static_cast<QWidget *> (bypass_check_))->setFocus (Qt::OtherFocusReason);
     }
 }
 
@@ -226,11 +265,16 @@ void FilterStatusPopup::setSnapshot (FilterStatusSnapshot const& snapshot)
   QList<RowData> callers;
   for (auto const& caller : snapshot.hiddenCallers)
     {
-      callers.append ({
-        caller.callsign, tr ("%1 (%2 UTC): %3").arg (caller.callsign, caller.utcText, caller.message),
-        tr ("Unhide"), tr ("Unhide %1").arg (caller.callsign),
-        [this, call = caller.callsign] { emit unhideStationRequested (call); }
-      });
+      RowData row {
+        caller.callsign, tr ("%1 (%2 UTC): %3").arg (caller.callsign, caller.utcText, caller.message)
+      };
+      if (caller.canUnhide)
+        {
+          row.action_label = tr ("Unhide");
+          row.accessible_action = tr ("Unhide %1").arg (caller.callsign);
+          row.action = [this, call = caller.callsign] { emit unhideStationRequested (call); };
+        }
+      callers.append (std::move (row));
     }
   updateRows (hidden_callers_layout_, callers);
   if (callers.isEmpty () && hidden_callers_section_->isAncestorOf (focusWidget ()))
@@ -267,10 +311,16 @@ void FilterStatusPopup::setSnapshot (FilterStatusSnapshot const& snapshot)
   QList<RowData> recent;
   for (auto const& item : snapshot.recentHidden)
     {
+      QString meta = item.reason;
+      QStringList context;
+      if (!item.band.isEmpty ()) context << item.band;
+      if (!item.mode.isEmpty ()) context << item.mode;
+      if (!context.isEmpty ())
+        meta = context.join (QLatin1Char (' ')) + QStringLiteral (" · ") + meta;
       RowData row {
         QString::number (item.id),
         QStringLiteral ("<b>%1</b> %2<br/><small>%3</small>")
-          .arg (item.utcText.toHtmlEscaped (), item.message.toHtmlEscaped (), item.reason.toHtmlEscaped ()),
+          .arg (item.utcText.toHtmlEscaped (), item.message.toHtmlEscaped (), meta.toHtmlEscaped ()),
         {}, {}, {}, Qt::RichText
       };
       if (item.canUnhide)
@@ -286,7 +336,14 @@ void FilterStatusPopup::setSnapshot (FilterStatusSnapshot const& snapshot)
   recent_scroll_->setMaximumHeight (snapshot.recentHidden.isEmpty () ? 40 : 190);
   updateTabOrder ();
 
+  if (auto * container = body_scroll_->widget ())
+    {
+      container->adjustSize ();
+      body_scroll_->setMinimumHeight (0);
+      body_scroll_->setMaximumHeight (QWIDGETSIZE_MAX);
+    }
   adjustSize ();
+  positionAboveAnchor ();
   if (isVisible () && size () != old_size) positionAboveAnchor ();
   auto * focus = focusWidget ();
   recent_hidden_layout_->activate ();
@@ -323,12 +380,20 @@ void FilterStatusPopup::hideEvent (QHideEvent * event)
 {
   refresh_timer_.stop ();
   pending_snapshot_ = {};
+  last_anchor_rect_ = {};
+  auto restore = previous_focus_;
+  previous_focus_.clear ();
   QFrame::hideEvent (event);
+  if (restore && restore->isVisible () && !QApplication::activeModalWidget ()
+      && (!QApplication::focusWidget () || QApplication::focusWidget () == this))
+    restore->setFocus (Qt::PopupFocusReason);
 }
 
 void FilterStatusPopup::popupAbove (QWidget * anchor)
 {
   anchor_ = anchor;
+  last_anchor_rect_ = {};
+  previous_focus_ = QApplication::focusWidget ();
   adjustSize ();
   positionAboveAnchor ();
   show ();
@@ -339,28 +404,49 @@ void FilterStatusPopup::popupAbove (QWidget * anchor)
 
 void FilterStatusPopup::positionAboveAnchor ()
 {
-  QPoint target;
+  QPoint anchor_tl;
+  bool have_anchor {false};
   QScreen * screen {nullptr};
   if (anchor_ && anchor_->isVisible ())
     {
-      auto const global_tl = anchor_->mapToGlobal (QPoint {0, 0});
-      target = QPoint {global_tl.x (), global_tl.y () - height () - 4};
-      screen = anchor_->screen ();
+      anchor_tl = anchor_->mapToGlobal (QPoint {0, 0});
+      last_anchor_rect_ = QRect {anchor_tl, anchor_->size ()};
+      have_anchor = true;
+      screen = QGuiApplication::screenAt (anchor_tl);
+      if (!screen) screen = anchor_->screen ();
+    }
+  else if (last_anchor_rect_.isValid ())
+    {
+      anchor_tl = last_anchor_rect_.topLeft ();
+      have_anchor = true;
+      screen = QGuiApplication::screenAt (anchor_tl);
     }
   else if (auto * p = parentWidget ())
     {
-      auto const global_bl = p->mapToGlobal (QPoint {12, p->height () - 28});
-      target = QPoint {global_bl.x (), global_bl.y () - height () - 4};
-      screen = p->screen ();
+      anchor_tl = p->mapToGlobal (QPoint {12, p->height () - 28});
+      have_anchor = true;
+      screen = QGuiApplication::screenAt (anchor_tl);
+      if (!screen) screen = p->screen ();
     }
   if (!screen) screen = QGuiApplication::primaryScreen ();
   if (screen)
     {
       auto const avail = screen->availableGeometry ();
+      int const max_h = qMax (200, avail.height () - 16);
+      auto const preferred_h = sizeHint ().height ();
+      int const clamped_h = qMin (preferred_h, max_h);
+      if (height () != clamped_h || maximumHeight () != max_h)
+        {
+          setMaximumHeight (max_h);
+          resize (qBound (minimumWidth (), width (), qMin (maximumWidth (), avail.width () - 8)), clamped_h);
+        }
+      QPoint target = have_anchor ? QPoint {anchor_tl.x (), anchor_tl.y () - height () - 4} : avail.topLeft ();
       target.setX (qBound (avail.left () + 4, target.x (), qMax (avail.left () + 4, avail.right () - width () - 4)));
       target.setY (qBound (avail.top () + 4, target.y (), qMax (avail.top () + 4, avail.bottom () - height () - 4)));
+      move (target);
+      return;
     }
-  move (target);
+  if (have_anchor) move (QPoint {anchor_tl.x (), anchor_tl.y () - height () - 4});
 }
 
 void FilterStatusPopup::keyPressEvent (QKeyEvent * event)

@@ -6,6 +6,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLayout>
 #include <QMouseEvent>
@@ -27,6 +28,7 @@
 #include <QTextCursor>
 #include <QToolButton>
 #include <QTranslator>
+#include <QVBoxLayout>
 
 #include <memory>
 
@@ -2395,11 +2397,32 @@ private slots:
     QCOMPARE (manage_spy.count (), 1);
 
     hidden_state = true;
-    ContextMenuTest::open (display, pos, "Unhide W1AW/4KY");
+    bool portable_hidden_state {false};
+    display.setHiddenPortableQuery ([&portable_hidden_state] (QString const&) { return portable_hidden_state; });
+    auto const hidden_labels = ContextMenuTest::open (display, pos, "Unhide W1AW/4KY");
+    QVERIFY (hidden_labels.contains ("Hide all W1AW (incl. portable)"));
     QCOMPARE (unhide_spy.count (), 1);
     QCOMPARE (unhide_spy.at (0).at (0).toString (), QStringLiteral ("W1AW/4KY"));
+    portable_hidden_state = true;
+    auto const portable_labels = ContextMenuTest::open (display, pos, "Unhide W1AW/4KY");
+    QVERIFY (!portable_labels.contains ("Hide all W1AW (incl. portable)"));
 
-    // Transient Undo strip shows without stealing focus and runs secondary / undo callbacks.
+    // Transient Undo strip shows without stealing focus, runs callbacks, and lets Escape reach the parent.
+    struct EscapeCatcher final : QWidget
+    {
+      int escape_count {0};
+      void keyPressEvent (QKeyEvent * event) override
+      {
+        if (event->key () == Qt::Key_Escape) { ++escape_count; event->accept (); return; }
+        QWidget::keyPressEvent (event);
+      }
+    };
+    EscapeCatcher host;
+    auto * host_layout = new QVBoxLayout {&host};
+    host_layout->addWidget (&display);
+    host.resize (520, 260);
+    host.show ();
+
     bool secondary_ran {false};
     bool undo_ran {false};
     display.setFocus ();
@@ -2417,9 +2440,26 @@ private slots:
 
     display.showHideConfirmation ("W1AW hidden", {}, {}, [&] { undo_ran = true; });
     QVERIFY (strip->isVisible ());
+    undo_btn->setFocus (Qt::TabFocusReason);
+    QTest::keyClick (undo_btn, Qt::Key_Escape);
+    QVERIFY (!strip->isVisible ());
+    QCOMPARE (host.escape_count, 1);
+
+    display.showHideConfirmation ("W1AW hidden", {}, {}, [&] { undo_ran = true; });
+    QVERIFY (strip->isVisible ());
     undo_btn->click ();
     QVERIFY (undo_ran);
     QVERIFY (!strip->isVisible ());
+
+    // Ephemeral displayed callsign highlighting must not pollute persistent highlighted_calls_.
+    display.setHighlightedHoundText ("K1ABC        FN31  -10\nW1AW         FN31  -12\n");
+    display.highlight_displayed_callsign ("K1ABC", Theme::Text::Blocked);
+    display.clear ();
+    display.insertText ("K1ABC FN31", QColor {}, QColor {}, "K1ABC");
+    auto check_cursor = display.document ()->find ("K1ABC");
+    QVERIFY (!check_cursor.isNull ());
+    QCOMPARE (check_cursor.charFormat ().background ().style (), Qt::NoBrush);
+    display.setParent (nullptr);
   }
 };
 

@@ -117,6 +117,7 @@ public:
   Q_SIGNAL void manageFiltersRequested ();
 
   void setHiddenStationQuery (std::function<bool (QString const&)> query);
+  void setHiddenPortableQuery (std::function<bool (QString const&)> query);
   void setKnownPrefixResolver (std::function<bool (QString const&)> resolver);
   void showHideConfirmation (QString const& text,
                              QString const& secondaryLabel = {},
@@ -130,6 +131,7 @@ public:
                          QTextCursor::MoveOperation = QTextCursor::End);
   void highlight_callsign (QString const&, StateColors const&, bool last_period_only);
   void highlight_callsign (QString const&, Theme::Text, bool last_period_only);
+  void highlight_displayed_callsign (QString const&, Theme::Text);
   void highlight_decoded_sender (QString const& message, int start, int length,
                                  QColor const& background, QColor const& foreground = {});
   void refreshThemeColors ();
@@ -204,6 +206,7 @@ private:
   std::function<void ()> hide_confirmation_on_secondary_;
   std::function<void ()> hide_confirmation_on_undo_;
   std::function<bool (QString const&)> hidden_station_query_;
+  std::function<bool (QString const&)> hidden_portable_query_;
   std::function<bool (QString const&)> known_prefix_resolver_;
   int live_scroll_position_;
   QTextCursor last_decoded_cursor_;

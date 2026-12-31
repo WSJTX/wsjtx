@@ -15,6 +15,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -31,6 +32,7 @@
 #include "DecodeRules.hpp"
 #include "qt_helpers.hpp"
 #include "widgets/HiddenStationsDialog.hpp"
+#include "widgets/MessageBox.hpp"
 #include "widgets/Theme.hpp"
 
 namespace
@@ -230,10 +232,12 @@ namespace
     return {};
   }
 
-  QStringList split_tokens (QString const& text)
+  QStringList split_tokens (QString const& text, bool allow_semicolon_separator = true)
   {
     QStringList result;
-    for (auto const& part : text.split (QRegularExpression {QStringLiteral ("[\\s,;]+")}, SkipEmptyParts))
+    static QRegularExpression const with_semi {QStringLiteral ("[\\s,;]+")};
+    static QRegularExpression const without_semi {QStringLiteral ("[\\s,]+")};
+    for (auto const& part : text.split (allow_semicolon_separator ? with_semi : without_semi, SkipEmptyParts))
       {
         auto const upper = part.trimmed ().toUpper ();
         if (!upper.isEmpty () && !result.contains (upper)) result << upper;
@@ -340,6 +344,7 @@ void SimpleDecodeSettingsWidget::build_ui (bool show_settings_pointers)
   highlights_tree_->header ()->setSectionResizeMode (2, QHeaderView::ResizeToContents);
   highlights_tree_->setMinimumHeight (155);
   highlights_tree_->setMaximumHeight (195);
+  highlights_tree_->installEventFilter (this);
   highlights_tree_->viewport ()->installEventFilter (this);
   notice_layout->addWidget (highlights_tree_);
 
@@ -401,6 +406,7 @@ void SimpleDecodeSettingsWidget::build_ui (bool show_settings_pointers)
   extras_grid->addWidget (wanted_orange_summary_, row, 1);
   auto * edit_orange = new QPushButton {tr ("Edit…"), notice_group};
   edit_orange->setObjectName (QStringLiteral ("simple_edit_wanted_orange_button"));
+  edit_orange->setAccessibleName (tr ("Edit Wanted list 1 (Orange)"));
   edit_orange->setAutoDefault (false);
   wanted_orange_color_ = new QCheckBox {tr ("Color"), notice_group};
   wanted_orange_color_->setObjectName (QStringLiteral ("simple_wanted_orange_color_check"));
@@ -418,6 +424,7 @@ void SimpleDecodeSettingsWidget::build_ui (bool show_settings_pointers)
   extras_grid->addWidget (wanted_blue_summary_, row, 1);
   auto * edit_blue = new QPushButton {tr ("Edit…"), notice_group};
   edit_blue->setObjectName (QStringLiteral ("simple_edit_wanted_blue_button"));
+  edit_blue->setAccessibleName (tr ("Edit Wanted list 2 (Blue)"));
   edit_blue->setAutoDefault (false);
   wanted_blue_color_ = new QCheckBox {tr ("Color"), notice_group};
   wanted_blue_color_->setObjectName (QStringLiteral ("simple_wanted_blue_color_check"));
@@ -525,6 +532,7 @@ void SimpleDecodeSettingsWidget::build_ui (bool show_settings_pointers)
   countries_summary_ = new QLabel {hide_group};
   auto * edit_countries_btn = new QPushButton {tr ("Edit…"), hide_group};
   edit_countries_btn->setObjectName (QStringLiteral ("simple_edit_countries_button"));
+  edit_countries_btn->setAccessibleName (tr ("Edit Countries / Territories"));
   edit_countries_btn->setAutoDefault (false);
   lists_grid->addWidget (countries_summary_, lrow, 1);
   lists_grid->addWidget (edit_countries_btn, lrow, 2);
@@ -535,6 +543,7 @@ void SimpleDecodeSettingsWidget::build_ui (bool show_settings_pointers)
   hidden_stations_summary_->setObjectName (QStringLiteral ("simple_hidden_stations_summary"));
   auto * edit_hidden_btn = new QPushButton {tr ("Edit…"), hide_group};
   edit_hidden_btn->setObjectName (QStringLiteral ("simple_edit_hidden_stations_button"));
+  edit_hidden_btn->setAccessibleName (tr ("Edit Hidden stations"));
   edit_hidden_btn->setAutoDefault (false);
   lists_grid->addWidget (hidden_stations_summary_, lrow, 1);
   lists_grid->addWidget (edit_hidden_btn, lrow, 2);
@@ -545,6 +554,7 @@ void SimpleDecodeSettingsWidget::build_ui (bool show_settings_pointers)
   blacklist_summary_ = new QLabel {hide_group};
   auto * edit_blacklist_btn = new QPushButton {tr ("Edit…"), hide_group};
   edit_blacklist_btn->setObjectName (QStringLiteral ("simple_edit_blacklist_button"));
+  edit_blacklist_btn->setAccessibleName (tr ("Edit Blacklist"));
   edit_blacklist_btn->setAutoDefault (false);
   lists_grid->addWidget (blacklist_check_, lrow, 0);
   lists_grid->addWidget (blacklist_summary_, lrow, 1);
@@ -556,6 +566,7 @@ void SimpleDecodeSettingsWidget::build_ui (bool show_settings_pointers)
   whitelist_summary_ = new QLabel {hide_group};
   auto * edit_whitelist_btn = new QPushButton {tr ("Edit…"), hide_group};
   edit_whitelist_btn->setObjectName (QStringLiteral ("simple_edit_whitelist_button"));
+  edit_whitelist_btn->setAccessibleName (tr ("Edit Whitelist"));
   edit_whitelist_btn->setAutoDefault (false);
   whitelist_mark_ = new QCheckBox {tr ("Mark sender"), hide_group};
   whitelist_mark_->setObjectName (QStringLiteral ("simple_whitelist_mark_check"));
@@ -574,6 +585,7 @@ void SimpleDecodeSettingsWidget::build_ui (bool show_settings_pointers)
   always_pass_summary_ = new QLabel {hide_group};
   auto * edit_pass_btn = new QPushButton {tr ("Edit…"), hide_group};
   edit_pass_btn->setObjectName (QStringLiteral ("simple_edit_always_pass_button"));
+  edit_pass_btn->setAccessibleName (tr ("Edit Always Pass"));
   edit_pass_btn->setAutoDefault (false);
   lists_grid->addWidget (always_pass_check_, lrow, 0);
   lists_grid->addWidget (always_pass_summary_, lrow, 1);
@@ -587,7 +599,9 @@ void SimpleDecodeSettingsWidget::build_ui (bool show_settings_pointers)
   keyword_scope_combo_->addItem (tr ("Anywhere in message"));
   keyword_scope_combo_->addItem (tr ("Sending callsign starts with"));
   scope_label->setBuddy (keyword_scope_combo_);
-  auto_calling_only_check_ = new QCheckBox {tr ("Apply keyword && area filters to auto-calling only"), hide_group};
+  auto_calling_only_check_ = new QCheckBox {tr ("Apply worked, keyword && area filters to auto-calling only"), hide_group};
+  auto_calling_only_check_->setToolTip (
+    tr ("Keep Band Activity rows visible while still applying worked-station, continent, country, Blacklist, and Whitelist filters to Wait & Pounce, Best S+P, and automatic CQ replies."));
   auto_calling_only_check_->setObjectName (QStringLiteral ("simple_auto_calling_only_check"));
   opts_row->addWidget (scope_label);
   opts_row->addWidget (keyword_scope_combo_);
@@ -746,6 +760,30 @@ void SimpleDecodeSettingsWidget::build_ui (bool show_settings_pointers)
 
 bool SimpleDecodeSettingsWidget::eventFilter (QObject * watched, QEvent * event)
 {
+  if (watched == highlights_tree_ && event->type () == QEvent::KeyPress)
+    {
+      auto const * key_event = static_cast<QKeyEvent const *> (event);
+      auto const key = key_event->key ();
+      auto * item = highlights_tree_->currentItem ();
+      if (item && (key == Qt::Key_Left || key == Qt::Key_Right))
+        {
+          int const col = highlights_tree_->currentColumn ();
+          int const next = qBound (0, col + (key == Qt::Key_Right ? 1 : -1), highlights_tree_->columnCount () - 1);
+          if (next != col) highlights_tree_->setCurrentItem (item, next);
+          return true;
+        }
+      if (item && (key == Qt::Key_Space || key == Qt::Key_Select))
+        {
+          int col = highlights_tree_->currentColumn ();
+          if (col == 0)
+            col = item->data (1, Qt::CheckStateRole).isValid () ? 1 : 2;
+          if ((col == 1 || col == 2) && item->data (col, Qt::CheckStateRole).isValid ())
+            {
+              item->setCheckState (col, item->checkState (col) == Qt::Checked ? Qt::Unchecked : Qt::Checked);
+              return true;
+            }
+        }
+    }
   if (watched == highlights_tree_->viewport () && event->type () == QEvent::Drop)
     {
       bool const handled = QWidget::eventFilter (watched, event);
@@ -849,10 +887,14 @@ void SimpleDecodeSettingsWidget::rebuild_highlights_tree (int select_row)
     item->setFont (0, decode_font_);
     auto const sound = DecodeRules::builtin_alert_key (type);
     if (!sound.isEmpty ())
-      item->setCheckState (2, builtins_.enabled (sound) ? Qt::Checked : Qt::Unchecked);
+      {
+        item->setCheckState (2, builtins_.enabled (sound) ? Qt::Checked : Qt::Unchecked);
+        item->setData (2, Qt::AccessibleTextRole, tr ("Sound for %1").arg (row_display_label (type)));
+      }
     else
       {
         item->setText (2, QStringLiteral ("—"));
+        item->setData (2, Qt::AccessibleTextRole, tr ("Not available"));
         item->setTextAlignment (2, Qt::AlignCenter);
       }
     return item;
@@ -865,6 +907,7 @@ void SimpleDecodeSettingsWidget::rebuild_highlights_tree (int select_row)
       if (resolved.background.isValid ()) item->setBackground (0, resolved.background);
       if (resolved.foreground.isValid ()) item->setForeground (0, resolved.foreground);
       item->setCheckState (1, info.enabled_ ? Qt::Checked : Qt::Unchecked);
+      item->setData (1, Qt::AccessibleTextRole, tr ("Color for %1").arg (row_display_label (info.type_)));
     }
   auto const types = QMetaEnum::fromType<Highlight> ();
   for (int i = 0; i < types.keyCount (); ++i)
@@ -876,6 +919,7 @@ void SimpleDecodeSettingsWidget::rebuild_highlights_tree (int select_row)
         continue;
       auto * item = append_row (type);
       item->setText (1, QStringLiteral ("—"));
+      item->setData (1, Qt::AccessibleTextRole, tr ("Not available"));
       item->setTextAlignment (1, Qt::AlignCenter);
     }
   if (select_row >= 0 && select_row < highlights_tree_->topLevelItemCount ())
@@ -888,38 +932,52 @@ void SimpleDecodeSettingsWidget::sync_colors_from_tree_order ()
   DecodeHighlightingModel::HighlightItems reordered;
   reordered.reserve (builtins_.colors.size ());
   int selected_color {-1};
-  bool sound_row_before_color {false};
+  auto const * current = highlights_tree_->currentItem ();
+  std::function<void (QTreeWidgetItem const *)> collect = [&] (QTreeWidgetItem const * item) {
+    auto const type = row_highlight (*item);
+    auto it = std::find_if (builtins_.colors.cbegin (), builtins_.colors.cend (),
+                            [type] (auto const& info) { return info.type_ == type; });
+    if (it != builtins_.colors.cend ())
+      {
+        if (item == current) selected_color = reordered.size ();
+        reordered.append (*it);
+      }
+    for (int child = 0; child < item->childCount (); ++child)
+      collect (item->child (child));
+  };
   for (int i = 0; i < highlights_tree_->topLevelItemCount (); ++i)
-    {
-      auto const * item = highlights_tree_->topLevelItem (i);
-      auto const type = row_highlight (*item);
-      auto it = std::find_if (builtins_.colors.cbegin (), builtins_.colors.cend (),
-                              [type] (auto const& info) { return info.type_ == type; });
-      if (it == builtins_.colors.cend ()) continue;
-      if (i != reordered.size ()) sound_row_before_color = true;
-      if (item == highlights_tree_->currentItem ()) selected_color = reordered.size ();
-      reordered.append (*it);
-    }
+    collect (highlights_tree_->topLevelItem (i));
   if (reordered.size () == builtins_.colors.size ())
     builtins_.colors = std::move (reordered);
-  if (sound_row_before_color) rebuild_highlights_tree (selected_color);
-  else update_highlight_buttons ();
+  rebuild_highlights_tree (selected_color);
 }
 
 void SimpleDecodeSettingsWidget::move_highlight_row (int delta)
 {
-  int const row = highlights_tree_->indexOfTopLevelItem (highlights_tree_->currentItem ());
+  auto const * item = highlights_tree_->currentItem ();
+  if (!item) return;
+  auto const type = row_highlight (*item);
+  auto const it = std::find_if (builtins_.colors.cbegin (), builtins_.colors.cend (),
+                                [type] (auto const& info) { return info.type_ == type; });
+  if (it == builtins_.colors.cend ()) return;
+  int const row = static_cast<int> (std::distance (builtins_.colors.cbegin (), it));
   int const target = row + delta;
-  if (row < 0 || row >= builtins_.colors.size () || target < 0 || target >= builtins_.colors.size ()) return;
+  if (target < 0 || target >= builtins_.colors.size ()) return;
   builtins_.colors.swapItemsAt (row, target);
   rebuild_highlights_tree (target);
 }
 
 void SimpleDecodeSettingsWidget::edit_selected_color ()
 {
-  int const row = highlights_tree_->indexOfTopLevelItem (highlights_tree_->currentItem ());
-  if (row < 0 || row >= builtins_.colors.size ()) return;
-  auto& info = builtins_.colors[row];
+  if (Theme::nightRendering ()) return;
+  auto const * item = highlights_tree_->currentItem ();
+  if (!item) return;
+  auto const type = row_highlight (*item);
+  auto it = std::find_if (builtins_.colors.begin (), builtins_.colors.end (),
+                          [type] (auto const& info) { return info.type_ == type; });
+  if (it == builtins_.colors.end ()) return;
+  int const row = static_cast<int> (std::distance (builtins_.colors.begin (), it));
+  auto& info = *it;
 
   QMenu menu {this};
   auto * set_bg = menu.addAction (tr ("Background color…"));
@@ -956,12 +1014,12 @@ void SimpleDecodeSettingsWidget::edit_selected_color ()
   else if (chosen == reset_row)
     {
       auto const& defaults = DecodeHighlightingModel::default_items ();
-      auto it = std::find_if (defaults.cbegin (), defaults.cend (),
-                              [t = info.type_] (auto const& d) { return d.type_ == t; });
-      if (it != defaults.cend ())
+      auto def_it = std::find_if (defaults.cbegin (), defaults.cend (),
+                                  [t = info.type_] (auto const& d) { return d.type_ == t; });
+      if (def_it != defaults.cend ())
         {
-          info.background_ = it->background_;
-          info.foreground_ = it->foreground_;
+          info.background_ = def_it->background_;
+          info.foreground_ = def_it->foreground_;
         }
     }
   rebuild_highlights_tree (row);
@@ -969,6 +1027,7 @@ void SimpleDecodeSettingsWidget::edit_selected_color ()
 
 void SimpleDecodeSettingsWidget::apply_color_preset (DecodeHighlightingModel::ColorPreset const& preset)
 {
+  if (Theme::nightRendering ()) return;
   for (auto& info : builtins_.colors)
     {
       auto it = std::find_if (preset.cbegin (), preset.cend (),
@@ -984,6 +1043,13 @@ void SimpleDecodeSettingsWidget::apply_color_preset (DecodeHighlightingModel::Co
 
 void SimpleDecodeSettingsWidget::reset_colors (bool default2)
 {
+  if (Theme::nightRendering ()) return;
+  auto const target_name = default2 ? tr ("Default 2") : tr ("Default 1");
+  if (MessageBox::query_message (
+        this, tr ("Reset Highlight Colors"),
+        tr ("Reset all highlight colors, priority order, and Color checkboxes to %1?").arg (target_name),
+        {}, MessageBox::Yes | MessageBox::No, MessageBox::No) != MessageBox::Yes)
+    return;
   builtins_.colors = default2 ? DecodeHighlightingModel::default_items2 ()
                               : DecodeHighlightingModel::default_items ();
   rebuild_highlights_tree (0);
@@ -991,11 +1057,23 @@ void SimpleDecodeSettingsWidget::reset_colors (bool default2)
 
 void SimpleDecodeSettingsWidget::update_highlight_buttons ()
 {
-  int const row = highlights_tree_->indexOfTopLevelItem (highlights_tree_->currentItem ());
-  bool const color_selected = row >= 0 && row < builtins_.colors.size ();
+  auto const * item = highlights_tree_->currentItem ();
+  int row {-1};
+  if (item)
+    {
+      auto const type = row_highlight (*item);
+      auto const it = std::find_if (builtins_.colors.cbegin (), builtins_.colors.cend (),
+                                    [type] (auto const& info) { return info.type_ == type; });
+      if (it != builtins_.colors.cend ())
+        row = static_cast<int> (std::distance (builtins_.colors.cbegin (), it));
+    }
+  bool const color_selected = row >= 0;
+  bool const can_edit_colors = !Theme::nightRendering ();
   move_up_button_->setEnabled (color_selected && row > 0);
   move_down_button_->setEnabled (color_selected && row + 1 < builtins_.colors.size ());
-  edit_color_button_->setEnabled (color_selected);
+  edit_color_button_->setEnabled (color_selected && can_edit_colors);
+  presets_button_->setEnabled (can_edit_colors);
+  reset_colors_button_->setEnabled (can_edit_colors);
 }
 
 void SimpleDecodeSettingsWidget::update_audio_off_banner ()
@@ -1120,7 +1198,8 @@ void SimpleDecodeSettingsWidget::edit_wanted_list (QString const& title, QString
         std::array const text {calls_edit->toPlainText (), prefixes_edit->toPlainText (), exclusions_edit->toPlainText ()};
         bool const edited = text != initial_text;
         ParsedWantedList draft;
-        draft.calls_and_directions = split_tokens (text[0]);
+        // Keep ';' intact in the calls/grids field so wanted_list_error() rejects pasted prefix syntax.
+        draft.calls_and_directions = split_tokens (text[0], false);
         draft.prefixes = split_tokens (text[1]);
         draft.exclusions = split_tokens (text[2]);
         auto const err = edited ? wanted_list_error (draft) : QString {};
@@ -1214,19 +1293,42 @@ void SimpleDecodeSettingsWidget::edit_keyword_list (QString const& title, QStrin
   edit->setPlainText (initial_text);
   layout->addWidget (edit, 1);
 
+  bool const is_whitelist = enable_key == QLatin1String ("Whitelisted");
+  auto * warning_label = new QLabel {&dialog};
+  warning_label->setWordWrap (true);
+  Theme::setState (warning_label, Theme::State::Warning);
+  warning_label->hide ();
+  layout->addWidget (warning_label);
+
+  auto * buttons = new QDialogButtonBox {QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog};
+  auto * ok_btn = buttons->button (QDialogButtonBox::Ok);
+  connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  layout->addWidget (buttons);
+
+  auto refresh_whitelist_warning = [&] {
+    if (!is_whitelist) return;
+    bool const empty_enabled = enable_cb->isChecked () && parse_keyword_entries (edit->toPlainText (), original).isEmpty ();
+    warning_label->setText (tr ("Add at least one Whitelist word or uncheck \"Enable this filter\"; an empty Whitelist hides every decode."));
+    warning_label->setVisible (empty_enabled);
+    if (ok_btn) ok_btn->setEnabled (!empty_enabled);
+  };
+
   connect (edit, &QPlainTextEdit::textChanged, &dialog, [&] {
-    if (was_empty && !auto_enabled && !enable_cb->isChecked ()
-        && !parse_keyword_entries (edit->toPlainText (), original).isEmpty ())
+    auto const entries = parse_keyword_entries (edit->toPlainText (), original);
+    if (entries.isEmpty ())
+      {
+        if (is_whitelist && enable_cb->isChecked ()) enable_cb->setChecked (false);
+      }
+    else if (was_empty && !auto_enabled && !enable_cb->isChecked ())
       {
         auto_enabled = true;
         enable_cb->setChecked (true);
       }
+    refresh_whitelist_warning ();
   });
-
-  auto * buttons = new QDialogButtonBox {QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog};
-  connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-  connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-  layout->addWidget (buttons);
+  connect (enable_cb, &QCheckBox::toggled, &dialog, [&] { refresh_whitelist_warning (); });
+  refresh_whitelist_warning ();
 
   if (dialog.exec () != QDialog::Accepted) return;
   if (edit->toPlainText () != initial_text)
@@ -1258,6 +1360,7 @@ void SimpleDecodeSettingsWidget::edit_countries ()
   QLineEdit * edits[4] {};
   QCheckBox * hides[4] {};
   QCheckBox * marks[4] {};
+  bool auto_enabled[4] {false, false, false, false};
   for (int i = 0; i < 4; ++i)
     {
       int const n = i + 1;
@@ -1276,9 +1379,17 @@ void SimpleDecodeSettingsWidget::edit_countries ()
       marks[i] = new QCheckBox {tr ("Mark callsign"), &dialog};
       marks[i]->setChecked (builtins_.enabled (QStringLiteral ("HighlightTerritory%1").arg (n)));
       bool const was_empty = edits[i]->text ().trimmed ().isEmpty ();
-      connect (edits[i], &QLineEdit::textEdited, &dialog, [hide = hides[i], mark = marks[i], was_empty] (QString const& t) {
-        if (was_empty && !t.trimmed ().isEmpty () && !hide->isChecked () && !mark->isChecked ())
-          hide->setChecked (true);
+      connect (edits[i], &QLineEdit::textEdited, &dialog, [hide = hides[i], mark = marks[i], was_empty, &auto_enabled, i] (QString const& t) {
+        if (t.trimmed ().isEmpty ())
+          {
+            hide->setChecked (false);
+            mark->setChecked (false);
+          }
+        else if (was_empty && !auto_enabled[i] && !hide->isChecked () && !mark->isChecked ())
+          {
+            auto_enabled[i] = true;
+            hide->setChecked (true);
+          }
       });
       grid->addWidget (edits[i], i, 1);
       grid->addWidget (hides[i], i, 2);
@@ -1295,9 +1406,17 @@ void SimpleDecodeSettingsWidget::edit_countries ()
   for (int i = 0; i < 4; ++i)
     {
       int const n = i + 1;
-      builtins_.options.insert (QStringLiteral ("Territory%1").arg (n), edits[i]->text ().trimmed ());
-      builtins_.options.insert (QStringLiteral ("HideTerritory%1").arg (n), hides[i]->isChecked ());
-      builtins_.options.insert (QStringLiteral ("HighlightTerritory%1").arg (n), marks[i]->isChecked ());
+      auto name = edits[i]->text ().trimmed ();
+      if (!name.isEmpty ())
+        {
+          auto const exact = std::find_if (country_names.cbegin (), country_names.cend (), [&name] (QString const& item) {
+            return item.compare (name, Qt::CaseInsensitive) == 0;
+          });
+          if (exact != country_names.cend ()) name = *exact;
+        }
+      builtins_.options.insert (QStringLiteral ("Territory%1").arg (n), name);
+      builtins_.options.insert (QStringLiteral ("HideTerritory%1").arg (n), !name.isEmpty () && hides[i]->isChecked ());
+      builtins_.options.insert (QStringLiteral ("HighlightTerritory%1").arg (n), !name.isEmpty () && marks[i]->isChecked ());
     }
   sync_ui_from_builtins ();
 }

@@ -652,9 +652,15 @@ namespace
              "\nQLabel#labelJttyPttState[wsjtxState] {font-weight: bold; font-size: 14pt;"
              "border-radius: 4px; padding: 2px 8px;}";
     visit_rules (spec, external, [&] (ColorRule const& rule) {sheet += style_rule (spec, rule);});
+    sheet += QStringLiteral ("\nQFrame#hideConfirmationStrip[wsjtxState=\"information\"] QLabel, "
+                             "QFrame#hideConfirmationStrip[wsjtxState=\"information\"] QToolButton "
+                             "{background-color: transparent; color: %1;}")
+               .arg (spec.widgets.information.foreground.name ());
     sheet += "\nQLabel" + state_selector (style_for (State::Inhibited).name) + " {font-weight: bold;}";
     return sheet;
   }
+
+  QString active_base_style;
 }
 
 Theme::Id Theme::activeId () {return active_id;}
@@ -662,6 +668,8 @@ Theme::Id Theme::activeId () {return active_id;}
 bool Theme::darkChrome () {return spec_for (activeId ()).dark_chrome;}
 
 bool Theme::usesFusionStyling () {return !systemContrast () && spec_for (activeId ()).uses_fusion_style;}
+
+QString Theme::baseStyleName () {return active_base_style;}
 
 bool Theme::systemContrast () {return active_system_contrast;}
 
@@ -1056,14 +1064,19 @@ void Theme::apply (std::optional<Id> requested, QFont const& font)
 #endif
   if (contrast)
     {
+      active_base_style = native_style_;
       if (entered_or_left_contrast) app_.setStyle (native_style_);
       if (app_.testAttribute (Qt::AA_SetPalette)) app_.setPalette (QPalette {});
     }
-  else if (changed || (!spec.palette && app_.palette () != light_palette_))
+  else
     {
-      if (spec.uses_fusion_style) app_.setStyle (new DarkFusionStyle);
-      else app_.setStyle (light_style_);
-      app_.setPalette (spec.palette ? make_palette (*spec.palette) : light_palette_);
+      active_base_style = spec.uses_fusion_style ? QStringLiteral ("Fusion") : light_style_;
+      if (changed || (!spec.palette && app_.palette () != light_palette_))
+        {
+          if (spec.uses_fusion_style) app_.setStyle (new DarkFusionStyle);
+          else app_.setStyle (light_style_);
+          app_.setPalette (spec.palette ? make_palette (*spec.palette) : light_palette_);
+        }
     }
   if (app_.font () != font) app_.setFont (font);
   auto sheet = style_sheet (spec, font, contrast, hasExternalStyleSheet ());

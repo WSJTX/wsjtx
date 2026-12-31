@@ -106,6 +106,7 @@ public:
   static bool nightRendering ();
   static QFileDialog::Options fileDialogOptions (QFileDialog::Options = {});
   static bool usesFusionStyling ();
+  static QString baseStyleName ();
   static State idleAutoButtonState ();
   static StateColors colors (State);
   static StateColors progressTrackColors (State);

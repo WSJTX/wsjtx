@@ -1700,6 +1700,11 @@ void CallRosterWidget::setHiddenStationQuery (std::function<bool (QString const&
   hiddenStationQuery_ = std::move (query);
 }
 
+void CallRosterWidget::setHiddenPortableQuery (std::function<bool (QString const&)> query)
+{
+  hiddenPortableQuery_ = std::move (query);
+}
+
 void CallRosterWidget::setKnownPrefixResolver (std::function<bool (QString const&)> resolver)
 {
   knownPrefixResolver_ = std::move (resolver);
@@ -1762,8 +1767,10 @@ void CallRosterWidget::showTableContextMenu (QPoint const& pos)
           if (call.contains (QLatin1Char ('/')))
             {
               auto const base = Radio::suggested_portable_base (call, knownPrefixResolver_);
-              if (!base.isEmpty () && base != call
-                  && !(hidden && hiddenStationQuery_ && hiddenStationQuery_ (base)))
+              bool const portable_covered = hiddenPortableQuery_
+                ? hiddenPortableQuery_ (base)
+                : (hidden && hiddenStationQuery_ && hiddenStationQuery_ (base));
+              if (!base.isEmpty () && base != call && !portable_covered)
                 {
                   connect (menu.addAction (tr ("Hide all %1 (incl. portable)").arg (base)), &QAction::triggered,
                            this, [this, base] {

@@ -285,10 +285,20 @@ namespace
       auto const cg = (opt.state & QStyle::State_Enabled)
         ? ((opt.state & QStyle::State_Active) ? QPalette::Active : QPalette::Inactive)
         : QPalette::Disabled;
-      auto const style_name = style ? style->objectName () : QString {};
-      bool const light_selection_style = style_name.compare (QStringLiteral ("windows11"), Qt::CaseInsensitive) == 0
-        || style_name.compare (QStringLiteral ("windowsvista"), Qt::CaseInsensitive) == 0;
-      bool const use_highlighted_text = selected && !light_selection_style && (opt.state & QStyle::State_Active);
+      auto const base_name = Theme::baseStyleName ();
+      auto const style_name = base_name.isEmpty () ? (style ? style->objectName () : QString {}) : base_name;
+      bool const light_selection_style = !Theme::usesFusionStyling ()
+        && (style_name.compare (QStringLiteral ("windows11"), Qt::CaseInsensitive) == 0
+            || style_name.compare (QStringLiteral ("windowsvista"), Qt::CaseInsensitive) == 0);
+      bool use_highlighted_text {false};
+      if (selected && !light_selection_style)
+        {
+          auto const highlight_bg = opt.palette.color (cg, QPalette::Highlight);
+          auto const text_fg = opt.palette.color (cg, QPalette::Text);
+          auto const highlighted_fg = opt.palette.color (cg, QPalette::HighlightedText);
+          use_highlighted_text = (opt.state & QStyle::State_Active)
+            || Theme::contrastRatio (highlight_bg, highlighted_fg) >= Theme::contrastRatio (highlight_bg, text_fg);
+        }
       QColor const base_text_color = opt.palette.color (cg, use_highlighted_text ? QPalette::HighlightedText : QPalette::Text);
 
       auto const badges = index.data (RoleBadges).toStringList ();
@@ -1020,6 +1030,44 @@ namespace
         if (field_name (node.condition_.field_).contains (query, Qt::CaseInsensitive)
             || operator_name (node.condition_.operator_).contains (query, Qt::CaseInsensitive))
           return true;
+        if (node.condition_.field_ == Field::History)
+          {
+            auto const& h = node.condition_.history_;
+            QStringList tokens;
+            switch (h.dimension_)
+              {
+              case HistoryQuery::Dimension::Callsign: tokens << QStringLiteral ("callsign"); break;
+              case HistoryQuery::Dimension::DXCC: tokens << QStringLiteral ("dxcc entity country"); break;
+              case HistoryQuery::Dimension::Grid: tokens << QStringLiteral ("grid"); break;
+              case HistoryQuery::Dimension::Subdivision: tokens << QStringLiteral ("state province subdivision"); break;
+              case HistoryQuery::Dimension::Continent: tokens << QStringLiteral ("continent"); break;
+              case HistoryQuery::Dimension::CQZone: tokens << QStringLiteral ("cq zone"); break;
+              case HistoryQuery::Dimension::ITUZone: tokens << QStringLiteral ("itu zone"); break;
+              }
+            switch (h.criterion_)
+              {
+              case Criterion::Worked: tokens << QStringLiteral ("worked"); break;
+              case Criterion::Confirmed: tokens << QStringLiteral ("confirmed lotw"); break;
+              case Criterion::WorkedUnconfirmed: tokens << QStringLiteral ("worked unconfirmed lotw"); break;
+              }
+            if (h.band_selector_.kind_ == ScopeSelector::Kind::CurrentReception)
+              tokens << QStringLiteral ("band receive band");
+            else if (h.band_selector_.kind_ == ScopeSelector::Kind::Specific && !h.band_selector_.value_.isEmpty ())
+              tokens << h.band_selector_.value_;
+            else if (!h.band_.isEmpty ())
+              tokens << h.band_;
+            if (h.mode_selector_.kind_ == ScopeSelector::Kind::CurrentReception)
+              tokens << QStringLiteral ("mode receive mode");
+            else if (h.mode_selector_.kind_ == ScopeSelector::Kind::Specific && !h.mode_selector_.value_.isEmpty ())
+              tokens << h.mode_selector_.value_;
+            else if (!h.mode_.isEmpty ())
+              tokens << h.mode_;
+            if (h.time_.kind_ == TimeSelector::Kind::TodayUTC) tokens << QStringLiteral ("today utc");
+            if (std::any_of (tokens.cbegin (), tokens.cend (), [&query] (QString const& token) {
+                  return token.contains (query, Qt::CaseInsensitive);
+                }))
+              return true;
+          }
         auto const& values = node.condition_.values_;
         return std::any_of (values.cbegin (), values.cend (), [&query] (QString const& value) {
           return value.contains (query, Qt::CaseInsensitive);

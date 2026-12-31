@@ -106,6 +106,7 @@ public:
   void setCallEnabled (bool enabled);
   void setQuickCallEnabled (bool enabled);
   void setHiddenStationQuery (std::function<bool (QString const&)> query);
+  void setHiddenPortableQuery (std::function<bool (QString const&)> query);
   void setKnownPrefixResolver (std::function<bool (QString const&)> resolver);
   void showCallStatus (QString const& text);
   void openSpotSettingsDialog ();
@@ -189,6 +190,7 @@ private:
   CallTarget pressedCall_;
   CallTarget pressedButtonCall_;
   std::function<bool (QString const&)> hiddenStationQuery_;
+  std::function<bool (QString const&)> hiddenPortableQuery_;
   std::function<bool (QString const&)> knownPrefixResolver_;
   bool callEnabled_ {true};
   bool quickCallEnabled_ {false};
