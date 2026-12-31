@@ -11,6 +11,7 @@
 #include <QThread>
 #include <QProcess>
 #include "Theme.hpp"
+#include "widgets/FilterStatusPopup.hpp"
 #include "Audio/IqHuntRun.hpp"
 #include "Audio/IqHuntSlots.hpp"
 #include <QTimer>
@@ -38,6 +39,7 @@
 #include <memory>
 #include <optional>
 
+class StationList;
 class QHBoxLayout;
 class WaitFeaturesApplicationTestController;
 namespace DecoderIpc {class Session;}
@@ -182,6 +184,7 @@ struct CallRosterEntry;
 class FoxLogWindow;
 class CabrilloLogWindow;
 class SunNoiseDialog;
+class DecodeMarginDialog;
 class ColorHighlighting;
 class MessageClient;
 class QTime;
@@ -624,9 +627,17 @@ private slots:
   void on_logQSOButton_clicked();
   void read_txLog();
   void on_actionErase_Tx_Log_triggered();
-  void read_ignoreList();
-  void addCallsignToignoreList();
-  void on_actionErase_Ignore_List_triggered();
+  void hideStation (QString const& callsign, bool includePortable);
+  void unhideStation (QString const& callsign);
+  void openDecodeRulesEditor ();
+  void updateHiddenStationsActionLabel ();
+  void updateFilterStatusButton ();
+  void showFilterStatusPopup ();
+  FilterStatusSnapshot buildFilterStatusSnapshot (bool includeRecent = true);
+  void recordHiddenDecode (DecodedText const& message, QString const& band, QString const& mode,
+                           QString const& reason, bool fromHiddenStation, bool hiddenCaller,
+                           bool playback = false);
+  QString plainFilterReason (QString const& ruleKey, QString const& band) const;
   void read_ALLCALL7();
   void remove_old_files(const QString &directoryPath, int daysOld);
   void on_actionJT9_triggered();
@@ -683,7 +694,7 @@ private slots:
   void on_actionExport_Cabrillo_log_triggered();
   void on_actionExport_EME_Cabrillo_log_triggered();
   void on_actionSettings_backup_triggered ();
-  void on_actionSun_noise_predictor_triggered();
+  void on_actionDecoding_margin_triggered();
   bool startTx2();
   void startP1();
   void stopTx();
@@ -722,7 +733,6 @@ private slots:
   void handle_transceiver_failure (QString const& reason);
   void stop_transmit_on_rig_failure (QString const& reason);
   void handle_leavingSettings();
-  void on_actionAstronomical_data_toggled (bool);
   void on_actionQSYMessage_Creator_triggered();
   void on_actionQSY_Monitor_triggered();
   void alertQSYmessage();
@@ -741,8 +751,6 @@ private slots:
   void stopFootswitchTx ();
   void auto_tx_mode(bool);
   void on_actionMessage_averaging_triggered();
-  void on_contest_log_action_triggered ();
-  void on_fox_log_action_triggered ();
   void on_actionColors_triggered();
   void on_actionInclude_averaging_toggled (bool);
   void on_actionInclude_correlation_toggled (bool);
@@ -879,6 +887,19 @@ private:
     DecodedText const& dt, DecodedMessageReaction::WaitDecodeSource source,
     bool * block_right_display = nullptr);
   bool waitDecodeEligible (DecodedMessageReaction::WaitDecodeSource, QString const& mode, SpecialOperatingActivity) const;
+  bool isActiveQsoPartner (QString const& sender) const;
+  bool isStationHidden (QString const& sender) const;
+  bool isStationHiddenPortable (QString const& base) const;
+  struct HiddenDecodePresentation;
+  HiddenDecodePresentation hiddenDecodePresentation (DecodedText const&, QString const& sender,
+    QString const& operatorCall, DecodeRules::BuiltinRuleSettings const * draft = nullptr) const;
+  QString hiddenStationReason (DecodeRules::HiddenStationEntry const&) const;
+  void refreshHiddenStationPresentation ();
+  void rebuildDisplayedHoundCallers ();
+  void pruneHiddenHoundQueue ();
+  bool suppressHoundCaller (QString const&) const;
+  void showHoundCallers ();
+  bool isKnownDxccPrefix (QString const& token, std::optional<bool> includeWae = std::nullopt) const;
   DecodeOutputPlan::SelectionExclusions selectionExclusions (
     DecodeClassification const&, QDate const& todayUtc, DecodeRules::BuiltinRuleSettings const * draft = nullptr,
     bool example = false) const;
@@ -931,7 +952,7 @@ private:
   DecodeRules::BuiltinRulePreview previewBuiltinDecodeRules (
     DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&) const;
   void updateDecodeRuleActions ();
-  std::array<std::pair<char const *, QAction *>, 25> decodeRuleActions () const;
+  std::array<std::pair<char const *, QAction *>, 22> decodeRuleActions () const;
   static void highlight_rule_sender (DisplayText&, DecodeRules::DecodeContext const&,
                                      QColor const& background, QColor const& foreground = {});
   bool hideByDecodeRule (DecodeRules::EditorRuleEffects const&, DecodeOperatingContext const&) const;
@@ -979,7 +1000,8 @@ private:
   bool displayDecodedTextLine (DecodedText const& dt, std::function<void()> const& beforeRow, QString const& distance,
                               bool haveFSpread, float fSpread, bool bDisplayPoints,
                               DecodeClassification const& classification, bool showRow,
-                              StateColors const& customRowColors = {}, bool queueAlerts = true);
+                              StateColors const& customRowColors = {}, bool queueAlerts = true,
+                              bool muteMyCall = false, bool applyCqOnly = true);
   QString calculateDistanceAndBearing(const DecodedText& dt) const;
   void processSuperHoundVerification(const DecodedText& dt);
 
@@ -1025,6 +1047,7 @@ private:
   void startPendingRigTune ();
   void cancelRigTune ();
   void updateRadioModeStatus ();
+  void noteUnresolvedRefusal (Frequency dial);
   void set_mode (QString const& mode, ModeEntry::RetunePolicy = ModeEntry::RetunePolicy::Working);
   void dispatchTxRequest (TxEvidence::TxRequest const& request);
   void beginTxEvidenceSession ();
@@ -1083,6 +1106,12 @@ private:
   void updateCompanionActivity ();
   void prepareHeardBy ();
   void prepareLiveCQView ();
+  void prepareAstro ();
+  void scheduleFitFloatingAstro ();
+  void fitFloatingAstro ();
+  void prepareSunNoise ();
+  void prepareFoxLog ();
+  void prepareContestLog ();
   void prepareActiveStations ();
   void syncActiveStationsContext ();
   DecodeOperatingContext currentCallRosterReception () const;
@@ -1337,6 +1366,14 @@ private:
   ads::CDockWidget * m_activeStationsDock {nullptr};
   ads::CDockWidget * m_heardByDock {nullptr};
   ads::CDockWidget * m_liveCQViewDock {nullptr};
+  ads::CDockWidget * m_astroDock {nullptr};
+  QSize m_astroCompactSize;
+  QSize m_astroExpandedSize;
+  bool m_astroFittedForTracking {false};
+  bool m_astroFitPending {false};
+  ads::CDockWidget * m_sunNoiseDock {nullptr};
+  ads::CDockWidget * m_foxLogDock {nullptr};
+  ads::CDockWidget * m_contestLogDock {nullptr};
   bool m_arrangingCompanions {true};
   IqWaterfall * m_iqWaterfall {nullptr};   // radio IQ spectrum window, owned by Qt
   IqMultiDecoder * m_iqMulti {nullptr};    // FT8, JT65 and Q65 decoding over the whole IQ span
@@ -1375,7 +1412,7 @@ private:
   void iqLabelRange (double& low_hz, double& high_hz, QString const& mode) const;
   int iqHuntPlace (IqHuntRun::Slot what, double rf, double table_hz, bool mode_changed, int * audio_out);
   void iqHuntPlaceLater (IqHuntRun::Slot what, double rf, double table_hz, int tries, quint64 serial);
-  bool m_suppressTxEnable {false};         // set while an IQ-window label sets up a QSO: Tx is not enabled
+  bool m_suppressTxEnable {false};
   QHash<QString, IqHuntLine> m_iqHuntLines; // decoded line of an other-mode slot -> where it came from
   IqHuntPanel * m_iqHuntPanel {nullptr};
   IqHuntScheduler * m_iqHunt {nullptr};
@@ -1412,9 +1449,12 @@ private:
   bool iqTxKeyed () const;                 // a transmission, PTT request or rig tune is under way
   std::optional<int> iqStoredTxAntenna (QString const& band) const;   // the confirmed port of a band, if valid
   QAction * m_actionIqSpectrum {nullptr};
+  QAction * m_hiddenStationsAction {nullptr};
+  QAction * m_activeFiltersAction {nullptr};
   QScopedPointer<LogQSO> m_logDlg;
   QScopedPointer<Astro> m_astroWidget;
   QScopedPointer<SunNoiseDialog> m_sunNoiseDialog;
+  QScopedPointer<DecodeMarginDialog> m_decodeMarginDialog;
   QScopedPointer<QSYMessageCreator> m_QSYMessageCreatorWidget;
   QScopedPointer<QSYMessage> m_QSYMessageWidget;
   QScopedPointer<QSYMonitor> m_qsymonitorWidget;
@@ -1768,7 +1808,12 @@ private:
 
   // labels in status bar
   QLabel tx_status_label;
+  QToolButton * m_filterStatusButton {nullptr};
+  FilterStatusPopup * m_filterStatusPopup {nullptr};
+  QList<RecentHiddenDecode> m_recentHiddenDecodes;
+  QList<HiddenCallerEntry> m_hiddenCallers;
   bool m_radioModeStatusVisible {false};
+  std::pair<quint64, Frequency> m_refusalShown;  // rig connection and dial plus offset, so that a retry or a new Doppler correction is not reported again
   bool m_pendingRigTune {false};
   bool m_tx_inhibited {false};
   QLabel config_label;
@@ -1876,6 +1921,7 @@ private:
   QString m_path;
   QString m_baseCall;
   QString m_hisCall;
+  bool m_dxSelectedWithoutTx {false};
   enum class SuperHoundFoxSelection {None, AwaitingDecode, Decoded};
   SuperHoundFoxSelection m_superHoundFoxSelection {SuperHoundFoxSelection::None};
   QString m_hisGrid;
@@ -1902,6 +1948,7 @@ private:
   QString m_calls;
   QString m_CQtype;
   QString m_opCall;
+  QString m_rawHoundCallers;     //Unfiltered sorted Hound callers for live presentation refreshes
   QString m_houndCallers;        //Sorted list of Hound callers
   QString m_fm0;
   QString m_fm1;
@@ -2106,6 +2153,7 @@ private:
   void set_application_font (QFont const&);
   void updateMainWindowControlSizes();
   void updateFrequencyToleranceRowAlignment();
+  void updateCentralMinimumWidth();
   void setDecodedTextFont (QFont const&);
   void writeSettings();
   void saveToolWindowSettings ();
@@ -2179,6 +2227,9 @@ private:
   void synchronizeOperatingBandState (FrequencyChangeIntent = FrequencyChangeIntent::Observation);
   void completeBandReportingTransition (quint64 identity);
   void transmitDisplay (bool);
+  void selectStationWithoutTx (QString const& call, QString const& grid, QString const& mode,
+                               int frequency, int snr, unsigned timeSeconds);
+  void releaseNoTxSelection ();
   void handleDecodeSelection(QString const& line, Qt::KeyboardModifiers modifiers,
                              DecodedMessageReaction::SelectionOrigin selection_origin,
                              QString const& clicked_token);
@@ -2196,6 +2247,7 @@ private:
                             DecodedText const& message, bool * block_right_display = nullptr);
   bool applyQsoReactionEffect(DecodedMessageReaction::QsoReactionEffect const& effect,
                               DecodedText const& message, bool * block_right_display);
+  bool isWaitStation (QString const& call) const;
   void startWaitRetry (bool reply, int milliseconds, QDateTime const& receivedPeriod,
                        bool acknowledge = true,
                        WaitCallTimeoutOwner owner = WaitCallTimeoutOwner::WaitAndCall);
@@ -2241,10 +2293,12 @@ private:
                                    double msk144_tr_period = 0.);
   bool requestAlternateBandFrequency (Frequency);
   bool reapplyCurrentRigFrequencyCorrection ();
-  // After Settings: if the station (transverter) offset for the unchanged dial
-  // changed, the radio still has the old mapping, so send the dial again.
-  bool reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,
-                                            Radio::FrequencyDelta offset_before);
+  // Sends the dial again if Tx is held for it and no such request is on its way.
+  bool resendHeldDial (bool transmitting_requested = false);
+  // After Settings: if the station (transverter) offset for the dial changed, the radio still has
+  // the old mapping, so send the dial again.
+  bool stationOffsetChanged (StationList const& stations_before) const;
+  bool reapplyDialAfterStationOffsetChange (StationList const& stations_before);
   void restoreOperatingBandSelection ();
   void WSPR_history(Frequency dialFreq, int ndecodes);
   QString beacon_start_time (int n = 0);

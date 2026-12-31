@@ -15,8 +15,8 @@
 #include <QItemSelection>
 #include <QTimer>
 #include <QSet>
+#include <QFont>
 #include <QVector>
-#include "Configuration.hpp"
 #include "SettingsGroup.hpp"
 #include "MessageBox.hpp"
 #include "models/FontOverrideModel.hpp"
@@ -29,11 +29,11 @@ class AbstractLogWindow::impl final
 
 public:
   impl (AbstractLogWindow * self, QString const& settings_key, QSettings * settings
-        , Configuration const * configuration)
+        , QFont const& decoded_text_font)
     : self_ {self}
     , settings_key_ {settings_key}
     , settings_ {settings}
-    , configuration_ {configuration}
+    , decoded_text_font_ {decoded_text_font}
     , log_view_ {nullptr}
   {
   }
@@ -43,7 +43,7 @@ public:
   AbstractLogWindow * self_;
   QString settings_key_;
   QSettings * settings_;
-  Configuration const * configuration_;
+  QFont decoded_text_font_;
   QTableView * log_view_;
   FontOverrideModel model_;
 };
@@ -106,10 +106,10 @@ void AbstractLogWindow::impl::delete_QSOs ()
 
 
 AbstractLogWindow::AbstractLogWindow (QString const& settings_key, QSettings * settings
-                                      , Configuration const * configuration
+                                      , QFont const& decoded_text_font
                                       , QWidget * parent)
   : QWidget {parent}
-  , m_ {this, settings_key, settings, configuration} {
+  , m_ {this, settings_key, settings, decoded_text_font} {
     // when we're viewing the log by contact ID (visually, up/down chevron in the column heading),
     // when we add a contact, scroll the list to the top or bottom, depending on the sort order.
     // If the table is sorted by some other criteria, don't change anything.
@@ -119,7 +119,7 @@ AbstractLogWindow::AbstractLogWindow (QString const& settings_key, QSettings * s
                 (void) (parent); // UNUSED
                 (void) (first);  // UNUSED
                 (void) (last);   // UNUSED
-                QTimer::singleShot(0, [=] {
+                QTimer::singleShot (0, this, [this] {
                     // if we're sorting by the date, then show the most-recently logged contact.
                     // Otherwise, leave the scroll alone
                     auto horizontal_header = m_->log_view_->horizontalHeader ();
@@ -173,7 +173,7 @@ void AbstractLogWindow::set_log_view (QTableView * log_view)
       WindowGeometryGuard::restore (*this, m_->settings_->value ("window/geometry").toByteArray ());
     }
   m_->log_view_ = log_view;
-  set_log_view_font (m_->configuration_->decoded_text_font ());
+  set_log_view_font (m_->decoded_text_font_);
   log_view->setSortingEnabled (true);
   log_view->setContextMenuPolicy (Qt::ActionsContextMenu);
   log_view->setAlternatingRowColors (true);

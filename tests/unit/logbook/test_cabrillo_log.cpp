@@ -1,51 +1,44 @@
 #include "wsjtx_config.h"
 
 #include <QtTest>
+#include <QDateTime>
+#include <QFile>
 #include <QSqlDatabase>
 #include <QSqlError>
-#include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTextStream>
 #include <memory>
 
-#include "Configuration.cpp"
+#include "DataDirectories.hpp"
 #include "logbook/AD1CCty.hpp"
+#include "models/Bands.hpp"
 #include "models/CabrilloLog.hpp"
-#include "widgets/itoneAndicw.h"
-
-int volatile itone[MAX_NUM_SYMBOLS] {};
-float gran () {return 0;}
+#include "models/FoxLog.hpp"
 
 class TestCabrilloLog final : public QObject
 {
   Q_OBJECT
 
-  QTemporaryDir settings_dir_;
-  QNetworkAccessManager network_;
+  QTemporaryDir data_dir_;
+  DataDirectories data_directories_;
+  Bands bands_;
   QSqlDatabase database_;
-  std::unique_ptr<QSettings> settings_;
-  std::unique_ptr<Configuration> configuration_;
   std::unique_ptr<AD1CCty> countries_;
   std::unique_ptr<CabrilloLog> log_;
 
 private Q_SLOTS:
   void initTestCase ();
-  void cleanupTestCase ();
   void init ();
   void cleanup ();
-  void counts_dxcc_entities_per_band_data ();
   void counts_dxcc_entities_per_band ();
+  void exports_cabrillo_and_fox_logs_with_station_identity ();
 };
 
 void TestCabrilloLog::initTestCase ()
 {
-  register_types ();
-  QStandardPaths::setTestModeEnabled (true);
-  QCoreApplication::setOrganizationName ("WSJT-X");
-  QCoreApplication::setApplicationName ("test_cabrillo_log");
-  QVERIFY (settings_dir_.isValid ());
-  QDir const data_dir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)};
-  QVERIFY (data_dir.mkpath ("."));
-  QFile cty_file {data_dir.filePath ("cty.dat")};
+  QVERIFY (data_dir_.isValid ());
+  data_directories_ = {QDir {data_dir_.path ()}, QDir {data_dir_.path ()}};
+  QFile cty_file {data_dir_.filePath ("cty.dat")};
   QVERIFY (cty_file.open (QIODevice::WriteOnly | QIODevice::Text));
   QByteArray const contents {
     "Scotland:14:27:EU:56:4:0:GM\nGM,=G0FBJ;\n"
@@ -54,47 +47,27 @@ void TestCabrilloLog::initTestCase ()
   QCOMPARE (cty_file.write (contents), static_cast<qint64> (contents.size ()));
 }
 
-void TestCabrilloLog::cleanupTestCase ()
-{
-  QDir {QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)}.removeRecursively ();
-}
-
 void TestCabrilloLog::init ()
 {
   database_ = QSqlDatabase::addDatabase ("QSQLITE");
   database_.setDatabaseName (":memory:");
   QVERIFY2 (database_.open (), qPrintable (database_.lastError ().text ()));
-  settings_.reset (new QSettings {settings_dir_.filePath ("settings.ini"), QSettings::IniFormat});
-  settings_->clear ();
 }
 
 void TestCabrilloLog::cleanup ()
 {
   log_.reset ();
   countries_.reset ();
-  configuration_.reset ();
-  settings_.reset ();
   auto const connection = database_.connectionName ();
   database_.close ();
   database_ = QSqlDatabase {};
   QSqlDatabase::removeDatabase (connection);
 }
 
-void TestCabrilloLog::counts_dxcc_entities_per_band_data ()
-{
-  QTest::addColumn<bool> ("include_wae");
-  QTest::newRow ("wae-off") << false;
-  QTest::newRow ("wae-on") << true;
-}
-
 void TestCabrilloLog::counts_dxcc_entities_per_band ()
 {
-  QFETCH (bool, include_wae);
-  settings_->setValue ("Configuration/IncludeWAEEntities", include_wae);
-  configuration_.reset (new Configuration {&network_, QDir {settings_dir_.path ()}, settings_.get (), nullptr});
-  QCOMPARE (configuration_->include_WAE_entities (), include_wae);
-  countries_.reset (new AD1CCty {configuration_.get ()});
-  log_.reset (new CabrilloLog {configuration_.get ()});
+  countries_.reset (new AD1CCty {data_directories_});
+  log_.reset (new CabrilloLog {&bands_, [] { return QStringLiteral ("K1ABC"); }});
 
   auto const when = QDateTime {QDate {2026, 10, 30}, QTime {12, 0}, Qt::UTC};
   QVERIFY (log_->add_QSO (14074000, "FT8", when, "GM0AAA", "001", "001"));
@@ -115,5 +88,36 @@ void TestCabrilloLog::counts_dxcc_entities_per_band ()
   QVERIFY (entities.contains (CabrilloLog::worked_item {"40m", "GM"}));
 }
 
-QTEST_MAIN (TestCabrilloLog)
+void TestCabrilloLog::exports_cabrillo_and_fox_logs_with_station_identity ()
+{
+  QString callsign = QStringLiteral ("K1ABC");
+  QString grid = QStringLiteral ("FN42");
+  QString op_call = QStringLiteral ("W1OP");
+  log_.reset (new CabrilloLog {&bands_, [&] { return callsign; }});
+
+  auto const when = QDateTime {QDate {2026, 10, 30}, QTime {12, 34}, Qt::UTC};
+  QVERIFY (log_->add_QSO (14074000, "FT8", when, "DL1AA", "599 001", "599 002"));
+
+  // Update the station callsign after construction to verify export queries the provider lazily.
+  callsign = QStringLiteral ("K2NEW");
+  QString cabrillo_out;
+  QTextStream cabrillo_stream {&cabrillo_out};
+  log_->export_qsos (cabrillo_stream);
+  QCOMPARE (cabrillo_out,
+            QStringLiteral ("QSO: 14074 DG 2026-10-30 1234 K2NEW        599 001       DL1AA        599 002      \n"));
+
+  FoxLog fox_log {[&] {
+    return FoxLog::StationIdentity {callsign, grid, op_call};
+  }};
+  QVERIFY (fox_log.add_QSO (when, "DL1AA", "JO31", "-10", "-12", "20m"));
+  callsign = QStringLiteral ("K3FOX");
+  QString fox_out;
+  QTextStream fox_stream {&fox_out};
+  fox_log.export_qsos (fox_stream);
+  QVERIFY (fox_out.contains ("<station_callsign:5>K3FOX"));
+  QVERIFY (fox_out.contains ("<my_gridsquare:4>FN42"));
+  QVERIFY (fox_out.contains ("<operator:4>W1OP"));
+}
+
+QTEST_GUILESS_MAIN (TestCabrilloLog)
 #include "test_cabrillo_log.moc"

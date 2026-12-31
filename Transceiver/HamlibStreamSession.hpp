@@ -64,8 +64,12 @@ public:
       }
     else if (transmitting_.load ())
       {
-        resetRxWatchdog ();
-        transmitting_ = false;
+        {
+          std::lock_guard<std::mutex> lock {audio_tx_mutex_};
+          resetRxWatchdog ();
+          transmitting_ = false;
+        }
+        audio_tx_condition_.notify_all ();
       }
   }
   bool isTransmitting () const {return transmitting_.load ();}
@@ -107,7 +111,7 @@ public:
   qint64 writeAudioTx (quint64 generation, QByteArray const& pcm);
   bool drainAudioTx (quint64 generation);
   // Fence queued audio without waiting for backend close; observe audioTxClosed.
-  void requestAudioTxClose (quint64 generation);
+  void requestAudioTxClose (quint64 generation, bool preferUnkey = false);
   // An explicit generation retains its close result until the next TX request.
   QString closeAudioTx (quint64 generation = 0);
   bool audioTxCloseFailed (quint64 generation) const;
@@ -266,6 +270,7 @@ private:
   bool stop_audio_tx_ {true};
   bool audio_tx_ready_ {false};
   bool audio_tx_drain_requested_ {false};
+  bool audio_tx_close_prefers_unkey_ {false};
   qint64 audio_tx_pending_bytes_ {0};
   qint64 audio_tx_capacity_bytes_ {0};
   int audio_tx_block_bytes_ {0};

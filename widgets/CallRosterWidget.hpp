@@ -105,6 +105,9 @@ public:
   void setUseDecodeHighlights (bool enabled);
   void setCallEnabled (bool enabled);
   void setQuickCallEnabled (bool enabled);
+  void setHiddenStationQuery (std::function<bool (QString const&)> query);
+  void setHiddenPortableQuery (std::function<bool (QString const&)> query);
+  void setKnownPrefixResolver (std::function<bool (QString const&)> resolver);
   void showCallStatus (QString const& text);
   void openSpotSettingsDialog ();
 
@@ -121,6 +124,9 @@ public:
 
 signals:
   void callRequested (QString const& call, quint64 decodeId, Qt::KeyboardModifiers modifiers);
+  void hideStationRequested (QString const& call, bool includePortable);
+  void unhideStationRequested (QString const& call);
+  void manageFiltersRequested ();
 
 protected:
   void showEvent (QShowEvent * event) override;
@@ -183,6 +189,9 @@ private:
   QTimer reconnectTimer_;
   CallTarget pressedCall_;
   CallTarget pressedButtonCall_;
+  std::function<bool (QString const&)> hiddenStationQuery_;
+  std::function<bool (QString const&)> hiddenPortableQuery_;
+  std::function<bool (QString const&)> knownPrefixResolver_;
   bool callEnabled_ {true};
   bool quickCallEnabled_ {false};
 

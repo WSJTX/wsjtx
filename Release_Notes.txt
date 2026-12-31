@@ -66,9 +66,18 @@ following:
    are being reviewed. New decodes continue to accumulate below, and
    the pane returns to live output when scrolled back to the end.
 
- - Settings > Colors & Alerts brings highlights, filters and audio
-   alerts together. Use Filters > Edit Filters, Colors & Alerts for
-   quick rule changes. Set the audio switch and voice in Settings.
+ - Settings > Colors, Alerts & Filters replaces the earlier combined
+   rule list with direct controls for decode colors, separate sound
+   toggles, worked-station modes, continents, countries, keyword lists,
+   and Hidden Stations. Custom multi-condition rules move to Advanced
+   Rules. Filters > Edit Filters, Colors & Alerts opens the same page
+   and audio controls. Existing profiles with Hide worked before or
+   Hide worked today enabled now map to Hide (and skip auto-calling),
+   so those stations are also skipped for automatic calling (including
+   automatic replies to averaged decodes). Hidden Stations replaces the
+   legacy Ignore List with per-profile entries, optional
+   portable-callsign matching, right-click Hide with Undo, and a status
+   bar Filters popup showing active filters and recently hidden decodes.
 
    Logbook now contains QSO logging (formerly under Reporting),
    worked-before history and LoTW users. Cloudlog, Wavelog and eQSL

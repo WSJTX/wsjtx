@@ -471,7 +471,13 @@ git() {
         write_jobs = {name for name, body in self.warmer_jobs().items() if "actions: write" in body}
         self.assertEqual(
             write_jobs,
-            {"refresh-linux-images", "refresh-tsan-image", "prune-linux-ccache", "prune-msys2-cache"},
+            {
+                "refresh-linux-images",
+                "refresh-tsan-image",
+                "prune-linux-ccache",
+                "prune-msys2-cache",
+                "prune-windows-ccache",
+            },
         )
 
     def test_ci_rerun_only_retries_first_attempts_blocked_on_the_promoted_image(self):
@@ -731,6 +737,301 @@ git() {
                 self.assertLess(qt, declaration)
                 self.assertLess(declaration, manifest)
         self.assertLess(qt, recipe.index('LABEL org.opencontainers.image.created='))
+
+    @staticmethod
+    def dockerfile_stages(filename: str) -> list[tuple[str, list[str]]]:
+        raw = (ROOT / ".github/images/linux-ci" / filename).read_text()
+        instructions: list[str] = []
+        current: list[str] = []
+        for line in raw.splitlines():
+            stripped = line.strip()
+            if not current and (not stripped or stripped.startswith("#")):
+                continue
+            if line.endswith("\\"):
+                current.append(line[:-1].strip())
+            else:
+                current.append(stripped)
+                instructions.append(" ".join(part for part in current if part))
+                current = []
+        if current:
+            instructions.append(" ".join(part for part in current if part))
+        stages: list[tuple[str, list[str]]] = []
+        for instruction in instructions:
+            if instruction.startswith("FROM "):
+                match = re.search(r"\bAS\s+([A-Za-z0-9_.-]+)\s*$", instruction)
+                stages.append((match.group(1) if match else "", [instruction]))
+            elif stages:
+                stages[-1][1].append(instruction)
+        return stages
+
+    def test_qt_build_layers_precede_fast_moving_dependencies_and_verification(self):
+        common_after_qt = (
+            "linux-ci-image-config.sh",
+            "linux-boost-config.sh",
+            "boost-version.sh",
+            "build-boost-linux.sh",
+            "boost-log-queue.patch",
+            "linux-boost-validation.sh",
+            "fftw-version.sh",
+            "build-fftw.sh",
+            "build-fftw-smoke-linux.sh",
+            "test_fftw_runtime.c",
+            "qt-ads-version.sh",
+            "build-qt-ads.sh",
+            "build-hamlib-linux.sh",
+            "build-hamlib-streaming-linux.sh",
+            "hamlib-streaming-config.sh",
+            "verify-hamlib-streaming.py",
+            "linux-ccache-compiler-signature.sh",
+            "verify-linux-ci-image.sh",
+            "write-manifest.sh",
+        )
+        armhf_after_qt = (
+            "install-armhf-sysroot.sh",
+            "linux-ci-image-config.sh",
+            "linux-boost-config.sh",
+            "boost-version.sh",
+            "build-boost-linux.sh",
+            "boost-log-queue.patch",
+            "linux-boost-validation.sh",
+            "fftw-version.sh",
+            "build-fftw.sh",
+            "build-fftw-smoke-linux.sh",
+            "test_fftw_runtime.c",
+            "qt-ads-version.sh",
+            "build-qt-ads.sh",
+            "build-hamlib-armhf-cross.sh",
+            "build-armhf-toolchain-smoke.sh",
+            "linux-ccache-compiler-signature.sh",
+            "write-armhf-ci-manifest.sh",
+            "verify-armhf-ci-image.sh",
+        )
+        tsan_after_qt = (
+            "tsan-linux-deps-config.sh",
+            "boost-version.sh",
+            "verify-tsan-deps-linux.sh",
+            "linux-ci-image-config.sh",
+            "fftw-version.sh",
+            "build-fftw.sh",
+            "build-fftw-smoke-linux.sh",
+            "test_fftw_runtime.c",
+            "qt-ads-version.sh",
+            "build-qt-ads.sh",
+            "build-boost-tsan-linux.sh",
+            "boost-log-queue.patch",
+            "linux-boost-validation.sh",
+            "build-hamlib-tsan-linux.sh",
+            "linux-ccache-compiler-signature.sh",
+            "verify-linux-ci-image.sh",
+            "write-manifest.sh",
+        )
+
+        cases = [
+            ("Dockerfile.jammy", "", "build-qt-linux.sh", common_after_qt),
+            ("Dockerfile.jammy", "", "build-qt6.sh", common_after_qt),
+            ("Dockerfile.bookworm", "", "build-qt6.sh", common_after_qt),
+            ("Dockerfile.noble", "tsan", "build-qt-tsan-linux.sh", tsan_after_qt),
+            ("Dockerfile.armhf-cross", "cross_builder", "build-qt6-linux-armhf.sh", armhf_after_qt),
+            ("Dockerfile.armhf-cross-trixie", "cross_builder", "build-qt6-linux-armhf.sh", armhf_after_qt),
+        ]
+        for filename, stage_name, qt_builder, forbidden in cases:
+            with self.subTest(dockerfile=filename, stage=stage_name, qt_builder=qt_builder):
+                stages = dict(self.dockerfile_stages(filename))
+                instructions = stages[stage_name]
+                if filename == "Dockerfile.noble":
+                    instructions = stages["common"] + instructions
+                qt_runs = [
+                    index for index, instr in enumerate(instructions)
+                    if instr.startswith("RUN ") and qt_builder in instr
+                ]
+                self.assertEqual(len(qt_runs), 1, f"expected single {qt_builder} RUN in {filename}")
+                qt_index = qt_runs[0]
+                prefix = "\n".join(instructions[:qt_index + 1])
+                for item in forbidden:
+                    self.assertNotIn(
+                        item, prefix,
+                        f"{item} appears at or before {qt_builder} in {filename}",
+                    )
+
+        # Jammy builds Qt 5 before Jammy CMake and Qt 6, and builds Hamlib streaming after core deps.
+        jammy_instructions = self.dockerfile_stages("Dockerfile.jammy")[0][1]
+        def find_run(instructions, needle):
+            matches = [i for i, line in enumerate(instructions) if line.startswith("RUN ") and needle in line]
+            self.assertEqual(len(matches), 1, f"expected single RUN containing {needle}")
+            return matches[0]
+
+        qt5_idx = find_run(jammy_instructions, "build-qt-linux.sh")
+        cmake_idx = find_run(jammy_instructions, "jammy-cmake-config.sh")
+        qt6_idx = find_run(jammy_instructions, "build-qt6.sh")
+        boost_idx = find_run(jammy_instructions, "build-boost-linux.sh")
+        fftw_idx = find_run(jammy_instructions, "build-fftw.sh")
+        qt_ads_idx = find_run(jammy_instructions, "build-qt-ads.sh")
+        hamlib_idx = find_run(jammy_instructions, "build-hamlib-linux.sh")
+        stream_idx = find_run(jammy_instructions, "build-hamlib-streaming-linux.sh")
+        verify_idx = find_run(jammy_instructions, "verify-linux-ci-image.sh normal")
+        self.assertTrue(
+            qt5_idx < cmake_idx < qt6_idx < boost_idx < fftw_idx < qt_ads_idx < hamlib_idx < stream_idx < verify_idx,
+            (qt5_idx, cmake_idx, qt6_idx, boost_idx, fftw_idx, qt_ads_idx, hamlib_idx, stream_idx, verify_idx),
+        )
+
+        # ARMHF cross-builders prepare only the base sysroot before Qt 6, then build fast-moving deps after Qt 6.
+        for filename in ("Dockerfile.armhf-cross", "Dockerfile.armhf-cross-trixie"):
+            with self.subTest(dockerfile=filename):
+                instructions = self.dockerfile_stages(filename)[0][1]
+                sysroot_idx = find_run(instructions, "install-armhf-base-sysroot")
+                qt6_idx = find_run(instructions, "build-qt6-linux-armhf.sh")
+                boost_idx = find_run(instructions, "install-armhf-sysroot boost")
+                fftw_idx = find_run(instructions, "install-armhf-sysroot fftw")
+                qt_ads_idx = find_run(instructions, "build-qt-ads.sh")
+                hamlib_idx = find_run(instructions, "install-armhf-sysroot hamlib")
+                runtime_idx = find_run(instructions, "install-armhf-sysroot runtime")
+                verify_idx = find_run(instructions, "verify-armhf-ci-image.sh")
+                self.assertTrue(
+                    sysroot_idx < qt6_idx < boost_idx < fftw_idx < qt_ads_idx < hamlib_idx < runtime_idx < verify_idx,
+                    (sysroot_idx, qt6_idx, boost_idx, fftw_idx, qt_ads_idx, hamlib_idx, runtime_idx, verify_idx),
+                )
+
+        # Noble TSan defers Qt's manifest until the final manifest/verify step so pre-Qt layers stay isolated.
+        tsan_instructions = dict(self.dockerfile_stages("Dockerfile.noble"))["tsan"]
+        tsan_qt_idx = find_run(tsan_instructions, "build-qt-tsan-linux.sh --skip-manifest")
+        tsan_fftw_idx = find_run(tsan_instructions, "build-fftw.sh")
+        tsan_ads_idx = find_run(tsan_instructions, "build-qt-ads.sh")
+        tsan_boost_idx = find_run(tsan_instructions, "build-boost-tsan-linux.sh")
+        tsan_hamlib_idx = find_run(tsan_instructions, "build-hamlib-tsan-linux.sh")
+        tsan_verify_idx = find_run(tsan_instructions, "verify-linux-ci-image.sh")
+        self.assertIn("tsan_write_dependency_manifest qt /opt/wsjtx/tsan/qt", tsan_instructions[tsan_verify_idx])
+        self.assertTrue(
+            tsan_qt_idx < tsan_fftw_idx < tsan_ads_idx < tsan_boost_idx < tsan_hamlib_idx < tsan_verify_idx,
+            (tsan_qt_idx, tsan_fftw_idx, tsan_ads_idx, tsan_boost_idx, tsan_hamlib_idx, tsan_verify_idx),
+        )
+
+        # ARMHF runtime copies the prebuilt Qt 6 runtime before verification scripts.
+        runtime_instructions = self.dockerfile_stages("Dockerfile.armhf-runtime")[-1][1]
+        qt6_copy = next(i for i, line in enumerate(runtime_instructions) if "armhf-qt6-runtime" in line)
+        verify_copy = next(i for i, line in enumerate(runtime_instructions) if "verify-armhf-ci-image.sh" in line)
+        self.assertLess(qt6_copy, verify_copy)
+
+    def test_all_linux_dockerfiles_defer_provenance_metadata_until_after_dependencies(self):
+        provenance_args = ("IMAGE_CREATED", "IMAGE_GENERATION", "IMAGE_REVISION", "IMAGE_RECIPE_SHA256")
+        noble_stages = dict(self.dockerfile_stages("Dockerfile.noble"))
+        common_text = "\n".join(noble_stages["common"])
+        for argument in provenance_args:
+            self.assertNotIn(f"ARG {argument}", common_text)
+        self.assertNotIn("LABEL org.opencontainers.image.created=", common_text)
+
+        targets = [
+            ("Dockerfile.jammy", "", "build-hamlib-streaming-linux.sh", "write-wsjtx-ci-manifest"),
+            ("Dockerfile.bookworm", "", "build-hamlib-linux.sh", "write-wsjtx-ci-manifest"),
+            ("Dockerfile.noble", "normal", "build-hamlib-linux.sh", "write-wsjtx-ci-manifest"),
+            ("Dockerfile.noble", "tsan", "build-hamlib-tsan-linux.sh", "write-wsjtx-ci-manifest"),
+            ("Dockerfile.armhf-cross", "cross_builder", "install-armhf-sysroot runtime", "write-armhf-ci-manifest.sh"),
+            ("Dockerfile.armhf-cross-trixie", "cross_builder", "install-armhf-sysroot runtime", "write-armhf-ci-manifest.sh"),
+            ("Dockerfile.armhf-runtime", "", "COPY --from=cross_builder", "write-armhf-ci-manifest.sh"),
+        ]
+        for filename, stage_name, last_dep, manifest_cmd in targets:
+            with self.subTest(dockerfile=filename, stage=stage_name):
+                stages = self.dockerfile_stages(filename)
+                instructions = next(lines for name, lines in reversed(stages) if name == stage_name)
+                dep_index = max(i for i, line in enumerate(instructions) if last_dep in line)
+                manifest_index = max(
+                    i for i, line in enumerate(instructions)
+                    if line.startswith("RUN ") and manifest_cmd in line
+                )
+                label_index = next(
+                    i for i, line in enumerate(instructions)
+                    if line.startswith("LABEL ") and "org.opencontainers.image.created=" in line
+                )
+                self.assertLess(dep_index, label_index)
+                self.assertLess(label_index, manifest_index)
+                for argument in provenance_args:
+                    arg_index = next(
+                        i for i, line in enumerate(instructions)
+                        if re.match(rf"^ARG {re.escape(argument)}(?:=|\s|$)", line)
+                    )
+                    self.assertLess(dep_index, arg_index)
+                    self.assertLess(arg_index, manifest_index)
+                    if argument in ("IMAGE_CREATED", "IMAGE_REVISION"):
+                        self.assertLess(arg_index, label_index)
+
+    def test_linux_builder_jobs_export_mode_max_registry_buildcache(self):
+        metadata = job("metadata")
+        for package_root in ("ghcr.io/wsjtx/wsjtx", "ghcr.io/wsjtx/wsjtx-internal"):
+            self.assertIn(
+                f"arm64_cache_from=type=registry,ref={package_root}/linux-arm64-bookworm:buildcache",
+                metadata,
+            )
+        self.assertIn(
+            "normal_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-noble:buildcache",
+            metadata,
+        )
+        builder_jobs = [
+            ("build-x64", "${{ needs.metadata.outputs.package_root }}/linux-jammy:buildcache",
+             "type=registry,ref=${{ needs.metadata.outputs.package_root }}/linux-jammy:buildcache"),
+            ("build-arm64", "${{ needs.metadata.outputs.package_root }}/linux-arm64-bookworm:buildcache",
+             "${{ needs.metadata.outputs.arm64_cache_from }}"),
+            ("build-asan-ubsan", "${{ needs.metadata.outputs.package_root }}/linux-noble:buildcache",
+             "${{ needs.metadata.outputs.normal_cache_from }}"),
+            ("build-tsan", "ghcr.io/wsjtx/wsjtx-internal/linux-tsan-noble:buildcache",
+             "type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-tsan-noble:buildcache"),
+            ("build-armhf-cross", "${{ needs.metadata.outputs.package_root }}/linux-armhf-cross-bookworm:buildcache",
+             "${{ needs.metadata.outputs.armhf_cross_cache_from }}"),
+            ("build-armhf-trixie-cross", "${{ needs.metadata.outputs.package_root }}/linux-armhf-cross-trixie:buildcache",
+             "${{ needs.metadata.outputs.armhf_trixie_cross_cache_from }}"),
+        ]
+        for job_name, cache_ref, expected_from in builder_jobs:
+            with self.subTest(job=job_name):
+                body = job(job_name)
+                self.assertIn(f"cache-from: {expected_from}\n", body)
+                self.assertIn(
+                    f"cache-to: type=registry,ref={cache_ref},mode=max,oci-mediatypes=true,image-manifest=true\n",
+                    body,
+                )
+
+    def test_jammy_cmake_and_armhf_configs_decouple_from_hamlib_and_fftw_pins(self):
+        inputs_script = str(ROOT / ".github/scripts/linux-ci-image-inputs.sh")
+        for profile in ("normal-jammy", "normal-noble", "normal-bookworm", "tsan-noble",
+                        "armhf-cross-bookworm", "armhf-cross-trixie",
+                        "armhf-runtime-bookworm", "armhf-runtime-trixie"):
+            listed = subprocess.check_output(
+                ["bash", "-c", 'source "$1"; linux_ci_image_inputs "$2"', "test", inputs_script, profile],
+                cwd=ROOT, text=True,
+            ).splitlines()
+            with self.subTest(profile=profile):
+                self.assertEqual(".github/scripts/jammy-cmake-config.sh" in listed, profile == "normal-jammy")
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = pathlib.Path(directory)
+            for name in ("linux-ci-image-config.sh", "fftw-version.sh",
+                         "armhf-ci-image-config.sh", "armhf-toolchain-config.sh"):
+                shutil.copyfile(ROOT / ".github/scripts" / name, config / name)
+            # Non-Jammy images omit jammy-cmake-config.sh and must still source linux-ci-image-config.sh.
+            without_cmake = subprocess.check_output(
+                ["bash", "-c", 'set -eu; . "$1"; printf "%s:%s" "$LINUX_HAMLIB_REF" "${JAMMY_CMAKE_VERSION:-unset}"',
+                 "test", str(config / "linux-ci-image-config.sh")],
+                text=True,
+            )
+            self.assertTrue(without_cmake.endswith(":unset"), without_cmake)
+
+            # Jammy images include jammy-cmake-config.sh alongside linux-ci-image-config.sh.
+            shutil.copyfile(ROOT / ".github/scripts/jammy-cmake-config.sh", config / "jammy-cmake-config.sh")
+            with_cmake = subprocess.check_output(
+                ["bash", "-c", 'set -eu; . "$1"; printf "%s:%s" "$JAMMY_CMAKE_VERSION" "$JAMMY_CMAKE_SHA256"',
+                 "test", str(config / "linux-ci-image-config.sh")],
+                text=True,
+            )
+            version, sha = with_cmake.split(":", 1)
+            self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+            self.assertRegex(sha, r"^[0-9a-f]{64}$")
+
+            # ARMHF Qt 6 build layer omits linux-ci-image-config.sh until after Qt 6 finishes.
+            (config / "linux-ci-image-config.sh").unlink()
+            (config / "fftw-version.sh").unlink()
+            armhf_without_hamlib = subprocess.check_output(
+                ["bash", "-c", 'set -eu; . "$1"; printf "%s:%s:%s" "$ARMHF_SYSROOT" "$ARMHF_TOOLCHAIN_PREFIX" "${LINUX_HAMLIB_COMMIT:-unset}"',
+                 "test", str(config / "armhf-ci-image-config.sh")],
+                text=True,
+            )
+            self.assertEqual(armhf_without_hamlib, "/opt/wsjtx/armhf-sysroot:/opt/wsjtx/armhf-toolchain:unset")
 
     def test_selected_artifacts_use_immutable_candidate_generation_before_promotion(self):
         workflow = (ROOT / ".github/workflows/build-selected-artifacts.yml").read_text()

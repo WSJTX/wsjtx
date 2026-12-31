@@ -31,6 +31,7 @@ public:
   Q_SLOT virtual void suspend () = 0;
   Q_SLOT virtual void resume () = 0;
   Q_SLOT virtual void reset () = 0;
+  Q_SLOT virtual void abortTransmit () {reset ();}
   Q_SLOT virtual void stop () = 0;
   Q_SLOT virtual void setAttenuation (qreal) = 0;
   Q_SLOT virtual void resetAttenuation () = 0;

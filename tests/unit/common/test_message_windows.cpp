@@ -26,7 +26,7 @@ private slots:
     QSettings settings {directory.filePath ("settings.ini"), QSettings::IniFormat};
     ToolWindowTestHost host;
     MessageAveraging averaging {&settings, QFont {}, &host};
-    QSYMonitor monitor {&settings, QFont {}, nullptr, &host};
+    QSYMonitor monitor {&settings, QFont {}, QSYMonitor::RegionProvider {}, &host};
     auto * messages = averaging.findChild<QPlainTextEdit *> ();
     auto * announcements = monitor.findChild<QTextBrowser *> ();
     QVERIFY (messages && announcements);
@@ -77,7 +77,7 @@ private slots:
     }
 
     QSettings settings {file, QSettings::IniFormat};
-    QSYMonitor window {&settings, QFont {}, nullptr};
+    QSYMonitor window {&settings, QFont {}};
     QVERIFY (workArea.contains (window.frameGeometry ().topLeft ()));
     QVERIFY (workArea.intersects (window.geometry ()));
   }

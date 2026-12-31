@@ -2,18 +2,7 @@ ARG BASE_IMAGE=debian:bookworm
 FROM ${BASE_IMAGE}
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-ARG IMAGE_ARCH
-ARG IMAGE_CREATED
-ARG IMAGE_GENERATION=local
-ARG IMAGE_REVISION
-ARG IMAGE_RECIPE_SHA256
 ARG IMAGE_REFRESH_EPOCH
-
-LABEL org.opencontainers.image.created="${IMAGE_CREATED}" \
-      org.opencontainers.image.revision="${IMAGE_REVISION}" \
-      org.opencontainers.image.source="https://github.com/WSJTX/wsjtx-internal" \
-      org.opencontainers.image.title="WSJT-X Bookworm Linux CI" \
-      org.opencontainers.image.description="GCC 12 Debian Bookworm environment for WSJT-X ARM CI"
 
 ENV DEBIAN_FRONTEND=noninteractive CC=/usr/bin/gcc-12 CXX=/usr/bin/g++-12 FC=/usr/bin/gfortran-12
 
@@ -23,7 +12,6 @@ COPY .github/images/linux-ci/qt6-sdk-packages.sh /usr/local/share/wsjtx-ci/
 RUN chmod +x /usr/local/bin/run-apt-get /usr/local/bin/install-packages \
     && test -n "$IMAGE_REFRESH_EPOCH" \
     && /usr/local/bin/install-packages normal
-
 
 ENV WSJTX_QT6_PREFIX=/opt/wsjtx/qt6
 COPY .github/scripts/build-qt6.sh \
@@ -38,39 +26,71 @@ RUN bash /tmp/wsjtx-qt6-recipe/.github/scripts/build-qt6.sh \
       --release-security-fixes --pulse-device-fixes --bundled-jpeg --clean-build-dirs --jobs "$(nproc)" \
     && rm -rf /tmp/wsjtx-qt6-recipe /tmp/wsjtx-qt6-build
 
-COPY .github/scripts/linux-ci-image-config.sh \
-     .github/scripts/linux-boost-config.sh \
+COPY .github/scripts/linux-boost-config.sh \
      .github/scripts/boost-version.sh \
      .github/scripts/build-boost-linux.sh \
      .github/scripts/boost-log-queue.patch \
      .github/scripts/linux-boost-validation.sh \
-     .github/scripts/fftw-version.sh \
+     /usr/local/share/wsjtx-ci/
+RUN set -eux; \
+    chmod +x /usr/local/share/wsjtx-ci/build-boost-linux.sh; \
+    . /usr/local/share/wsjtx-ci/linux-boost-config.sh; \
+    /usr/local/share/wsjtx-ci/build-boost-linux.sh "$BOOST_VERSION" "$LINUX_BOOST_PREFIX"
+
+ARG IMAGE_ARCH
+COPY .github/scripts/fftw-version.sh \
      .github/scripts/build-fftw.sh \
-     .github/scripts/build-fftw-smoke-linux.sh \
-     .github/scripts/qt-ads-version.sh \
+     /usr/local/share/wsjtx-ci/
+RUN set -eux; \
+    test -n "$IMAGE_ARCH"; \
+    chmod +x /usr/local/share/wsjtx-ci/build-fftw.sh; \
+    FFTW_ARCH="${IMAGE_ARCH:-x86_64}" /usr/local/share/wsjtx-ci/build-fftw.sh /opt/wsjtx/fftw
+
+COPY .github/scripts/qt-ads-version.sh \
      .github/scripts/build-qt-ads.sh \
+     /usr/local/share/wsjtx-ci/
+RUN set -eux; \
+    chmod +x /usr/local/share/wsjtx-ci/build-qt-ads.sh; \
+    /usr/local/share/wsjtx-ci/build-qt-ads.sh --qt-major 6 --qt-prefix "$WSJTX_QT6_PREFIX" --prefix /opt/wsjtx/qt-ads; \
+    /usr/local/share/wsjtx-ci/build-qt-ads.sh --qt-major 5 --prefix /opt/wsjtx/qt-ads
+
+COPY .github/scripts/linux-ci-image-config.sh \
      .github/scripts/build-hamlib-linux.sh \
+     /usr/local/share/wsjtx-ci/
+RUN set -eux; \
+    chmod +x /usr/local/share/wsjtx-ci/build-hamlib-linux.sh; \
+    . /usr/local/share/wsjtx-ci/linux-ci-image-config.sh; \
+    mkdir -p /tmp/wsjtx-hamlib-build; \
+    cd /tmp/wsjtx-hamlib-build; \
+    /usr/local/share/wsjtx-ci/build-hamlib-linux.sh \
+      "$LINUX_HAMLIB_COMMIT" "$LINUX_HAMLIB_PREFIX"; \
+    cd /; \
+    rm -rf /tmp/wsjtx-hamlib-build
+
+COPY .github/scripts/build-fftw-smoke-linux.sh \
      .github/scripts/linux-ccache-compiler-signature.sh \
      .github/scripts/verify-linux-ci-image.sh \
      /usr/local/share/wsjtx-ci/
 COPY tests/dependencies/test_fftw_runtime.c /usr/local/share/wsjtx-ci/
 COPY .github/images/linux-ci/write-manifest.sh /usr/local/bin/write-wsjtx-ci-manifest
 
+ARG IMAGE_CREATED
+ARG IMAGE_GENERATION=local
+ARG IMAGE_REVISION
+ARG IMAGE_RECIPE_SHA256
+LABEL org.opencontainers.image.created="${IMAGE_CREATED}" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      org.opencontainers.image.source="https://github.com/WSJTX/wsjtx-internal" \
+      org.opencontainers.image.title="WSJT-X Bookworm Linux CI" \
+      org.opencontainers.image.description="GCC 12 Debian Bookworm environment for WSJT-X ARM CI"
+
 RUN set -eux; \
     test -n "$IMAGE_ARCH"; \
-    chmod +x /usr/local/bin/write-wsjtx-ci-manifest; \
+    chmod +x /usr/local/bin/write-wsjtx-ci-manifest \
+      /usr/local/share/wsjtx-ci/build-fftw-smoke-linux.sh \
+      /usr/local/share/wsjtx-ci/linux-ccache-compiler-signature.sh \
+      /usr/local/share/wsjtx-ci/verify-linux-ci-image.sh; \
     . /usr/local/share/wsjtx-ci/linux-ci-image-config.sh; \
-    . /usr/local/share/wsjtx-ci/linux-boost-config.sh; \
-    /usr/local/share/wsjtx-ci/build-boost-linux.sh "$BOOST_VERSION" "$LINUX_BOOST_PREFIX"; \
-    FFTW_ARCH="${IMAGE_ARCH:-x86_64}" /usr/local/share/wsjtx-ci/build-fftw.sh "$LINUX_FFTW_PREFIX"; \
-    /usr/local/share/wsjtx-ci/build-qt-ads.sh --qt-major 6 --qt-prefix "$WSJTX_QT6_PREFIX" --prefix "$LINUX_QT_ADS_PREFIX"; \
-    /usr/local/share/wsjtx-ci/build-qt-ads.sh --qt-major 5 --prefix "$LINUX_QT_ADS_PREFIX"; \
-    mkdir -p /tmp/wsjtx-hamlib-build; \
-    cd /tmp/wsjtx-hamlib-build; \
-    /usr/local/share/wsjtx-ci/build-hamlib-linux.sh \
-      "$LINUX_HAMLIB_COMMIT" "$LINUX_HAMLIB_PREFIX"; \
-    cd /; \
-    rm -rf /tmp/wsjtx-hamlib-build; \
     /usr/local/bin/write-wsjtx-ci-manifest \
       normal "$IMAGE_ARCH" "$IMAGE_GENERATION" "$IMAGE_RECIPE_SHA256"; \
     WSJTX_BUILD_QT_MAJOR=6 IMAGE_RECIPE_SHA256="$IMAGE_RECIPE_SHA256" \

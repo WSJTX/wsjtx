@@ -49,7 +49,7 @@ class TestConfigurationUdpDestinations final : public QObject
       return snapshot;
     };
     configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (),
-                                             nullptr, nullptr, serial_ports});
+                                             nullptr, serial_ports});
     for (auto widget : QApplication::topLevelWidgets ())
       if (widget->objectName () == "configuration_dialog") dialog_ = qobject_cast<QDialog *> (widget);
     if (!dialog_) return false;

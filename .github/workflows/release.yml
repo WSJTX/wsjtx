@@ -3,21 +3,25 @@ name: Build Release Candidate
 on:
   workflow_call:
     inputs:
-      candidate_tag:
-        description: "Immutable internal tag (build/vX.Y.Z, build/vX.Y.Z-betaN, or build/vX.Y.Z-rcN)"
+      version:
+        description: "Version without v (X.Y.Z, X.Y.Z-betaN, or X.Y.Z-rcN)"
         required: true
         type: string
       expected_sha:
-        description: "Full commit SHA selected by the release tag helper"
+        description: "Full commit SHA to qualify"
         required: true
         type: string
+      rehearsal:
+        description: "Check the release packages without requiring a tag or producing a promotion bundle"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   packages: read
 
 concurrency:
-  group: release-candidate-${{ inputs.candidate_tag }}
+  group: release-${{ inputs.rehearsal && 'rehearsal' || 'candidate' }}-build/v${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -26,6 +30,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.identity.outputs.version }}
+      candidate_tag: ${{ steps.tag.outputs.candidate_tag }}
       windows_signing: ${{ steps.identity.outputs.windows_signing }}
       image_tag: ${{ steps.linux-images.outputs.image_tag }}
       x86_64_digest: ${{ steps.linux-images.outputs.x86_64_digest }}
@@ -35,32 +40,44 @@ jobs:
       armhf_trixie_digest: ${{ steps.linux-images.outputs.armhf_trixie_digest }}
       armhf_trixie_cross_digest: ${{ steps.linux-images.outputs.armhf_trixie_cross_digest }}
     env:
-      CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+      VERSION: ${{ inputs.version }}
       EXPECTED_SHA: ${{ inputs.expected_sha }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${{ env.CANDIDATE_TAG }}
-      - name: Verify immutable candidate identity
+      - name: Verify release source
         id: identity
+        env:
+          REHEARSAL: ${{ inputs.rehearsal }}
         run: |
           set -euo pipefail
-          if [[ ! "$CANDIDATE_TAG" =~ ^build/v(.+)$ ]]; then
-            echo "::error::Expected build/vX.Y.Z, build/vX.Y.Z-betaN, or build/vX.Y.Z-rcN, got $CANDIDATE_TAG"
-            exit 1
-          fi
           ACTUAL_SHA=$(git rev-parse HEAD)
-          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            echo "::error::Candidate tag resolves to $ACTUAL_SHA, expected $EXPECTED_SHA"
+          if [ "$GITHUB_SHA" != "$EXPECTED_SHA" ] || [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Expected $EXPECTED_SHA, workflow ran at $GITHUB_SHA with checkout $ACTUAL_SHA"
             exit 1
           fi
-          VERSION="${CANDIDATE_TAG#build/v}"
           IDENTITY=$(python3 .github/scripts/release-policy.py validate-source "$VERSION")
+          BRANCH=$(jq -r .release_branch <<<"$IDENTITY")
+          if [ "$REHEARSAL" = true ] && [ "$GITHUB_REF" != "refs/heads/$BRANCH" ]; then
+            echo "::error::Run this workflow from $BRANCH"
+            exit 1
+          fi
           {
             echo "version=$(jq -r .version <<<"$IDENTITY")"
             echo "windows_signing=$(jq -r .windows_signing <<<"$IDENTITY")"
           } >> "$GITHUB_OUTPUT"
+      - name: Verify immutable candidate tag
+        if: ${{ !inputs.rehearsal }}
+        id: tag
+        run: |
+          set -euo pipefail
+          TAG="build/v$VERSION"
+          if [ "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" != "$EXPECTED_SHA" ]; then
+            echo "::error::$TAG must identify $EXPECTED_SHA"
+            exit 1
+          fi
+          echo "candidate_tag=$TAG" >> "$GITHUB_OUTPUT"
       - name: Validate prepared Linux images
         id: linux-images
         run: |
@@ -165,12 +182,13 @@ jobs:
         run: |
           python3 .github/scripts/release-policy.py verify-signing-reports \
             "${{ needs.prepare.outputs.version }}" artifacts \
-            --commit "${{ inputs.expected_sha }}" --tag "${{ inputs.candidate_tag }}" \
+            --commit "${{ inputs.expected_sha }}" --tag "${{ needs.prepare.outputs.candidate_tag }}" \
             --macos-mode validation --windows-mode unsigned
       - name: Record candidate provenance
+        if: ${{ !inputs.rehearsal }}
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE_TAG: ${{ needs.prepare.outputs.candidate_tag }}
           CANDIDATE_SHA: ${{ inputs.expected_sha }}
           WINDOWS_RELEASE_MODE: ${{ needs.prepare.outputs.windows_signing }}
         run: |
@@ -185,6 +203,7 @@ jobs:
             '{schema: 1, version: $version, tag: $tag, commit: $commit, repository: $repository, workflow_run: $run_id, linux_images: $linux_images, windows_release_signing: $windows_release_mode, candidate_signing: {windows: "unsigned", macos: "validation"}}' \
             > artifacts/candidate-provenance.json
       - name: Upload complete candidate
+        if: ${{ !inputs.rehearsal }}
         uses: actions/upload-artifact@v7
         with:
           name: release-candidate-${{ needs.prepare.outputs.version }}

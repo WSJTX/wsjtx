@@ -10,6 +10,9 @@
 #include <QFont>
 #include <QString>
 
+#include "DataDirectories.hpp"
+#include "LoggingPreferences.hpp"
+#include "StationIdentity.hpp"
 #include "SpecialOperatingActivity.hpp"
 #include "Radio.hpp"
 #include "RigFrequencyChangePolicy.hpp"
@@ -47,8 +50,10 @@ class HamlibStreamSession;
 class LotWUsers;
 class Cloudlog;
 class DecodeHighlightingModel;
-class LogBook;
+class HistorySettingsStore;
 class HamlibUpdateState;
+
+namespace DecodeRules { struct HiddenStationEntry; }
 
 //
 // Class Configuration
@@ -106,7 +111,7 @@ public:
   enum class InterfaceTheme {Light = 0, Dark = 1, FollowSystem = 2, ColorblindSafe = 3, NightRed = 4};
 
   explicit Configuration (QNetworkAccessManager *, QDir const& temp_directory, QSettings * settings,
-                          LogBook * logbook, QWidget * parent = nullptr,
+                          QWidget * parent = nullptr,
                           SerialPortEnumerator enumerate_ports = nullptr, HamlibUpdateState * hamlib = nullptr,
                           unsigned input_sample_rate = 48000);
   ~Configuration ();
@@ -132,6 +137,9 @@ public:
   QDir doc_dir () const;
   QDir data_dir () const;
   QDir writeable_data_dir () const;
+  DataDirectories data_directories () const;
+  StationIdentityStore const& station_identity () const;
+  LoggingPreferences const& logging_preferences () const;
 
   AudioDeviceInfo const& audio_input_device () const;
   AudioDevice::Channel audio_input_channel () const;
@@ -176,12 +184,22 @@ public:
   bool decode_rule_filters_enabled () const;
   void set_decode_rule_samples (std::function<QList<DecodeRules::EditorSample> ()>);
   DecodeRules::BuiltinRuleSettings const& builtin_decode_rules () const;
+  int imported_paused_ignore_entries () const;
   bool unified_decode_rules_available () const;
+  bool decode_rule_editor_active () const;
+  void raise_active_decode_rule_editor ();
   void select_decode_rules_page ();
   bool edit_decode_rules (QWidget * parent);
+  bool edit_advanced_decode_rules (QWidget * parent);
+  bool edit_hidden_stations (QWidget * parent);
   bool set_decode_rule_menu_switch (QString const& key, bool enabled);
+  bool set_decode_rule_menu_switches (QVector<QPair<QString, bool>> const& updates);
+  bool set_worked_filter_mode (QString const& hide_key, QString const& skip_key, bool hide, bool skip);
+  bool mutate_hidden_stations (std::function<void (QList<DecodeRules::HiddenStationEntry>&)> mutator);
   void set_builtin_decode_rule_preview (
     std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)>);
+  void set_country_abbreviated_names_provider (std::function<QStringList (std::optional<bool>)>);
+  void set_known_dxcc_prefix_resolver (std::function<bool (QString const&, std::optional<bool>)>);
   QStringList pass_keywords () const;
   QStringList blacklist_keywords () const;
   QStringList whitelist_keywords () const;
@@ -189,7 +207,6 @@ public:
   bool PWR_and_SWR() const;
   bool check_SWR() const;
 
-  void setEU_VHF_Contest();
   QFont text_font () const;
   QFont decoded_text_font () const;
   qint32 id_interval () const;
@@ -311,8 +328,9 @@ public:
   bool pwrBandTxMemory () const;
   bool pwrBandTuneMemory () const;
   LotWUsers const& lotw_users () const;
-  Cloudlog const& cloudlog () const;
   DecodeHighlightingModel const& decode_highlighting () const;
+  HistorySettingsStore const& history_settings () const;
+  void set_log_rescan_available (bool);
   bool highlight_by_mode () const;
   bool best_sp_new_dxcc () const;
   bool best_sp_new_call_on_band () const;
@@ -526,6 +544,32 @@ public:
   void set_tx_antenna_hold (bool hold);
   bool tx_antenna_hold () const;
 
+  // The radio's own frequency for a receive frequency that it refused, zero when none is refused.
+  // The radio is then not where the dial and the station offset say, so transmission is held
+  // (radio_mode_ready () is false) until it accepts one.
+  Frequency refused_rx_frequency () const;
+
+  // The station offset for the dial was changed: transmission is held until the radio has accepted
+  // the receive frequency that the new offset gives. Closing the rig does not end it, because the
+  // radio may come back on the frequency of the old offset.
+  void hold_tx_for_station_offset ();
+  bool station_offset_hold () const;
+
+  // Transmission is held for one of the two reasons above and no request with the present station
+  // offset is on its way, so the dial has to be sent again. replaces_retry () says that a refused
+  // request with an older offset is still being retried.
+  bool dial_resend_needed () const;
+  bool replaces_retry () const;
+
+  // Send the latest transmit frequency again with the present station offset.
+  void resend_tx_frequency ();
+
+  // Transmission is held for a reason that preparing the radio mode does not end.
+  bool tx_start_held () const
+  {
+    return tx_antenna_hold () || refused_rx_frequency () || station_offset_hold ();
+  }
+
   // While set, transmission is held (radio_mode_ready () is false): a radio IQ rig is being opened
   // again and what this application had is not yet sent to the new connection. prepare_radio_mode ()
   // is not held: restoring the dial needs it. It does not hold another rig that was
@@ -595,6 +639,8 @@ public:
   Q_SIGNAL void decodes_from_top_changed (bool enabled) const;
   Q_SIGNAL void supplemental_history_sources_changed () const;
   Q_SIGNAL void worked_before_status_changed () const;
+  Q_SIGNAL void rescan_log_requested () const;
+  Q_SIGNAL void region_changed (IARURegions::Region) const;
 
   //
   // These signals are emitted and reflect transceiver state changes

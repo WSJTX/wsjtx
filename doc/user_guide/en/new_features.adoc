@@ -49,6 +49,24 @@ once, including FT4 and WSPR. A double click on a call label on the
 waterfall sets up a reply to that station. This feature is new and
 still being tested. See <<RADIO_IQ,Radio IQ Spectrum>>.
 
+- *Call Roster in Active Stations:* In standard operating modes (such as
+FT8, FT4, and the ARRL International Digital Contest), *Active Stations*
+now displays a sortable *Call Roster* of locally decoded stations with
+customizable columns, quick filters (*CQ/Ready*, *Hide B4*, *Only
+Wanted*, and text search), and direct calling for live FT8 and FT4
+decodes. Optional PSK Reporter spot reception adds a *Spot* column and
+*Heard Me* filter showing stations that recently reported hearing your
+signal on the current band and mode. See <<ACTIVE_STATIONS,Active
+Stations>>.
+
+- *Dockable graphs and station lists:* *Wide Graph*, *Fast Graph*, and
+*Echo Graph* can be docked above or below the Main Window, and *Active
+Stations*, *Heard by*, and *LiveCQView* can be docked around the Main
+Window or grouped as tabs in a single docked or floating window.
+_WSJT-X_ remembers the layout across restarts and mode changes; *View |
+Reset Window Layout* restores the default floating windows. See
+<<VIEW_MENU,View Menu>> and <<CONTROLS_MISCELLANEOUS,Miscellaneous>>.
+
 - *Active Stations* window in Q65 mode now offers features for
 counting QSOs in the ADIF log on the current band and on particular
 days, such as the days of a contest.
@@ -74,9 +92,14 @@ wildcards (*) and exclusions (!).
 external controller can block _WSJT-X_ from transmitting when another
 transmitter is active on the same band.
 
-- *Audio over a network:* _WSJT-X_ can optionally take its receive
-audio from, and send its transmit audio to, a net-audio server,
-instead of a local sound card.
+- *Direct Hamlib network audio:* In builds with Hamlib streaming
+support, _WSJT-X_ can receive and transmit audio directly over the
+network with supported transceivers (including Icom LAN network models,
+*FlexRadio SmartSDR*, and *Elecraft K4 network (experimental)*) instead
+of using a local sound card. The *Radio* tab adds *Network login*
+fields for transceivers that require a username and password, and the
+*Audio* tab adds controls for receive and transmit stream routing and
+*Input attenuation*. See <<RADIO,Radio>> and <<AUDIO,Audio>>.
 
 - *T/R switching from a serial port input* allows a footswitch or
 external controller wired to a serial port to switch the _WSJT-X_
@@ -86,8 +109,12 @@ T/R status and assert PTT.
 Queued spots are preserved across retries when WSPRnet is slow or
 unavailable.
 
-- _Cloudlog_ and _Wavelog_ integration has been improved, and *eQSL*
-uploads now use a secure protocol to protect your login credentials.
+- *Cloudlog, Wavelog, and eQSL.cc:* Cloudlog and Wavelog integration
+adds connection testing with server-populated station profiles,
+Wavelog API v2 scoped tokens (`wl2_`), HTTPS-first connections, and
+optional live radio status reporting. eQSL.cc uploads now use HTTPS
+`POST` requests with a masked password field. See
+<<REPORTING,Reporting>>.
 
 - *Band Activity* shows `U.S.A.` and the correct state for a K-family
 callsign operating portable from a different state, instead of the
@@ -96,9 +123,7 @@ DXCC entity of the callsign's home area.
 - *Interface themes and decode color presets:* *Settings | General |
 Display* adds an *Interface theme* selector (*Follow system*, *Light*,
 *Dark*, *Dark (red-green friendly)*, and *Night (Red)*) replacing *View
-| Use Dark Style*, and *Settings | Colors & Alerts | Manage | Built-in
-Color Presets* offers palettes that preserve enabled rules and priority
-order.
+| Use Dark Style*, and *Settings | Colors, Alerts & Filters | Color Presets* offers palettes that preserve enabled rules and priority order.
 
 - *Audio alerts* can use a separate output device and your own
 `.wav` files. For example, you can substitute a chime for the spoken
@@ -108,8 +133,8 @@ alert when someone calls you. See <<AUDIO_ALERTS,Audio alerts>>.
 [cols="1,1",options="header"]
 |===
 |Previously |Now
-|Colors, highlights and audio alerts |<<DECODE_RULES,Colors & Alerts>>
-|Blacklist, Whitelist and other filters |<<FILTERS_MENU,Filters menu>> or *Colors & Alerts* → *Filters*
+|Colors, highlights and audio alerts |<<DECODE_RULES,Colors, Alerts & Filters>>
+|Blacklist, Whitelist and other filters |<<FILTERS_MENU,Filters menu>> or <<DECODE_RULES,Colors, Alerts & Filters>>
 |Reporting → QSO logging |<<COLORS,Logbook>> → *QSO Logging*
 |Colors → Worked-before history and LoTW users |<<COLORS,Logbook>>
 |Advanced → Cloudlog, Wavelog and eQSL |<<REPORTING,Reporting>>
@@ -132,6 +157,14 @@ interface have been added, and the *Spanish* translation updated.
 - *Copyright notice* and *Trademark policy* selections have been added
 to the *Help* menus for _WSJT-X_, _MAP65_, and _QMAP_, and new icons
 are used for all three programs.
+
+- *Automatic update checks:* _WSJT-X_ can check GitHub Releases for newer
+versions (at most once every 24 hours) on either the *Stable* or *Beta
+(Release Candidates)* channel and show a dismissible notification bar
+once any transmission finishes. Configure automatic checks under *File |
+Settings | General | Software Updates*, or check manually with *Help |
+Check for Updates...* (under the *_WSJT-X_* menu on macOS). See
+<<SOFTWARE_UPDATES,Software Updates>> and <<HELP_MENU,Help Menu>>.
 
 - *Many* other smaller improvements and bug fixes. See the
 https://wsjtx.github.io/wsjtx/Release_Notes.txt[Release Notes] for

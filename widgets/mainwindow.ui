@@ -1010,10 +1010,10 @@
                  <enum>Qt::StrongFocus</enum>
                 </property>
                 <property name="toolTip">
-                 <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Put callsign on the Ignore List.&lt;br&gt;Right-click searches for callsign on qrzcq.com.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                 <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Hide, mute, and skip automatic calling for DX Call (Ctrl+I).&lt;br&gt;Right-click searches for callsign on qrzcq.com.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                 </property>
                 <property name="text">
-                 <string>Ignore</string>
+                 <string>Hide</string>
                 </property>
                </widget>
               </item>
@@ -5101,7 +5101,6 @@ Double-click to reset to the standard 73 message</string>
     <addaction name="actionErase_ALL_TXT"/>
     <addaction name="actionErase_wsjtx_log_adi"/>
     <addaction name="actionErase_Tx_Log"/>
-    <addaction name="actionErase_Ignore_List"/>
     <addaction name="actionErase_WSPR_hashtable"/>
     <addaction name="actionErase_list_of_Q65_callers"/>
     <addaction name="reset_cabrillo_log_action"/>
@@ -5146,11 +5145,9 @@ Double-click to reset to the standard 73 message</string>
     </property>
     <addaction name="actionHideB4"/>
     <addaction name="actionHideToday"/>
-    <addaction name="actionHideIgnored"/>
     <addaction name="separator"/>
     <addaction name="actionIgnoreB4"/>
     <addaction name="actionIgnoreToday"/>
-    <addaction name="actionIgnoreIgnored"/>
     <addaction name="separator"/>
     <addaction name="actionHideTerritory1"/>
     <addaction name="actionHideTerritory2"/>
@@ -5167,7 +5164,6 @@ Double-click to reset to the standard 73 message</string>
     <addaction name="separator"/>
     <addaction name="actionHighlightB4"/>
     <addaction name="actionHighlightToday"/>
-    <addaction name="actionHighlightIgnored"/>
     <addaction name="separator"/>
     <addaction name="actionHighlightTerritory1"/>
     <addaction name="actionHighlightTerritory2"/>
@@ -5351,6 +5347,7 @@ Double-click to reset to the standard 73 message</string>
     <addaction name="actionSolve_FreqCal"/>
     <addaction name="separator"/>
     <addaction name="actionSun_noise_predictor"/>
+    <addaction name="actionDecoding_margin"/>
    </widget>
    <addaction name="menuFile"/>
    <addaction name="menuConfig"/>
@@ -5538,11 +5535,6 @@ Double-click to reset to the standard 73 message</string>
     <string>Erase wsjtx.log</string>
    </property>
   </action>
-  <action name="actionErase_Ignore_List">
-   <property name="text">
-    <string>Erase Ignore List</string>
-   </property>
-  </action>
   <action name="actionJT65">
    <property name="checkable">
     <bool>true</bool>
@@ -5718,6 +5710,14 @@ Double-click to reset to the standard 73 message</string>
    </property>
    <property name="toolTip">
     <string>Predict the cold-sky-to-Sun and cold-sky-to-Moon noise steps in dB, above 1 GHz, from your receiver, dish and the day's solar flux</string>
+   </property>
+  </action>
+  <action name="actionDecoding_margin">
+   <property name="text">
+    <string>Decoding margin ...</string>
+   </property>
+   <property name="toolTip">
+    <string>How much noise recordings can take and still decode</string>
    </property>
   </action>
   <action name="actionMeasure_reference_spectrum">
@@ -6035,28 +6035,12 @@ Double-click to reset to the standard 73 message</string>
     <string>Hide stations worked today or yesterday</string>
    </property>
   </action>
-  <action name="actionHideIgnored">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>Hide stations from Ignore List</string>
-   </property>
-  </action>
   <action name="actionIgnoreToday">
    <property name="checkable">
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Ignore stations worked today or yesterday</string>
-   </property>
-  </action>
-  <action name="actionIgnoreIgnored">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>Ignore stations from Ignore List</string>
+    <string>Skip worked today or yesterday (auto-calling)</string>
    </property>
   </action>
   <action name="actionHideTerritory1">
@@ -6171,14 +6155,6 @@ Double-click to reset to the standard 73 message</string>
     <string>Highlight callsigns worked today or yesterday</string>
    </property>
   </action>
-  <action name="actionHighlightIgnored">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>Highlight callsigns from Ignore List</string>
-   </property>
-  </action>
   <action name="actionEnable_QSY_Popups">
    <property name="checkable">
     <bool>true</bool>
@@ -6225,7 +6201,7 @@ Double-click to reset to the standard 73 message</string>
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Ignore stations worked before on band</string>
+    <string>Skip worked before on band (auto-calling)</string>
    </property>
   </action>
   <action name="actionUse_multithreaded_FT8_decoder">

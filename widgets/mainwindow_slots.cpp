@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QSignalBlocker>
 #include "Call3.hpp"
+#include "Audio/AudioOutputSink.hpp"
 #include <QDebug>
 #include <QInputDialog>
 #include <QColor>
@@ -61,7 +62,6 @@ extern bool programStart;
 extern int m_msk144_tr;
 extern int m_msk144_tr2;
 extern int m_msk144_tr6;
-extern QString ignoreList;
 extern QString ALLCALL7;
 extern QString m_hisCall0;
 
@@ -156,7 +156,8 @@ bool MainWindow::prepareAutoTxEnable (TxControlOrigin origin, TxEnableIntent int
 {
   if (!canEnableAutoTx (origin, intent)) return false;
   cancelRigTune ();
-  if (!m_config.tx_antenna_hold () && m_config.prepare_radio_mode ()) return true;
+  if (origin == TxControlOrigin::Local) resendHeldDial (true);
+  if (!m_config.tx_start_held () && m_config.prepare_radio_mode ()) return true;
   updateRadioModeStatus ();
   return false;
 }
@@ -188,6 +189,7 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
   m_specOp=m_config.special_op_id();
   ui->pbBandHopping->setChecked(false); // disable band hopping when Tx is enabled
   if (checked) {
+      m_dxSelectedWithoutTx = false;
       if (m_qsoCompletion && !m_qsoCompletion->waiting ()
           && m_qsoCompletion->phase != QsoCompletion::Phase::Ordinary
           && !(m_qsoCompletion->phase == QsoCompletion::Phase::TimedOut
@@ -230,6 +232,11 @@ bool MainWindow::installAutoTxEnabled (bool checked, bool keepWaitAndCall)
   m_tAutoOn=QDateTime::currentMSecsSinceEpoch()/1000;
   if(m_mode=="Echo") m_echoRunning=false;
   if (checked) setXIT (ui->TxFreqSpinBox->value ());
+  if (!checked)
+    {
+      refreshHiddenStationPresentation ();
+      refreshCallRosterPresentation ();
+    }
   check_button_color();
   return true;
 }
@@ -431,9 +438,9 @@ void MainWindow::addCallToDatabase ()
   if (!error.isEmpty ()) MessageBox::warning_message (this, title, error);
 }
 
-void MainWindow::on_ignoreButton_clicked()                    //Ignore button
+void MainWindow::on_ignoreButton_clicked()                    //Hide button
 {
-  addCallsignToignoreList();
+  hideStation (m_hisCall, false);
 }
 
 void MainWindow::on_DX_Call_Button_clicked (bool checked)
@@ -448,6 +455,7 @@ void MainWindow::on_DX_Call_Button_clicked (bool checked)
     m_config.NCCC_Sprint()
   };
   if (checked && wait_and_call_arming_eligible (waitContext)) {
+    m_dxSelectedWithoutTx = false;
     wait_and_call = true;
     if (isSuperHoundOperation () && !m_hisCall.isEmpty ()
         && m_superHoundFoxSelection == SuperHoundFoxSelection::None)
@@ -510,8 +518,9 @@ void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
     }
   if (checked) endQsoRepeat (QsoRepeatEnd::Superseded);
   cancelRigTune ();
+  if (checked && origin == TxControlOrigin::Local) resendHeldDial (true);
   bool const recovering_mode = checked && !m_config.radio_mode_ready ();
-  if (checked && (m_config.tx_antenna_hold ()
+  if (checked && (m_config.tx_start_held ()
                   || (origin == TxControlOrigin::Automatic && m_config.radio_mode_yielded ())
                   || !m_config.prepare_radio_mode ()))
     {
@@ -575,7 +584,12 @@ void MainWindow::setTuneEnabled (bool checked, TxControlOrigin origin)
     m_tune=true;
   }
   if (m_tci_audio) Q_EMIT m_config.transceiver_tune(checked);
-  else Q_EMIT tune (checked);
+  else
+    {
+      if (!checked && m_hamlibTxActive)
+        QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::abortTransmit, Qt::QueuedConnection);
+      Q_EMIT tune (checked);
+    }
 }
 
 void MainWindow::reset_transmit_controls_after_stop (bool keepWaitAndCall)

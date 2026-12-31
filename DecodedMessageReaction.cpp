@@ -134,6 +134,44 @@ namespace
       && receivedBaseCall == Radio::base_callsign(selectedCall);
   }
 
+  // The call without /P, /R and similar, but keeping a call area such as /4.
+  QString stationCall(QString call)
+  {
+    call = call.toUpper();
+    for (auto slash = call.lastIndexOf('/'); slash >= 0; slash = call.lastIndexOf('/')) {
+      auto const suffix = call.mid(slash + 1);
+      if (!Radio::is_operating_suffix(suffix) || suffix.at(0).isDigit()) break;
+      call.truncate(slash);
+    }
+    return call;
+  }
+
+  // These match MainWindow::is77BitMode(). The other modes, and a Fox, mix base and full
+  // calls for one station.
+  bool comparesFullCalls(QString const& mode, SpecOp specOp)
+  {
+    return specOp != SpecOp::HOUND
+      && (mode == "FT8" || mode == "FT4" || mode == "MSK144" || mode == "Q65" || mode == "FST4");
+  }
+
+  bool isPartner(QString const& call, DecodedText const& message, QsoReactionSnapshot const& snapshot)
+  {
+    return DecodedMessageReaction::isSelectedStation(call, snapshot.dxCall, snapshot.mode, snapshot.specOp,
+                                                     !message.fields().acknowledgedRecipient.isEmpty());
+  }
+
+  bool isOurCall(QString const& call, QsoReactionSnapshot const& snapshot)
+  {
+    return DecodedMessageReaction::isSelectedStation(call, snapshot.myCall, snapshot.mode, snapshot.specOp);
+  }
+
+  // A CQ carries the full call, so here a base call does not stand for a prefix or suffix.
+  bool isCqFrom(QString const& caller, QString const& selectedCall, QsoReactionSnapshot const& snapshot)
+  {
+    return DecodedMessageReaction::stationIdentity(caller, snapshot.mode, snapshot.specOp)
+      == DecodedMessageReaction::stationIdentity(selectedCall, snapshot.mode, snapshot.specOp);
+  }
+
   bool isResolvedCall(DecodedCallState state)
   {
     return state == DecodedCallState::Literal || state == DecodedCallState::ResolvedHash;
@@ -165,8 +203,9 @@ namespace
     {
       if (!valid || payload.size () != 3 || payload.at (2) != "73"
           || !isSupportedModeMarker (snapshot.mode, marker)) return false;
-      return sameStation (payload.at (0), snapshot.baseCall)
-        && sameStation (payload.at (1), partner.isEmpty () ? snapshot.hisCall : partner);
+      return isOurCall (payload.at (0), snapshot)
+        && DecodedMessageReaction::isSelectedStation (
+          payload.at (1), partner.isEmpty () ? snapshot.hisCall : partner, snapshot.mode, snapshot.specOp);
     }
   };
 
@@ -235,11 +274,21 @@ namespace
           || messageContainsCall(messageWords, snapshot.hisCall));
   }
 
+  // The first field can also be a word such as DE, which addresses nobody in particular.
+  bool isAddressedToAnotherStation(DecodedText const& message, QsoReactionSnapshot const& snapshot)
+  {
+    auto const& fields = message.fields();
+    return message.isStandardMessage() && isResolvedCall(fields.destinationState)
+      && Radio::is_callsign(fields.destination)
+      && !isOurCall(fields.destination, snapshot);
+  }
+
   bool isAcceptableFreeText73(DecodedText const& message, QStringList const& messageWords,
                               QsoReactionSnapshot const& snapshot)
   {
     bool const is73 = messageWords.filter(QRegularExpression {"^(73|RR73)$"}).size();
     if (!is73 || snapshot.qsoProgress < QsoProgress::RogerReport) return false;
+    if (isAddressedToAnotherStation(message, snapshot)) return false;
     if (!message.isStandardMessage()) return snapshot.mode != "MSK144";
 
     return messageWords.contains(snapshot.baseCall)
@@ -452,6 +501,16 @@ namespace
                          QsoReactionPlan& plan)
   {
     bool const freeText73 = analysis.is73 && !message.isStandardMessage();
+    bool const anotherStation = analysis.hisBaseCall != analysis.qsoPartnerBaseCall
+      || (sameStation(analysis.hisCall, snapshot.dxCall)
+          && (!isPartner(analysis.hisCall, message, snapshot)
+              || (analysis.firstCall == "CQ" && !isCqFrom(analysis.hisCall, snapshot.dxCall, snapshot))));
+    // During a QSO a match on the base call alone, such as W1AW/P, keeps the selected W1AW/4GA.
+    bool const keepSelectedCall = !anotherStation && !snapshot.callingCq
+      && snapshot.qsoProgress > QsoProgress::Calling
+      && !isExplicitStationSelection(snapshot.selectionOrigin)
+      && DecodedMessageReaction::stationIdentity(analysis.hisCall, snapshot.mode, snapshot.specOp) == analysis.hisBaseCall
+      && !isCqFrom(analysis.hisCall, snapshot.dxCall, snapshot);
     if (snapshot.autoReply) {
       appendBoolEffect(plan, QsoReactionEffect::Kind::SetCallingCq, progress == QsoProgress::Calling);
     }
@@ -465,15 +524,14 @@ namespace
     }
 
     if (!freeText73 && Radio::is_callsign(analysis.hisCall)
-        && (analysis.hisBaseCall != analysis.qsoPartnerBaseCall
-            || analysis.hisBaseCall != analysis.hisCall)) {
+        && (anotherStation || analysis.hisBaseCall != analysis.hisCall)) {
       if (analysis.qsoPartnerBaseCall != analysis.hisBaseCall) {
         appendEffect(plan, QsoReactionEffect::Kind::ClearDxGrid);
       }
       bool const suppressCallChange = sameStation(message.fields().destination, snapshot.myCall)
         && message.fields().exchange == "73"
         && snapshot.respondPolicy == AutoRespondPolicy::MaxSignal;
-      if (!suppressCallChange) {
+      if (!suppressCallChange && !keepSelectedCall) {
         appendTextEffect(plan, QsoReactionEffect::Kind::SetDxCall, analysis.hisCall);
       }
     }
@@ -489,7 +547,7 @@ namespace
       appendEffect(plan, QsoReactionEffect::Kind::ExtractReceivedReport);
     }
 
-    if (!snapshot.sentReport || analysis.hisBaseCall != analysis.qsoPartnerBaseCall
+    if (!snapshot.sentReport || anotherStation
         || snapshot.mode == "FT8" || snapshot.mode == "FT4" || snapshot.mode == "FST4") {
       int report = message.report().toInt();
       if (snapshot.mode == "MSK144" && snapshot.shortMessages) {
@@ -526,6 +584,23 @@ namespace
 
 namespace DecodedMessageReaction
 {
+  bool isSelectedStation(QString const& receivedCall, QString const& selectedCall,
+                         QString const& mode, SpecialOperatingActivity specOp, bool dualMessage)
+  {
+    if (!sameStation(receivedCall, selectedCall)) return false;
+    if (!comparesFullCalls(mode, specOp)) return true;
+    auto const baseCall = Radio::base_callsign(receivedCall);
+    auto const received = stationCall(receivedCall);
+    auto const selected = stationCall(selectedCall);
+    // A Fox signs its base call in single messages and its full call in dual ones.
+    return received == selected || received == baseCall || (dualMessage && selected == baseCall);
+  }
+
+  QString stationIdentity(QString const& call, QString const& mode, SpecialOperatingActivity specOp)
+  {
+    return comparesFullCalls(mode, specOp) ? stationCall(call) : Radio::base_callsign(call);
+  }
+
   bool isFinal73ForOperator(DecodedText const& message, QString const& myCall)
   {
     auto const& fields = message.fields();
@@ -566,12 +641,12 @@ namespace DecodedMessageReaction
     bool reacted = false;
     auto const& fields = message.fields();
     bool const acknowledgesUs = isResolvedCall(fields.acknowledgedRecipientState)
-      && sameStation(fields.acknowledgedRecipient, snapshot.baseCall);
+      && isOurCall(fields.acknowledgedRecipient, snapshot);
     bool const deSignoff = analysis.firstCall == "DE"
       && analysis.messageWords.size() > 4 && analysis.messageWords.at(4) == "73";
     bool const partnerDeSignoff = deSignoff && progress == QsoProgress::Rogers
-      && sameStation(analysis.hisCall, snapshot.dxCall);
-    bool const addressed = sameStation(fields.destination, snapshot.baseCall) || acknowledgesUs
+      && isPartner(analysis.hisCall, message, snapshot);
+    bool const addressed = isOurCall(fields.destination, snapshot) || acknowledgesUs
       || (analysis.firstCall == "DE"
           && (!deSignoff || partnerDeSignoff
               || !isExplicitStationSelection(snapshot.selectionOrigin)));
@@ -635,8 +710,8 @@ namespace DecodedMessageReaction
       bool const selectingPartner = snapshot.doubleClicked
         || (snapshot.selectionOrigin == SelectionOrigin::Udp && snapshot.dxCall.isEmpty());
       if (snapshot.specOp == SpecOp::EU_VHF && analysis.messageWords.size() > 3
-          && sameStation(analysis.messageWords.at(2), snapshot.baseCall)
-          && !sameStation(analysis.messageWords.at(3), snapshot.dxCall)
+          && isOurCall(analysis.messageWords.at(2), snapshot)
+          && !isPartner(analysis.messageWords.at(3), message, snapshot)
           && !selectingPartner) {
         plan.reason = "EU VHF message is from a different QSO partner";
         return plan;
@@ -646,7 +721,7 @@ namespace DecodedMessageReaction
         || snapshot.selectionOrigin == SelectionOrigin::Synthetic;
       if (automaticProgression && !snapshot.callingCq && progress > QsoProgress::Calling
           && !euVhfExchange && !analysis.hisCall.isEmpty() && analysis.hisCall != "..."
-          && !sameStation(analysis.hisCall, snapshot.dxCall)) {
+          && !isPartner(analysis.hisCall, message, snapshot)) {
         plan.reason = "automatic message is from a different QSO partner";
         return plan;
       }
@@ -654,9 +729,9 @@ namespace DecodedMessageReaction
       bool const contestCapable = snapshot.mode == "FT4" || snapshot.mode == "FT8"
         || snapshot.mode == "Q65" || snapshot.mode == "MSK144";
       if (analysis.messageWords.size() > 4
-          && (sameStation(analysis.messageWords.at(2), snapshot.baseCall)
+          && (isOurCall(analysis.messageWords.at(2), snapshot)
               || analysis.messageWords.at(2) == "DE")
-          && (sameStation(analysis.messageWords.at(3), snapshot.dxCall)
+          && (isPartner(analysis.messageWords.at(3), message, snapshot)
               || selectingPartner || euVhfExchange || progress == QsoProgress::Calling)) {
         reacted = true;
         if (analysis.messageWords.at(4).contains(gridExpression()) && snapshot.specOp != SpecOp::EU_VHF) {
@@ -789,14 +864,14 @@ namespace DecodedMessageReaction
         selectMessage(plan, 6);
         reacted = true;
       } else if (progress >= QsoProgress::Rogers && analysis.messageWords.size() > 3
-                 && sameStation(analysis.messageWords.at(2), snapshot.baseCall)
+                 && isOurCall(analysis.messageWords.at(2), snapshot)
                  && analysis.messageWords.at(3) == "73") {
         selectMessage(plan, 5);
         setProgress(plan, progress, QsoProgress::Signoff);
         reacted = true;
       } else if (!(snapshot.autoReply && progress > QsoProgress::Calling)) {
         if (analysis.messageWords.size() > 5
-            && sameStation(analysis.messageWords.at(2), snapshot.baseCall)
+            && isOurCall(analysis.messageWords.at(2), snapshot)
             && analysis.messageWords.at(5) == "OOO") {
           selectMessageWithProgressBetween(plan, progress, 3, QsoProgress::RogerReport);
           reacted = true;
@@ -853,7 +928,7 @@ namespace DecodedMessageReaction
         return plan;
       }
       auto const words = message.payloadWords();
-      if (sameStation(message.fields().destination, snapshot.myCall) && words.contains("OOO")) {
+      if (isOurCall(message.fields().destination, snapshot) && words.contains("OOO")) {
         appendIntEffect(plan, QsoReactionEffect::Kind::SetTxMessage, 3);
       }
       if (words == QStringList {"RO"}) appendIntEffect(plan, QsoReactionEffect::Kind::SetTxMessage, 4);
@@ -899,7 +974,7 @@ namespace DecodedMessageReaction
     bool const is73 = messageWords.filter(QRegularExpression {"^(73|RR73)$"}).size();
     auto const& fields = message.fields();
     bool const mskRReport = snapshot.mode == "MSK144"
-      && sameStation(fields.sender, snapshot.dxCall) && fields.exchange == "R";
+      && isPartner(fields.sender, message, snapshot) && fields.exchange == "R";
     if (messageWords.size() <= 3 || !(message.isStandardMessage() || is73 || mskRReport)) {
       plan.reason = "message is not an auto-sequence candidate";
       return plan;
@@ -924,7 +999,7 @@ namespace DecodedMessageReaction
     if (euVhfSerial && completeEuVhfExchange
         && gridExpression().match(exchangeWords.last()).hasMatch()
         && fields.destinationState == DecodedCallState::ResolvedHash
-        && sameStation(fields.destination, snapshot.myCall)) {
+        && isOurCall(fields.destination, snapshot)) {
       appendTextEffect(plan, QsoReactionEffect::Kind::SetReceivedExchange,
                        exchangeWords.mid(exchangeWords.first() == "R" ? 1 : 0).join(' '));
     }
@@ -936,8 +1011,8 @@ namespace DecodedMessageReaction
         && static_cast<unsigned>(qAbs(snapshot.txFrequency - frequency)) <= stopTolerance
         && messageWords.at(2) != "DE"
         && !messageWords.at(2).startsWith("CQ") && !messageWords.at(2).startsWith("QRZ")
-        && !sameStation(messageWords.at(2), snapshot.baseCall)
-        && sameStation(messageWords.at(3), snapshot.dxCall)) {
+        && !isOurCall(messageWords.at(2), snapshot)
+        && isPartner(messageWords.at(3), message, snapshot)) {
       appendEffect(plan, QsoReactionEffect::Kind::YieldTxForQrm);
       appendEffect(plan, QsoReactionEffect::Kind::LogStopped);
       plan.disposition = ReactionDisposition::Reacted;
@@ -952,15 +1027,15 @@ namespace DecodedMessageReaction
     }
 
     bool const acceptable73 = isAcceptableFreeText73(message, messageWords, snapshot);
-    bool const directlyForUs = sameStation(messageWords.at(2), snapshot.baseCall)
-      && (sameStation(messageWords.at(3), snapshot.dxCall) || euVhfSerial);
+    bool const directlyForUs = isOurCall(messageWords.at(2), snapshot)
+      && (isPartner(messageWords.at(3), message, snapshot) || euVhfSerial);
     bool const rr73Style = messageWords.at(1) == snapshot.baseCall;
     bool const type2Or73 = withinTolerance
       && (acceptable73 || (messageWords.at(2) == "DE"
-                           && sameStation(messageWords.at(3), snapshot.dxCall)));
+                           && isPartner(messageWords.at(3), message, snapshot)));
     bool const autoReplyForUs = snapshot.callingCq && snapshot.autoReply
       && ((withinTolerance && messageWords.at(2) == "DE")
-          || sameStation(messageWords.at(2), snapshot.baseCall));
+          || isOurCall(messageWords.at(2), snapshot));
     if (snapshot.specOp != SpecOp::FOX && snapshot.autoEnabled && snapshot.autoSequenceEnabled
         && ((!snapshot.callingCq && !snapshot.sentFirst73
              && (directlyForUs || rr73Style || type2Or73))
@@ -1060,7 +1135,7 @@ namespace DecodedMessageReaction
       plan.reason = "tuning does not accept Wait messages";
       return plan;
     }
-    if (snapshot.specOp == SpecOp::NONE && snapshot.waitStationIgnored) {
+    if (snapshot.waitStationIgnored) {
       plan.reason = "selected station is ignored";
       return plan;
     }
@@ -1073,11 +1148,12 @@ namespace DecodedMessageReaction
     }
 
     auto const& fields = message.fields();
-    if (!sameStation(fields.sender, snapshot.hisCall)) {
+    if (!isSelectedStation(fields.sender, snapshot.hisCall, snapshot.mode, snapshot.specOp,
+                           !fields.acknowledgedRecipient.isEmpty())) {
       plan.reason = "Wait message is not from the selected station";
       return plan;
     }
-    bool const direct = sameStation(fields.destination, snapshot.myCall);
+    bool const direct = isOurCall(fields.destination, snapshot);
 
     if (nccc && direct && fields.exchange == "R" && !snapshot.hisGrid.isEmpty()
         && fields.grid.left(4) == snapshot.hisGrid.left(4)) {
@@ -1112,7 +1188,8 @@ namespace DecodedMessageReaction
       plan.disposition = ReactionDisposition::Reacted;
     }
 
-    bool const opening = fields.cq || fields.exchange == "RR73"
+    bool const opening = (fields.cq && isCqFrom(fields.sender, snapshot.hisCall, snapshot))
+      || fields.exchange == "RR73"
       || fields.exchange == "RRR" || fields.exchange == "73";
     bool const initialCall = (snapshot.selectedTxMessage == 1 && snapshot.qsoProgress <= QsoProgress::Replying)
       || (!snapshot.tx1Enabled && snapshot.selectedTxMessage == 2 && snapshot.qsoProgress <= QsoProgress::Report);

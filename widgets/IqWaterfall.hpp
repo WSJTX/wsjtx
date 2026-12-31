@@ -87,6 +87,8 @@ public:
   // A double click on a call label: line is its decoded line.
   Q_SIGNAL void callDoubleClicked (QString const& line, Qt::KeyboardModifiers modifiers);
   void clearCalls ();
+  void removeCallLabels (std::function<bool (QString const&, WaterfallCalls::Kind)> const&);
+  void removeCallLabelsWhere (std::function<bool (QString const&, WaterfallCalls::Kind, QString const&)> const&);
   // Removes the labels whose decoded line drop () accepts.
   void clearCallsWhere (std::function<bool (QString const& line)> const& drop);
 
@@ -221,6 +223,7 @@ private:
     QRect box;
     double rf_hz {0.0};                    // its signal's lowest tone
     QString line;
+    QString call;
   };
   QVector<LabelBox> label_boxes_;
   LabelBox const * label_at (QPoint const& pos) const;

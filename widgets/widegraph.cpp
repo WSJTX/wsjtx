@@ -16,7 +16,6 @@
 #include <math.h>
 #include "ui_widegraph.h"
 #include "commons.h"
-#include "Configuration.hpp"
 #include "KeyboardFocusFrame.hpp"
 #include "MessageBox.hpp"
 #include "SettingsGroup.hpp"
@@ -659,6 +658,19 @@ void WideGraph::clearCalls ()
 {
   m_calls.clear ();
   ui->widePlot->setCallLabels ({});
+}
+
+void WideGraph::removeCallLabels (std::function<bool (QString const&, WaterfallCalls::Kind)> const& remove)
+{
+  if (m_calls.removeCalls (remove)) refreshCalls ();
+}
+
+void WideGraph::removeCallLabelsWhere (std::function<bool (QString const&, WaterfallCalls::Kind, QString const&)> const& remove)
+{
+  if (m_calls.removeLabels ([&remove] (WaterfallCalls::Label const& label) {
+    return remove (label.call, label.kind, label.line);
+  }))
+    refreshCalls ();
 }
 
 void WideGraph::setJttyCallsFromFile (bool fromFile)

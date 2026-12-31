@@ -6,6 +6,9 @@
 #include <array>
 
 #include <QAudio>
+#include <QClipboard>
+#include <QContextMenuEvent>
+#include <QGuiApplication>
 #include "widgets/AlertSound.hpp"
 #include <QDir>
 #include <QCoreApplication>
@@ -18,6 +21,10 @@
 #include <QTextBlock>
 #include <QMenu>
 #include <QAction>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
 #include <QListIterator>
 #include <QScrollBar>
 #include <QToolButton>
@@ -93,8 +100,9 @@ namespace
 
   AlertMask eligibleRowAlerts (DecodeRules::BuiltinRuleSettings const& settings, DecodedText const& message,
                               DecodeClassification const& facts, DisplayText::FormattedDecodeRow const& formatted,
-                              bool display_dxcc, bool muted)
+                              bool display_dxcc, bool muted, bool mute_my_call = false)
   {
+    if (muted && mute_my_call) return 0;
     AlertMask matches {};
     if (!muted && message.fields ().cq) matches |= alertBit (Highlight::CQ);
     if (formatted.visible_under_cq_only)
@@ -135,6 +143,11 @@ DisplayText::DisplayText(QWidget *parent)
   , following_live_activity_ {true}
   , modified_vertical_scrollbar_max_ {-1}
   , return_to_live_button_ {new QToolButton {viewport ()}}
+  , hide_confirmation_strip_ {new QFrame {viewport ()}}
+  , hide_confirmation_label_ {new QLabel {hide_confirmation_strip_}}
+  , hide_confirmation_secondary_ {new QToolButton {hide_confirmation_strip_}}
+  , hide_confirmation_undo_ {new QToolButton {hide_confirmation_strip_}}
+  , hide_confirmation_close_ {new QToolButton {hide_confirmation_strip_}}
   , live_scroll_position_ {0}
 {
   setReadOnly (true);
@@ -145,15 +158,55 @@ DisplayText::DisplayText(QWidget *parent)
   // max lines to limit heap usage
   document ()->setMaximumBlockCount (5000);
 
-  // context menu erase action
-  setContextMenuPolicy (Qt::CustomContextMenu);
-  connect (this, &DisplayText::customContextMenuRequested, [this] (QPoint const& position) {
-      auto * menu = createStandardContextMenu (position);
-      menu->addAction (erase_action_);
-      menu->exec (mapToGlobal (position));
-      delete menu;
-    });
+  connect (this, &DisplayText::customContextMenuRequested, this, &DisplayText::showContextMenu);
   connect (erase_action_, &QAction::triggered, this, &DisplayText::erase);
+
+  hide_confirmation_strip_->setObjectName (QStringLiteral ("hideConfirmationStrip"));
+  hide_confirmation_strip_->setFrameShape (QFrame::StyledPanel);
+  hide_confirmation_strip_->setAutoFillBackground (true);
+  hide_confirmation_strip_->setCursor (Qt::ArrowCursor);
+  Theme::setState (hide_confirmation_strip_, Theme::State::Information);
+  auto * strip_layout = new QHBoxLayout {hide_confirmation_strip_};
+  strip_layout->setContentsMargins (8, 3, 6, 3);
+  strip_layout->setSpacing (6);
+  hide_confirmation_label_->setObjectName (QStringLiteral ("hideConfirmationLabel"));
+  hide_confirmation_label_->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+  hide_confirmation_secondary_->setObjectName (QStringLiteral ("hideConfirmationSecondaryButton"));
+  hide_confirmation_secondary_->setAutoRaise (true);
+  hide_confirmation_secondary_->setFocusPolicy (Qt::TabFocus);
+  hide_confirmation_undo_->setObjectName (QStringLiteral ("hideConfirmationUndoButton"));
+  hide_confirmation_undo_->setText (tr ("Undo"));
+  hide_confirmation_undo_->setAutoRaise (true);
+  hide_confirmation_undo_->setFocusPolicy (Qt::TabFocus);
+  hide_confirmation_close_->setObjectName (QStringLiteral ("hideConfirmationCloseButton"));
+  hide_confirmation_close_->setText (QStringLiteral ("×"));
+  hide_confirmation_close_->setAccessibleName (tr ("Dismiss notification"));
+  hide_confirmation_close_->setToolTip (tr ("Dismiss"));
+  hide_confirmation_close_->setAutoRaise (true);
+  hide_confirmation_close_->setFocusPolicy (Qt::TabFocus);
+  strip_layout->addWidget (hide_confirmation_label_, 1);
+  strip_layout->addWidget (hide_confirmation_secondary_);
+  strip_layout->addWidget (hide_confirmation_undo_);
+  strip_layout->addWidget (hide_confirmation_close_);
+  hide_confirmation_strip_->hide ();
+  hide_confirmation_strip_->installEventFilter (this);
+  hide_confirmation_secondary_->installEventFilter (this);
+  hide_confirmation_undo_->installEventFilter (this);
+  hide_confirmation_close_->installEventFilter (this);
+  hide_confirmation_timer_.setSingleShot (true);
+  hide_confirmation_timer_.setInterval (8000);
+  connect (&hide_confirmation_timer_, &QTimer::timeout, this, &DisplayText::dismissHideConfirmation);
+  connect (hide_confirmation_close_, &QToolButton::clicked, this, &DisplayText::dismissHideConfirmation);
+  connect (hide_confirmation_secondary_, &QToolButton::clicked, this, [this] {
+      auto callback = std::move (hide_confirmation_on_secondary_);
+      dismissHideConfirmation ();
+      if (callback) callback ();
+    });
+  connect (hide_confirmation_undo_, &QToolButton::clicked, this, [this] {
+      auto callback = std::move (hide_confirmation_on_undo_);
+      dismissHideConfirmation ();
+      if (callback) callback ();
+    });
 
   return_to_live_button_->setObjectName (QStringLiteral ("returnToLiveActivityButton"));
   return_to_live_button_->setText (tr ("Return to live activity"));
@@ -271,8 +324,15 @@ void DisplayText::updateReturnToLiveButton ()
                                    , available_height);
   auto const button_width = qMin (hint.width () + 8, available_width);
   return_to_live_button_->resize (button_width, button_height);
-  return_to_live_button_->move (qMax (margin, viewport ()->width () - button_width - margin)
-                                , qMax (margin, viewport ()->height () - button_height - margin));
+  int y = qMax (margin, viewport ()->height () - button_height - margin);
+  if (hide_confirmation_strip_->isVisible ())
+    {
+      auto const strip_right = hide_confirmation_strip_->x () + hide_confirmation_strip_->width () + margin;
+      auto const button_left = qMax (margin, viewport ()->width () - button_width - margin);
+      if (button_left < strip_right)
+        y = qMax (margin, hide_confirmation_strip_->y () - button_height - margin);
+    }
+  return_to_live_button_->move (qMax (margin, viewport ()->width () - button_width - margin), y);
   auto const wanted = stickyScrollEnabled ()
     && vertical_scroll_bar->maximum () > vertical_scroll_bar->minimum ()
     && !following_live_activity_
@@ -290,9 +350,103 @@ void DisplayText::updateReturnToLiveButton ()
   return_to_live_button_->setVisible (wanted);
 }
 
+void DisplayText::updateHideConfirmationStrip ()
+{
+  if (!hide_confirmation_strip_->isVisible ()) return;
+  auto const margin = 4;
+  auto const hint = hide_confirmation_strip_->sizeHint ();
+  auto const max_width = qMax (0, viewport ()->width () - 2 * margin);
+  auto const width = qMin (hint.width (), max_width);
+  auto const height = qMin (hint.height (), qMax (0, viewport ()->height () - 2 * margin));
+  hide_confirmation_strip_->resize (width, height);
+  hide_confirmation_strip_->move (margin, qMax (margin, viewport ()->height () - height - margin));
+  hide_confirmation_strip_->raise ();
+  updateReturnToLiveButton ();
+}
+
+void DisplayText::setHiddenStationQuery (std::function<bool (QString const&)> query)
+{
+  hidden_station_query_ = std::move (query);
+}
+
+void DisplayText::setHiddenPortableQuery (std::function<bool (QString const&)> query)
+{
+  hidden_portable_query_ = std::move (query);
+}
+
+void DisplayText::setKnownPrefixResolver (std::function<bool (QString const&)> resolver)
+{
+  known_prefix_resolver_ = std::move (resolver);
+}
+
+void DisplayText::showHideConfirmation (QString const& text,
+                                        QString const& secondaryLabel,
+                                        std::function<void ()> onSecondary,
+                                        std::function<void ()> onUndo)
+{
+  hide_confirmation_label_->setText (text);
+  hide_confirmation_label_->setToolTip (text);
+  hide_confirmation_on_secondary_ = std::move (onSecondary);
+  hide_confirmation_on_undo_ = std::move (onUndo);
+  hide_confirmation_secondary_->setText (secondaryLabel);
+  hide_confirmation_secondary_->setVisible (!secondaryLabel.isEmpty () && static_cast<bool> (hide_confirmation_on_secondary_));
+  hide_confirmation_undo_->setVisible (static_cast<bool> (hide_confirmation_on_undo_));
+  hide_confirmation_strip_->setVisible (true);
+  updateHideConfirmationStrip ();
+  if (!hide_confirmation_strip_->underMouse () && !hide_confirmation_strip_->isAncestorOf (focusWidget ()))
+    hide_confirmation_timer_.start ();
+}
+
+void DisplayText::dismissHideConfirmation ()
+{
+  hide_confirmation_timer_.stop ();
+  hide_confirmation_on_secondary_ = {};
+  hide_confirmation_on_undo_ = {};
+  bool const had_focus = hide_confirmation_strip_->isAncestorOf (focusWidget ());
+  hide_confirmation_strip_->hide ();
+  if (had_focus) setFocus (Qt::OtherFocusReason);
+  updateReturnToLiveButton ();
+}
+
+bool DisplayText::eventFilter (QObject * watched, QEvent * event)
+{
+  if (watched == hide_confirmation_strip_
+      || watched == hide_confirmation_secondary_
+      || watched == hide_confirmation_undo_
+      || watched == hide_confirmation_close_)
+    {
+      switch (event->type ())
+        {
+        case QEvent::Enter:
+        case QEvent::FocusIn:
+          hide_confirmation_timer_.stop ();
+          break;
+        case QEvent::Leave:
+        case QEvent::FocusOut:
+          if (hide_confirmation_strip_->isVisible ()
+              && !hide_confirmation_strip_->underMouse ()
+              && !hide_confirmation_strip_->isAncestorOf (focusWidget ()))
+            hide_confirmation_timer_.start ();
+          break;
+        case QEvent::KeyPress:
+          if (static_cast<QKeyEvent *> (event)->key () == Qt::Key_Escape)
+            {
+              dismissHideConfirmation ();
+              // Forward Escape so MainWindow's Halt Tx shortcut remains reachable.
+              return false;
+            }
+          break;
+        default:
+          break;
+        }
+    }
+  return QTextEdit::eventFilter (watched, event);
+}
+
 void DisplayText::resizeEvent (QResizeEvent * e)
 {
   QTextEdit::resizeEvent (e);
+  updateHideConfirmationStrip ();
   updateReturnToLiveButton ();
 }
 
@@ -418,29 +572,116 @@ namespace
   constexpr auto rule_sender_span = QTextFormat::UserProperty + 3;
   constexpr auto custom_span_style = QTextFormat::UserProperty + 4;
 
-  // QTextBlock holds a single QTextBlockUserData slot, shared with JttyReceiveLine::Tag
-  // in these same documents. Type-check lookups with dynamic_cast and leave unrelated
-  // blocks' user data untouched.
-  struct DecodedRowData final : QTextBlockUserData
-  {
-    DecodedRowData (int start, int end) : payload_start {start}, payload_end {end} {}
-    int const payload_start;
-    int const payload_end;
-  };
-
-  std::optional<std::pair<int, int>> decodedPayloadSpan (QTextBlock const& block)
-  {
-    if (!block.isValid ()) return std::nullopt;
-    if (auto const * data = dynamic_cast<DecodedRowData const *> (block.userData ()))
-      return std::pair {data->payload_start, data->payload_end};
-    return std::nullopt;
-  }
-
   void paint_span (QTextCharFormat& format, Theme::TextStyle const& style, bool custom_sender = false)
   {
     DecodeHighlightingModel::apply_span_format (format, style);
     format.setProperty (custom_sender ? custom_span_style : span_style, Theme::saveTextStyle (style));
   }
+}
+
+struct DisplayText::DecodedRowData final : QTextBlockUserData
+{
+  DecodedRowData (FormattedDecodeRow const& row, DecodedText const& decoded,
+                  DecodeClassification const& facts, QString const& receive_mode)
+    : payload_start {row.payload_start}, payload_end {row.payload_end}
+  {
+    if (!decoded.hasValidHeader () || decoded.isTX () || facts.sender.isEmpty ()) return;
+    sender = facts.sender;
+    grid = facts.grid;
+    payload = decoded.payload ();
+    mode = receive_mode;
+    frequency = decoded.frequencyOffset ();
+    snr = decoded.snr ();
+    time_seconds = decoded.timeInSeconds ();
+  }
+
+  // JttyReceiveLine::Tag shares the document's single user data slot per block.
+  static DecodedRowData const * get (QTextBlock const& block)
+  {
+    return block.isValid () ? dynamic_cast<DecodedRowData const *> (block.userData ()) : nullptr;
+  }
+
+  int payload_start;
+  int payload_end;
+  QString sender;
+  QString grid;
+  QString payload;
+  QString mode;
+  int frequency {};
+  int snr {};
+  unsigned time_seconds {};
+};
+
+void DisplayText::contextMenuEvent (QContextMenuEvent * event)
+{
+  Q_EMIT customContextMenuRequested (event->reason () == QContextMenuEvent::Keyboard
+                                     ? QPoint {-1, -1} : event->pos ());
+}
+
+void DisplayText::showContextMenu (QPoint const& position)
+{
+  bool const keyboard = position == QPoint {-1, -1};
+  auto const cursor = keyboard ? textCursor () : cursorForPosition (position);
+  auto const rect = cursorRect (cursor);
+  auto const point = keyboard ? rect.center () : position;
+  auto const block = cursor.block ();
+  auto const * data = DecodedRowData::get (block);
+  QPointer<QMenu> menu {createStandardContextMenu (point)};
+  if (!menu) return;
+  menu->addAction (erase_action_);
+
+  // cursorForPosition snaps empty space to the nearest character.
+  bool const on_text = viewport ()->rect ().contains (point)
+    && point.y () >= rect.top () && point.y () <= rect.bottom ()
+    && (!cursor.atBlockStart () || point.x () >= rect.left ())
+    && (!cursor.atBlockEnd () || point.x () <= rect.right ());
+  if (data && !data->sender.isEmpty () && (keyboard || on_text))
+    {
+      auto const row = *data;
+      auto const line = block.text ();
+      auto * before = menu->actions ().first ();
+      auto const insert = [&] (QString const& title, auto handler) {
+        auto * action = new QAction {title, menu.data ()};
+        menu->insertAction (before, action);
+        connect (action, &QAction::triggered, this, handler);
+      };
+      auto const copy = [&] (QString const& title, QString const& text) {
+        insert (title, [text] {
+          if (auto * clipboard = QGuiApplication::clipboard ()) clipboard->setText (text);
+        });
+      };
+      insert (tr ("Select %1 (no Tx)").arg (row.sender), [this, row] {
+        Q_EMIT selectStationWithoutTx (row.sender, row.grid, row.mode, row.frequency, row.snr, row.time_seconds);
+      });
+      menu->insertSeparator (before);
+      copy (tr ("Copy Callsign"), row.sender);
+      if (!row.grid.isEmpty ()) copy (tr ("Copy Grid"), row.grid);
+      copy (tr ("Copy Message"), row.payload.isEmpty () ? line : row.payload);
+      menu->insertSeparator (before);
+
+      auto const call = row.sender;
+      bool const hidden = hidden_station_query_ && hidden_station_query_ (call);
+      if (hidden)
+        insert (tr ("Unhide %1").arg (call), [this, call] { Q_EMIT unhideStationRequested (call); });
+      else
+        insert (tr ("Hide %1").arg (call), [this, call] { Q_EMIT hideStationRequested (call, false); });
+
+      if (call.contains (QLatin1Char ('/')))
+        {
+          auto const base = Radio::suggested_portable_base (call, known_prefix_resolver_);
+          bool const portable_covered = hidden_portable_query_
+            ? hidden_portable_query_ (base)
+            : (hidden && hidden_station_query_ && hidden_station_query_ (base));
+          if (!base.isEmpty () && base != call && !portable_covered)
+            insert (tr ("Hide all %1 (incl. portable)").arg (base), [this, base] {
+              Q_EMIT hideStationRequested (base, true);
+            });
+        }
+      insert (tr ("Manage Filters…"), &DisplayText::manageFiltersRequested);
+      menu->insertSeparator (before);
+    }
+  menu->exec (viewport ()->mapToGlobal (point));
+  if (menu) menu->deleteLater ();
 }
 
 void DisplayText::insertText(QString const& text, QColor bg, QColor fg
@@ -468,11 +709,11 @@ void DisplayText::setThemeTextFormat (QTextBlockFormat& block, QTextCharFormat& 
 void DisplayText::insertStyledText (QString const& text, Theme::TextStyle const& style,
                                     QString const& call1, QString const& call2, QTextCursor::MoveOperation location)
 {
-  insertRow (text, style, std::nullopt, call1, call2, location);
+  insertRow (text, style, nullptr, call1, call2, location);
 }
 
 void DisplayText::insertRow (QString const& text, Theme::TextStyle const& style,
-                             std::optional<DecodedPayloadSpan> decoded_span,
+                             DecodedRowData const * decoded_row,
                              QString const& call1, QString const& call2, QTextCursor::MoveOperation location)
 {
   auto const preserve_view = stickyScrollEnabled () && !following_live_activity_;
@@ -488,8 +729,9 @@ void DisplayText::insertRow (QString const& text, Theme::TextStyle const& style,
   cursor.movePosition (location);
   auto const is_prepend = location == QTextCursor::Start && cursor.atStart ();
   auto const first_block = cursor.block ();
-  auto const first_span = is_prepend ? decodedPayloadSpan (first_block) : std::nullopt;
-  auto const first_has_suffix = is_prepend && (first_span || !document ()->isEmpty ());
+  auto const * first_data = is_prepend ? DecodedRowData::get (first_block) : nullptr;
+  auto const first_row = first_data ? std::optional {*first_data} : std::nullopt;
+  auto const first_has_suffix = is_prepend && (first_row || !document ()->isEmpty ());
   auto const first_block_format = first_has_suffix ? first_block.blockFormat () : QTextBlockFormat {};
   auto const first_char_format = first_has_suffix ? first_block.charFormat () : QTextCharFormat {};
   auto block_format = cursor.blockFormat ();
@@ -543,31 +785,29 @@ void DisplayText::insertRow (QString const& text, Theme::TextStyle const& style,
     }
   cursor.insertText(text.mid (text_index), format);
 
-  auto const assign_span = [] (QTextBlock& block, std::optional<DecodedPayloadSpan> const& span) {
-    if (span)
-      block.setUserData (new DecodedRowData {span->start, span->end});
-    else if (dynamic_cast<DecodedRowData const *> (block.userData ()))
+  auto const assign_row = [] (QTextBlock& block, DecodedRowData const * row) {
+    if (row)
+      block.setUserData (new DecodedRowData {*row});
+    else if (DecodedRowData::get (block))
       block.setUserData (nullptr);
   };
   auto last_block = cursor.block ();
   for (auto block = insertion_start.block (); block.isValid () && block != last_block; block = block.next ())
-    assign_span (block, decoded_span);
-  // Prepending a complete line splits block 0; restore the displaced row's format and span.
+    assign_row (block, decoded_row);
+  // Prepending a complete line splits block 0; restore the displaced row's format and metadata.
   if (first_has_suffix && cursor.atBlockStart ())
     {
       QTextCursor displaced {last_block};
       displaced.setBlockFormat (first_block_format);
       displaced.setBlockCharFormat (first_char_format);
-      assign_span (last_block,
-                   first_span ? std::optional<DecodedPayloadSpan> {{first_span->first, first_span->second}}
-                              : std::nullopt);
+      assign_row (last_block, first_row ? &*first_row : nullptr);
     }
   else
     {
-      assign_span (last_block, decoded_span);
+      assign_row (last_block, decoded_row);
     }
 
-  if (decoded_span)
+  if (decoded_row)
     {
       last_decoded_cursor_ = QTextCursor {last_block};
       last_decoded_cursor_.movePosition (QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
@@ -986,12 +1226,13 @@ DisplayText::DecodeAlertPreview DisplayText::previewDecodeAlerts (DecodeRules::B
                                                                    DecodedText const& decodedText,
                                                                    DecodeClassification const& classification,
                                                                    std::initializer_list<FormattedDecodeRow const *> panes,
-                                                                   bool displayDXCCEntity, bool muted)
+                                                                   bool displayDXCCEntity, bool muted,
+                                                                   bool muteMyCall)
 {
   DecodeAlertPreview result;
   AlertMask eligible {};
   for (auto const * pane : panes)
-    if (pane) eligible |= eligibleRowAlerts (settings, decodedText, classification, *pane, displayDXCCEntity, muted);
+    if (pane) eligible |= eligibleRowAlerts (settings, decodedText, classification, *pane, displayDXCCEntity, muted, muteMyCall);
   AlertMask coalesced {};
   for (auto const& alert : row_alerts)
     {
@@ -1016,7 +1257,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
                                      int points, QString distance, bool alertsMuted,
                                      DecodeClassification const * classification, bool showRow,
                                      StateColors const& customRowColors, bool queueAlerts,
-                                     std::function<void()> const& beforeRow)
+                                     std::function<void()> const& beforeRow, bool muteMyCall)
 {
   auto const ownClassification = classification ? DecodeClassification {}
     : classifyDecode (decodedText, mode, currentBand, logBook, &m_config->lotw_users ());
@@ -1039,7 +1280,7 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
   if (queueAlerts && m_config->alert_Enabled ())
     {
       auto const eligible = eligibleRowAlerts (m_config->builtin_decode_rules (), decodedText, facts, formatted,
-                                               displayDXCCEntity, alertsMuted);
+                                               displayDXCCEntity, alertsMuted, muteMyCall);
       if (eligible)
         for (auto const& alert : row_alerts)
           if (eligible & alertBit (alert.type)) *alert.pending = true;
@@ -1059,9 +1300,10 @@ bool DisplayText::displayDecodedText(DecodedText const& decodedText, QString con
 
   if (!showRow) return false;
   if (beforeRow) beforeRow ();
+  DecodedRowData const row {formatted, decodedText, facts, mode};
   insertRow (formatted.text,
              DecodeHighlightingModel::compose_row_style (formatted.colors, customRowColors.background, customRowColors.foreground),
-             DecodedPayloadSpan {formatted.payload_start, formatted.payload_end},
+             &row,
              decodedText.call (), facts.sender);
   return true;
 }
@@ -1285,6 +1527,12 @@ void DisplayText::highlight_callsign (QString const& callsign, Theme::Text role,
   highlightCall (callsign, {{}, role}, last_period_only);
 }
 
+void DisplayText::highlight_displayed_callsign (QString const& callsign, Theme::Text role)
+{
+  if (callsign == QLatin1String {"0"} || !is_callsign_text (callsign)) return;
+  highlightDisplayedText (callsign, {{}, role}, false);
+}
+
 void DisplayText::highlight_callsign (QString const& callsign, QColor const& bg,
                                       QColor const& fg, bool last_period_only)
 {
@@ -1426,11 +1674,11 @@ QVector<int> DisplayText::decoded_message_positions (QString const& message) con
 {
   if (message.isEmpty () || !last_decoded_cursor_.hasSelection ()) return {};
   auto const block = document ()->findBlock (last_decoded_cursor_.selectionEnd () - 1);
-  auto const span = decodedPayloadSpan (block);
-  if (!span) return {};
+  auto const * row = DecodedRowData::get (block);
+  if (!row) return {};
 
   auto const block_start = block.position ();
-  auto message_positions = message_positions_in_line (block.text (), span->first, span->second, message);
+  auto message_positions = message_positions_in_line (block.text (), row->payload_start, row->payload_end, message);
   for (auto& position : message_positions) position += block_start;
   return message_positions;
 }

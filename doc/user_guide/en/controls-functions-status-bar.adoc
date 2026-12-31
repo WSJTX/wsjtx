@@ -25,5 +25,11 @@ if the Watchdog
 lower right-hand corner displays the number of minutes remaining
 before timeout.
 
+When a display filter, hidden station, or bypass is active, the status
+bar shows a *Filters On* (or *Filters bypassed*) button and indicates if
+a hidden station has called you. Click the button, or choose *Filters |
+Active Filters…*, to see active filters, toggle *BP*, or check why
+recent decodes were hidden (see <<WHAT_TO_HIDE,Filters & Hidden Stations>>).
+
 TIP: Temporary status messages may occasionally be displayed here for
 a few seconds when background processing completes.

@@ -110,7 +110,7 @@ include::settings-frequencies.adoc[]
 include::settings-colors.adoc[]
 
 [[DECODE_RULES]]
-=== Colors & Alerts
+=== Colors, Alerts & Filters
 include::settings-decode-rules.adoc[]
 
 [[ADVANCED]]

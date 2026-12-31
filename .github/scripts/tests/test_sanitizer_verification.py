@@ -97,7 +97,7 @@ class TSanDependencyVerificationTests(unittest.TestCase):
             root = Path(temporary)
             shutil.copytree(source / "tests/sanitizers", root / "tests/sanitizers")
             (root / "CMakeLists.txt").write_text(
-                "cmake_minimum_required(VERSION 3.16)\n"
+                "cmake_minimum_required(VERSION 3.25)\n"
                 "project(SuppressionFixture NONE)\n" + generation
             )
             build = root / "build"
@@ -195,7 +195,7 @@ class TSanDependencyVerificationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_patch_change_invalidates_dependency_cache(self):
-        for name in ("tsan-linux-deps-config.sh", "qt5-source-config.sh", "build-boost-tsan-linux.sh", "boost-version.sh", "boost-log-queue.patch"):
+        for name in ("tsan-toolchain-config.sh", "tsan-linux-deps-config.sh", "qt5-source-config.sh", "build-boost-tsan-linux.sh", "boost-version.sh", "boost-log-queue.patch"):
             shutil.copyfile(SCRIPTS / name, self.root / name)
         command = ["bash", "-c", 'source "$1"; TSAN_TOOLCHAIN_ID=fixture; '
                    'tsan_dependency_cache_key boost', "test", str(self.root / "tsan-linux-deps-config.sh")]

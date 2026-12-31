@@ -70,6 +70,8 @@
 #include <QAction>
 #include <QButtonGroup>
 #include <QActionGroup>
+#include <QDialogButtonBox>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTimeZone>
 #include <QScopedValueRollback>
@@ -112,6 +114,7 @@
 #include "Audio/AudioSourceRouter.hpp"
 #include "Audio/SoundOutputRouter.hpp"
 #include "Audio/HamlibAudioOutput.hpp"
+#include "Audio/NetworkAudioTxTiming.hpp"
 #include "Transceiver/HamlibStreamSession.hpp"
 #include "Modulator/Modulator.hpp"
 #include "Detector/Detector.hpp"
@@ -177,8 +180,12 @@
 #include "SettingsBackupDialog.h"
 #include "EmeCabrilloDialog.hpp"
 #include "SunNoiseDialog.hpp"
+#include "DecodeMarginDialog.hpp"
 #include "SettingsGroup.hpp"
 #include "DockWidget.h"
+#include "FloatingDockContainer.h"
+#include "FloatingDragPreview.h"
+#include "WindowGeometryGuard.hpp"
 #include "DockAreaWidget.h"
 #include "DockManager.h"
 #include "HamlibLibraryFiles.hpp"
@@ -501,10 +508,19 @@ bool programStart = true;
 int m_msk144_tr {30};
 int m_msk144_tr2 {30};
 int m_msk144_tr6 {15};
-QString ignoreList;
 QString ALLCALL7 = "";
 QString m_hisCall0 = "";
 QSet<QString> earlyDecodeKeys;
+
+struct MainWindow::HiddenDecodePresentation
+{
+  DecodeRules::HiddenStationEntry entry;
+  bool hidden {false};
+  bool muteAlerts {false};
+  bool caller {false};
+  bool revealCaller {false};
+  bool suppress {false};
+};
 
 namespace
 {
@@ -517,42 +533,25 @@ namespace
     };
   }
 
-  bool ignoredCall (QString const& callsign)
-  {
-    return DecodeOutputPlan::ignoreListContains (ignoreList, callsign);
-  }
-
   bool keepCallerVisible (DecodeRules::BuiltinRuleSettings const& settings, DecodedText const& message,
                           QString const& operator_call, SpecialOperatingActivity activity, bool playback,
-                          bool bypass, QString const& filter, bool use_ignore_list = true)
+                          bool bypass, QString const& filter)
   {
     if (!settings.enabled (QStringLiteral ("KeepCallersVisible")) || playback || activity != SpecOp::NONE
         || !DecodeRules::addressed_to_operator (message, operator_call)) return false;
     return bypass || settings.enabled (QStringLiteral ("FiltersForWaitAndPounceOnly"))
-      || (filter != QLatin1String ("Blacklisted") && filter != QLatin1String ("Whitelisted")
-      && !(use_ignore_list && settings.enabled (QStringLiteral ("HideIgnored")) && ignoredCall (message.fields ().sender)));
+      || (filter != QLatin1String ("Blacklisted") && filter != QLatin1String ("Whitelisted"));
   }
 
-  bool suppressCustomDecodeAlert (bool playback, bool muted, bool bypass, QString const& sender)
+  bool suppressCustomDecodeAlert (bool playback, bool muted)
   {
-    return playback || muted || (!bypass && ignoredCall (sender));
+    return playback || muted;
   }
 
-  bool waitStationOnIgnoreList (QString const& sender)
-  {
-    auto const station = Radio::base_callsign (sender);
-    auto const entries = ignoreList.split (QLatin1Char (','), SkipEmptyParts);
-    return std::any_of (entries.cbegin (), entries.cend (), [&station] (QString const& entry) {
-      auto const call = entry.trimmed ();
-      return !call.isEmpty () && Radio::base_callsign (call) == station;
-    });
-  }
-
-  QString msk144AdditionalFilterRule (QString const& call, bool bypass, bool hideIgnored,
+  QString msk144AdditionalFilterRule (QString const& call, bool bypass,
                                        bool hideToday, bool includeYesterday)
   {
     if (bypass) return {};
-    if (hideIgnored && ignoredCall (call)) return QStringLiteral ("HideIgnored");
     if (hideToday && txLog.workedRecently (call, QDateTime::currentDateTimeUtc ().date (), includeYesterday))
       return QStringLiteral ("HideToday");
     return {};
@@ -627,17 +626,21 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_settings {multi_settings->settings ()},
   m_theme {theme},
   ui(new Ui::MainWindow),
-  m_config {&m_network_manager, temp_directory, m_settings, &m_logBook, this, nullptr, &hamlib_update,
+  m_config {&m_network_manager, temp_directory, m_settings, this, nullptr, &hamlib_update,
             RX_SAMPLE_RATE * downSampleFactor},
-  m_astroController {m_settings, &m_config},
+  m_astroController {m_settings, {[this] { return m_config.azel_directory (); }, m_config.data_dir ()}},
   m_decoderDataDir {decoder_data_path.isEmpty ()
                     ? m_config.data_dir () : QDir {decoder_data_path}},
-  m_logBook {&m_config},
+  m_logBook {&m_config.history_settings (), m_config.bands (),
+             [this] {
+               return FoxLog::StationIdentity {m_config.my_callsign (), m_config.my_grid (), m_config.opCall ()};
+             }},
   m_cloudlog {&m_config, &m_network_manager},
   m_WSPR_band_hopping {m_settings, &m_config, this},
   m_rigErrorMessageBox {MessageBox::Critical, tr ("Rig Control Error")
       , MessageBox::Cancel | MessageBox::Ok | MessageBox::Retry, this},
-  m_logDlg (new LogQSO (program_title (), m_settings, &m_config, &m_logBook, this)),
+  m_logDlg (new LogQSO (program_title (), m_settings, m_config.data_directories (),
+                        m_config.bands (), &m_config.logging_preferences (), &m_logBook, this)),
   m_callRosterModel {std::make_unique<CallRosterModel> ()},
   m_dialFreqRxWSPR {0},
   m_detector {new Detector {RX_SAMPLE_RATE, double(NTMAX), downSampleFactor}},
@@ -779,7 +782,10 @@ MainWindow::MainWindow(QDir const& temp_directory,
         m_config.udp_server_name (), m_config.udp_server_port (),
         m_config.udp_interface_names (), m_config.udp_TTL (),
         this}},
-  m_psk_Reporter {&m_config, QString {"WSJT-X v" + version() + " " + m_revision}.simplified()},
+  m_psk_Reporter {PSKReporter::Options {
+      m_config.psk_reporter_tcpip (),
+      m_config.data_dir ().absoluteFilePath ("eclipse.txt"),
+      QString {"WSJT-X v" + version() + " " + m_revision}.simplified ()}},
   m_manual {&m_network_manager},
   m_block_udp_status_updates {false}
 {
@@ -1095,6 +1101,20 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (this, &MainWindow::finished, m_logDlg.data (), &LogQSO::close);
 
   // hook up the log book
+  m_config.set_log_rescan_available (true);
+  m_config.set_country_abbreviated_names_provider ([this] (std::optional<bool> includeWae) {
+    if (!m_logBook.countries ()) return QStringList {};
+    bool const useWae = includeWae.value_or (m_config.include_WAE_entities ());
+    return m_logBook.countries ()->abbreviated_names (
+      useWae ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC);
+  });
+  m_config.set_known_dxcc_prefix_resolver ([this] (QString const& token, std::optional<bool> includeWae) {
+    return isKnownDxccPrefix (token, includeWae);
+  });
+  connect (&m_config, &Configuration::rescan_log_requested, &m_logBook, [this] {
+      m_logBook.rescan ();
+      m_config.set_CTY_DAT_version (m_logBook.cty_version ());
+    });
   auto update_history_status = [this] {
     m_config.set_worked_before_status (m_logBook.load_status (), m_logBook.load_errors ());
   };
@@ -1290,7 +1310,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
   connect (ui->download_samples_action, &QAction::triggered, [this] () {
       if (!m_sampleDownloader)
         {
-          m_sampleDownloader.reset (new SampleDownloader {m_settings, &m_config, &m_network_manager, this});
+          m_sampleDownloader.reset (new SampleDownloader {m_settings, [this] { return m_config.save_directory (); },
+                                                          &m_network_manager, this});
         }
       m_sampleDownloader->show ();
     });
@@ -1321,6 +1342,8 @@ MainWindow::MainWindow(QDir const& temp_directory,
            });
   connect (bandActivityDisplay (), &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnCall2);
   connect (rxFrequencyDisplay (), &DisplayText::selectCallsign, this, &MainWindow::doubleClickOnCall);
+  for (auto * display : {bandActivityDisplay (), rxFrequencyDisplay ()})
+    connect (display, &DisplayText::selectStationWithoutTx, this, &MainWindow::selectStationWithoutTx);
   connect (ui->dxCallEntry, &QLineEdit::textEdited, this, [this] {
     cancelAutomaticCQSelection ();
     setBestSPArmed (false);
@@ -1337,31 +1360,72 @@ MainWindow::MainWindow(QDir const& temp_directory,
   auto * edit_rules = new QAction {tr ("Edit Filters, Colors && Alerts…"), ui->menuFilters};
   edit_rules->setObjectName (QStringLiteral ("actionEditDecodeRules"));
   ui->menuFilters->insertAction (first_filter_action, edit_rules);
+  m_activeFiltersAction = new QAction {tr ("Active Filters…"), ui->menuFilters};
+  m_activeFiltersAction->setObjectName (QStringLiteral ("actionActiveFilters"));
+  ui->menuFilters->insertAction (first_filter_action, m_activeFiltersAction);
+  m_hiddenStationsAction = new QAction {tr ("Hidden Stations…"), ui->menuFilters};
+  m_hiddenStationsAction->setObjectName (QStringLiteral ("actionHiddenStations"));
+  ui->menuFilters->insertAction (first_filter_action, m_hiddenStationsAction);
   auto * bypass_filters = new QAction {tr ("Bypass Filters (BP)"), ui->menuFilters};
   bypass_filters->setCheckable (true);
   ui->menuFilters->insertAction (first_filter_action, bypass_filters);
   ui->menuFilters->insertSeparator (first_filter_action);
   connect (bypass_filters, &QAction::toggled, ui->cbBypass, &QCheckBox::setChecked);
   connect (ui->cbBypass, &QCheckBox::toggled, bypass_filters, &QAction::setChecked);
-  connect (edit_rules, &QAction::triggered, this, [this] {
+  connect (edit_rules, &QAction::triggered, this, &MainWindow::openDecodeRulesEditor);
+  connect (m_activeFiltersAction, &QAction::triggered, this, &MainWindow::showFilterStatusPopup);
+  connect (m_hiddenStationsAction, &QAction::triggered, this, [this] {
     if (!m_config.unified_decode_rules_available ())
       {
         m_config.select_decode_rules_page ();
         on_actionSettings_triggered ();
       }
-    else if (m_config.edit_decode_rules (this))
+    else if (m_config.edit_hidden_stations (this))
       {
         cancelBestSPForCQSelection ();
         check_button_color ();
       }
   });
+  for (auto * pane : {bandActivityDisplay (), rxFrequencyDisplay ()})
+    {
+      pane->setHiddenStationQuery ([this] (QString const& call) { return isStationHidden (call); });
+      pane->setHiddenPortableQuery ([this] (QString const& base) { return isStationHiddenPortable (base); });
+      pane->setKnownPrefixResolver ([this] (QString const& token) { return isKnownDxccPrefix (token); });
+      connect (pane, &DisplayText::hideStationRequested, this, &MainWindow::hideStation);
+      connect (pane, &DisplayText::unhideStationRequested, this, &MainWindow::unhideStation);
+      connect (pane, &DisplayText::manageFiltersRequested, this, &MainWindow::openDecodeRulesEditor);
+    }
   connect (&m_config, &Configuration::decode_rules_changed, this, &MainWindow::updateDecodeRuleActions);
   connect (&m_config, &Configuration::decode_highlighting_changed, this, &MainWindow::refreshCallRosterPresentation);
-  connect (ui->cbBypass, &QCheckBox::toggled, this, &MainWindow::refreshCallRosterPresentation);
-  connect (ui->cbCQonly, &QCheckBox::toggled, this, &MainWindow::refreshCallRosterPresentation);
+  connect (ui->cbBypass, &QCheckBox::toggled, this, [this] {
+    refreshHiddenStationPresentation ();
+    refreshCallRosterPresentation ();
+    updateFilterStatusButton ();
+  });
+  connect (ui->cbCQonly, &QCheckBox::toggled, this, [this] {
+    refreshCallRosterPresentation ();
+    updateFilterStatusButton ();
+  });
   for (auto const& effect : decodeRuleActions ())
     connect (effect.second, &QAction::triggered, this, [this, key = QString::fromLatin1 (effect.first), action = effect.second] (bool checked) {
-      if (!m_config.set_decode_rule_menu_switch (key, checked))
+      if (m_config.decode_rule_editor_active ())
+        {
+          action->setChecked (m_config.builtin_decode_rules ().enabled (key));
+          m_config.raise_active_decode_rule_editor ();
+          return;
+        }
+      bool saved {false};
+      if (key == QLatin1String ("HideB4"))
+        saved = m_config.set_worked_filter_mode (QStringLiteral ("HideB4"), QStringLiteral ("IgnoreB4"), checked, false);
+      else if (checked && key == QLatin1String ("IgnoreB4"))
+        saved = m_config.set_worked_filter_mode (QStringLiteral ("HideB4"), QStringLiteral ("IgnoreB4"), false, true);
+      else if (key == QLatin1String ("HideToday"))
+        saved = m_config.set_worked_filter_mode (QStringLiteral ("HideToday"), QStringLiteral ("IgnoreToday"), checked, false);
+      else if (checked && key == QLatin1String ("IgnoreToday"))
+        saved = m_config.set_worked_filter_mode (QStringLiteral ("HideToday"), QStringLiteral ("IgnoreToday"), false, true);
+      else
+        saved = m_config.set_decode_rule_menu_switch (key, checked);
+      if (!saved)
         {
           action->setChecked (m_config.builtin_decode_rules ().enabled (key));
           MessageBox::warning_message (this, tr ("Could not save filter setting"),
@@ -1571,10 +1635,29 @@ MainWindow::MainWindow(QDir const& temp_directory,
                  if (requestBandChange (dial, FrequencyRequestOrigin::User))
                    {
                      setXIT (ui->TxFreqSpinBox->value ());
-                     showStatusWarning (tr ("The radio does not accept %1 MHz")
-                                        .arg (Radio::frequency_MHz_string (refused, 6)));
+                     auto message = tr ("The radio does not accept %1 MHz")
+                       .arg (Radio::frequency_MHz_string (refused, 6));
+                     if (auto const offset = m_config.stations ()->offset (refused))
+                       message += tr (" (%1 MHz with the station offset)")
+                         .arg (Radio::frequency_MHz_string (refused + offset, 6));
+                     showStatusWarning (message);
                    }
                }
+             resendHeldDial ();
+             // The refused request is retried until the operator acts, so a dial step does not wait for it.
+             if (result.refused && m_queuedDialStep && !m_operatingFrequency.snapshot ().pendingRx)
+               {
+                 auto const step = *m_queuedDialStep;
+                 m_queuedDialStep.reset ();
+                 if (nominalFrequencyChangeAllowed (FrequencyRequestOrigin::Automatic))
+                   applyDialStep (step.target, step.intent);
+               }
+             if (!m_config.refused_rx_frequency ()) m_refusalShown = {};
+             // No other dial was requested: the radio stays where it is, which is not where the dial
+             // and the station offset say.
+             else if (result.refused && result.request.path == RigFrequency::Path::Rx
+                      && !m_operatingFrequency.snapshot ().pendingRx)
+               noteUnresolvedRefusal (change.after.rx);
              resumeModeRetune ();
            });
   connect (&m_config, &Configuration::frequency_observation, this,
@@ -1603,7 +1686,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
            });
   connect (&m_config, &Configuration::transceiverReceiveStatus, this,
            [this] (QString const& message) {
-             if (rxFromRadio ()) showStatusWarning (message);
+             showStatusWarning (message);
            });
   connect (&m_config, &Configuration::transceiverKeyDownRefused, this,
            [this] {
@@ -1729,7 +1812,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
                                                                  });
 
   // set up configurations menu
-  connect (m_multi_settings, &MultiSettings::configurationNameChanged, [this] (QString const& name) {
+  connect (m_multi_settings, &MultiSettings::configurationNameChanged, this, [this] (QString const& name) {
       m_callRosterModel->clearAll ();
       if ("Default" != name) {
         config_label.setText (name);
@@ -2264,21 +2347,26 @@ MainWindow::MainWindow(QDir const& temp_directory,
            [this] (QList<IqHuntScheduler::Result> const& list, qint64 period_start) {
              if (m_closing) return;
              if (period_start < m_iqWideBandChangeUtc) return;     // heard on the band left
-             m_iqHuntPanel->addResults (list);
+             QList<IqHuntScheduler::Result> visible_results;
+             visible_results.reserve (list.size ());
              // call labels on the waterfall, as for Wide decode
              for (auto const& x : list)
                {
                  // the job's own setting: the slot may have been changed since it was submitted
                  auto const& what = x.what;
                  double const table_hz = x.table_hz;
-                 if (table_hz <= 0.0 || table_hz != m_iqHuntTable[x.slot]) continue;
+                 bool const valid_slot = table_hz > 0.0 && table_hz == m_iqHuntTable[x.slot];
                  // labels are held for twice the period plus 5 s, but at least as long as an FT8 label
                  // (an FT4 station transmits only every other period)
                  if (x.mode == IqHuntRun::Mode::WSPR)
                    {
+                     if (!x.call.isEmpty () && isStationHidden (x.call)
+                         && !isActiveQsoPartner (x.call) && !ui->cbBypass->isChecked ())
+                       continue;
+                     visible_results.append (x);
                      // a WSPR spot is a transmitter announcing itself, so it is labelled as a CQ; the
                      // key identifies the spot (a double click on it does nothing)
-                     if (x.call.isEmpty ()) continue;
+                     if (!valid_slot || x.call.isEmpty ()) continue;
                      QString const line = QString {"WSPR %1 %2 %3 %4 %5"}.arg (x.utc, x.call, x.grid)
                        .arg (x.power_dbm).arg (x.frequency_hz, 0, 'f', 1);
                      m_iqHuntLines.insert (line, {what, x.frequency_hz, table_hz});
@@ -2291,11 +2379,15 @@ MainWindow::MainWindow(QDir const& temp_directory,
                  QString const line = IqHuntScheduler::decodeLine (x);
                  DecodedText const text {line, name};
                  auto const& fields = text.fields ();
+                 if (hiddenDecodePresentation (text, fields.sender, m_config.my_callsign ()).suppress) continue;
+                 visible_results.append (x);
+                 if (!valid_slot) continue;
                  m_iqHuntLines.insert (line, {what, x.frequency_hz, table_hz});
                  m_iqWaterfall->callUpdate (fields.destination, fields.sender, fields.cq, x.frequency_hz, 0.0,
                                             std::max (15.0, IqHuntRun::periodSeconds (what)), m_config.my_callsign (), line,
                                             CPlotter::signalBandwidth (name, std::max (0, what.submode - 'A'), what.period_s, 6912));
                }
+             if (!visible_results.isEmpty ()) m_iqHuntPanel->addResults (visible_results);
              if (m_iqHuntLines.size () > 2000)
                {
                  m_iqWaterfall->clearCallsWhere ([this] (QString const& l) {return m_iqHuntLines.contains (l);});
@@ -2332,13 +2424,22 @@ MainWindow::MainWindow(QDir const& temp_directory,
                  QString const marker = m_mode == "FT8" ? "~" : m_mode == "JT65" ? "#" : ":";
                  QString const line = QString {"%1%2%3%4 %5  %6"}.arg (d.utc).arg (d.snr, 4)
                    .arg (d.dt, 5, 'f', 1).arg (audio, 5).arg (marker).arg (d.message);
+                 DecodedText const text {line, m_mode};
+                 auto const& fields = text.fields ();
+                 auto const hidden = hiddenDecodePresentation (text, fields.sender, m_config.my_callsign ());
+                 if (hidden.suppress)
+                   {
+                     recordHiddenDecode (text, nominalRxBand (), m_mode,
+                                         hiddenStationReason (hidden.entry), true, hidden.caller);
+                     continue;
+                   }
                  m_iqWideLines.insert (line, rf);
                  m_iqWideMode = m_mode;
                  bandActivityDisplay ()->insertText (QString {"%1   (%2)"}
                                                        .arg (IqDecodeText::wideLine (IqDecodeText::mainTime (d.utc, d.mode), d.snr, d.dt, rel, d.message),
                                                              tr ("Wide decode")));
-                 DecodedText const text {line, m_mode};
-                 auto const& fields = text.fields ();
+                 if (hidden.hidden)
+                   bandActivityDisplay ()->highlight_callsign (fields.sender, Theme::Text::Blocked, true);
                  m_iqWaterfall->callUpdate (fields.destination, fields.sender, fields.cq, rf, 0.0,
                                             m_TRperiod, m_config.my_callsign (), line,
                                             m_wideGraph->signalBandwidth ());
@@ -2479,10 +2580,6 @@ MainWindow::MainWindow(QDir const& temp_directory,
   {
     PerformanceTrace::Phase tx_log_load {m_startup_trace_run, "tx_log.load"};
     read_txLog();
-  }
-  {
-    PerformanceTrace::Phase ignore_list_load {m_startup_trace_run, "ignore_list.load"};
-    read_ignoreList();
   }
   {
     PerformanceTrace::Phase allcall_load {m_startup_trace_run, "allcall.load"};
@@ -2676,7 +2773,7 @@ MainWindow::~MainWindow()
     PerformanceTrace::Phase wav_load_wait {"wav_load.shutdown_wait"};
     m_wav_load_coordinator.waitForFinished ();
   }
-  if(m_sunNoiseDialog) m_sunNoiseDialog.reset ();
+  if(m_decodeMarginDialog) m_decodeMarginDialog.reset ();
   if(m_QSYMessageCreatorWidget) m_QSYMessageCreatorWidget.reset ();
   if(m_QSYMessageWidget) m_QSYMessageWidget.reset ();
   if(m_qsymonitorWidget) m_qsymonitorWidget.reset ();
@@ -3028,6 +3125,7 @@ void MainWindow::set_application_font (QFont const& font)
       ui->label->setMinimumWidth (2.8*pointSize + 8);
       ui->label->setAlignment(Qt::AlignCenter);
       ui->outAttenuation->setMinimumWidth (2.8*pointSize + 8);
+      updateCentralMinimumWidth ();
   }
 }
 
@@ -3218,14 +3316,102 @@ void MainWindow::updateFrequencyToleranceRowAlignment()
   auto const leftMargin = m_frequencyToleranceLabel->isHidden ()
     ? m_txFrequencyLabel->sizeHint ().width () + 4 : 0;
   m_frequencyToleranceRow->setContentsMargins (leftMargin, 0, 0, 0);
+  updateCentralMinimumWidth ();
+}
 
-  // Reserve the aligned second column only in modes that use it. The
-  // stacked control pages' combined size hint includes hidden modes.
+void MainWindow::updateCentralMinimumWidth()
+{
+  if (!m_dockWorkspace) return;
   auto * central = m_dockWorkspace->manager ()->centralWidget ();
-  bool const secondColumn = !m_submodeLabel->isHidden () || !m_frequencyToleranceLabel->isHidden ()
-    || !m_maxDriftLabel->isHidden ();
-  int const extra = secondColumn ? m_submodeLabel->minimumWidth () + 4 + ui->sbSubmode->minimumWidth () : 0;
-  central->dockAreaWidget ()->setMinimumWidth (central->minimumWidth () + extra);
+  auto * area = central ? central->dockAreaWidget () : nullptr;
+  if (!area) return;
+
+  int width = central->minimumWidth ();
+  if (!ui->lower_panel_widget->isHidden ())
+    {
+      auto const gridSpacing = ui->gridLayout_5->horizontalSpacing () >= 0
+        ? ui->gridLayout_5->horizontalSpacing () : ui->gridLayout_5->spacing ();
+      int const bandWidth = ui->band_controls_widget->isHidden ()
+        ? 0 : ui->band_controls_widget->minimumSizeHint ().width ();
+      int const meterWidth = ui->verticalLayout_11->minimumSize ().width ();
+      int const modeButtonsWidth = ui->modeButtonsWidget->isHidden ()
+        ? 0 : ui->modeButtonsWidget->minimumSizeHint ().width ();
+      int const leftWidth = qMax (bandWidth,
+                                  meterWidth + (modeButtonsWidth > 0 ? gridSpacing + modeButtonsWidth : 0));
+
+      int dxWidth = 0;
+      for (auto * widget : {static_cast<QWidget *> (ui->labDialFreq),
+                            static_cast<QWidget *> (ui->DX_controls_widget),
+                            static_cast<QWidget *> (ui->labUTC)})
+        if (!widget->isHidden ()) dxWidth = qMax (dxWidth, widget->minimumSizeHint ().width ());
+
+      int stackWidth = 0;
+      if (!ui->controls_stack_widget->isHidden ())
+        if (auto * page = ui->controls_stack_widget->currentWidget ())
+          {
+            auto invalidateLayout = [] (auto&& self, QLayout * layout) -> void {
+              if (!layout) return;
+              for (int i = 0; i < layout->count (); ++i)
+                {
+                  auto * item = layout->itemAt (i);
+                  if (auto * childLayout = item->layout ())
+                    self (self, childLayout);
+                  else if (auto * childWidget = item->widget ())
+                    {
+                      self (self, childWidget->layout ());
+                      childWidget->updateGeometry ();
+                    }
+                }
+              layout->invalidate ();
+            };
+            // The Tx-even / Hold-Tx row wraps vertically when narrow, so measure
+            // the QSO controls page at its wrapped minimum to keep the floor stable.
+            bool const wrapCheckboxes = page == ui->controls_stack_widget->widget (0)
+              && m_modeCheckboxRow && m_modeCheckboxRow->direction () == QBoxLayout::LeftToRight
+              && !ui->txFirstCheckBox->isHidden () && !ui->cbHoldTxFreq->isHidden ();
+            if (wrapCheckboxes) m_modeCheckboxRow->setDirection (QBoxLayout::TopToBottom);
+            invalidateLayout (invalidateLayout, page->layout ());
+            page->updateGeometry ();
+            stackWidth = page->minimumSizeHint ().width ();
+            if (wrapCheckboxes)
+              {
+                m_modeCheckboxRow->setDirection (QBoxLayout::LeftToRight);
+                invalidateLayout (invalidateLayout, page->layout ());
+                page->updateGeometry ();
+              }
+          }
+
+      int driveWidth = 0;
+      for (auto * widget : {static_cast<QWidget *> (ui->label),
+                            static_cast<QWidget *> (ui->outAttenuation)})
+        if (!widget->isHidden ()) driveWidth = qMax (driveWidth, widget->minimumSizeHint ().width ());
+
+      int lowerRowWidth = 0;
+      for (int columnWidth : {leftWidth, dxWidth, stackWidth, driveWidth})
+        if (columnWidth > 0)
+          lowerRowWidth += (lowerRowWidth > 0 ? gridSpacing : 0) + columnWidth;
+
+      auto const gridMargins = ui->gridLayout_5->contentsMargins ();
+      lowerRowWidth += gridMargins.left () + gridMargins.right ();
+      ui->horizontalLayout_2->invalidate ();
+      int panelWidth = qMax (lowerRowWidth, ui->horizontalLayout_2->minimumSize ().width ());
+
+      auto const lowerMargins = ui->lower_panel_widget->layout ()
+        ? ui->lower_panel_widget->layout ()->contentsMargins () : QMargins {};
+      panelWidth += lowerMargins.left () + lowerMargins.right ();
+
+      auto const centralMargins = ui->centralWidget->layout ()
+        ? ui->centralWidget->layout ()->contentsMargins () : QMargins {};
+      int extraWidth = centralMargins.left () + centralMargins.right ();
+      for (QWidget * widget = ui->centralWidget; widget;
+           widget = widget == area ? nullptr : widget->parentWidget ())
+        {
+          auto const margins = widget->contentsMargins ();
+          extraWidth += margins.left () + margins.right ();
+        }
+      width = qMax (width, panelWidth + extraWidth);
+    }
+  if (area->minimumWidth () != width) area->setMinimumWidth (width);
 }
 
 void MainWindow::setDecodedTextFont (QFont const& font)
@@ -3875,20 +4061,35 @@ void MainWindow::fastSink(qint64 frames)
 
     auto const filterResult = MessageFilterLogic::evaluateMSK144 (decodedtext, msk144FilterContext (), &m_logBook);
     if (filterResult.filtered) filtered = true;
+    auto const classification = classifyDecode (decodedtext, operating.mode, operating.band, m_logBook, &m_config.lotw_users ());
+    auto const hidden = hiddenDecodePresentation (decodedtext, classification.sender, operating.receiveCall ());
+    bool const effectiveHidden = hidden.hidden;
+    bool const hiddenForAlerts = hidden.muteAlerts;
+    bool const hideStationRow = hidden.suppress;
+    auto const exclusions = selectionExclusions (classification, QDateTime::currentDateTimeUtc ().date ());
+    m_muted = DecodeOutputPlan::shouldMuteAlerts (
+      exclusions, pounce || m_auto, ui->cbBypass->isChecked (), hiddenForAlerts);
     if (filterResult.shouldReturn) {
+      if (hideStationRow)
+        {
+          recordHiddenDecode (decodedtext, operating.band, operating.mode,
+                              hiddenStationReason (hidden.entry), true, hidden.caller, operating.diskData);
+        }
+      else
+        {
+          recordHiddenDecode (decodedtext, operating.band, operating.mode,
+                              plainFilterReason (filterResult.ruleKey, operating.band),
+                              false, hidden.caller, operating.diskData);
+        }
       playDecodeAlertSound (false, false, decodeRuleAlert (ruleEffects, decodedtext, operating, ruleContext ? &*ruleContext : nullptr));
       return;
     }
 
     auto const& sender = decodedtext.fields().sender;
-    if (!msk144AdditionalFilterRule (sender, ui->cbBypass->isChecked (), ui->actionHideIgnored->isChecked (),
-                                     ui->actionHideToday->isChecked (), m_config.twoDays ()).isEmpty ())
-      filtered = true;
-    auto const classification = classifyDecode (decodedtext, operating.mode, operating.band, m_logBook, &m_config.lotw_users ());
-    auto const exclusions = selectionExclusions (classification, QDateTime::currentDateTimeUtc ().date ());
+    auto const mskExtraRule = msk144AdditionalFilterRule (sender, ui->cbBypass->isChecked (),
+                                                          ui->actionHideToday->isChecked (), m_config.twoDays ());
+    if (!mskExtraRule.isEmpty ()) filtered = true;
     if (filterResult.resetPoints && !exclusions.excluded ()) m_autoRespondScores.reset ();
-    m_muted = DecodeOutputPlan::shouldMuteAlerts (
-      exclusions, pounce || m_auto, ui->cbBypass->isChecked (), ignoredCall (classification.sender));
 
     auto const waitReaction = processWaitReplyCall(
       decodedtext, DecodedMessageReaction::WaitDecodeSource::Msk144FastDecoder);
@@ -3896,7 +4097,7 @@ void MainWindow::fastSink(qint64 frames)
 
     updateRespondTarget(decodedtext, pounce, m_dateTimeSeqStart, m_diskData, filtered || exclusions.excluded ());
     // show distance and bearing for MSK144
-    bool const display_rx_signoff = m_mode == "MSK144" && decodedtext.fields ().exchange == "73"
+    bool const display_rx_signoff = !hideStationRow && m_mode == "MSK144" && decodedtext.fields ().exchange == "73"
       && Radio::base_callsign (decodedtext.fields ().destination) == m_baseCall
       && decodedtext.fields ().sender == m_hisCall;
     if (evidence) evidence->routing.rx_frequency = display_rx_signoff;
@@ -3941,27 +4142,50 @@ void MainWindow::fastSink(qint64 frames)
         displayed_left = bandActivityDisplay ()->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
           m_logBook, m_currentBandPeriod, m_config.ppfx (),
           cqOnlyActive (),
-          haveFSpread, fSpread, bDisplayPoints, m_points, distance, m_muted, &classification, !hiddenByRule, customRowColors, true, beforeRow);
-        if (!hiddenByRule) ui->lh_decodes_widget->restoreHorizontalScroll ();
+          haveFSpread, fSpread, bDisplayPoints, m_points, distance, m_muted, &classification, !hiddenByRule && !hideStationRow, customRowColors, !hiddenForAlerts, beforeRow, hiddenForAlerts);
+        if (!hiddenByRule && !hideStationRow) ui->lh_decodes_widget->restoreHorizontalScroll ();
 
         if (display_rx_signoff) {
             auto const displayed_right = rxFrequencyDisplay ()->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
-              m_logBook, nominalRxBand (), m_config.ppfx (), false, false, 0.0, false, -99, "", m_muted, &classification, true, customRowColors);
+              m_logBook, nominalRxBand (), m_config.ppfx (), false, false, 0.0, false, -99, "", m_muted, &classification, true, customRowColors, !hiddenForAlerts, {}, hiddenForAlerts);
             if (displayed_right) applyHighlighting(decodedtext, rxFrequencyDisplay (), false, play_Wanted, play_DXcall, &operating,
                                                    ruleHighlightingEnabled () ? sharedRuleContext () : nullptr);
             if (displayed_right && (ruleEffects.sender_background.isValid () || ruleEffects.sender_foreground.isValid ()))
               highlight_rule_sender (*rxFrequencyDisplay (), *sharedRuleContext (),
                                      ruleEffects.sender_background, ruleEffects.sender_foreground);
+            if (displayed_right && effectiveHidden)
+              rxFrequencyDisplay ()->highlight_callsign (classification.sender, Theme::Text::Blocked, true);
         }
     }
 
 
-    if (!displayed_left && keepCallerVisible (m_config.builtin_decode_rules (), decodedtext, operating.receiveCall (),
-        operating.specOp, operating.diskData, ui->cbBypass->isChecked (), filterResult.ruleKey))
+    if (!displayed_left && !hideStationRow && (hidden.revealCaller
+        || keepCallerVisible (m_config.builtin_decode_rules (), decodedtext, operating.receiveCall (),
+          operating.specOp, operating.diskData, ui->cbBypass->isChecked (), filterResult.ruleKey)))
       displayed_left = bandActivityDisplay ()->displayDecodedText (decodedtext, operating.myCall, operating.mode,
         m_config.DXCC (), m_logBook, operating.band, m_config.ppfx (), false, false, 0.0, false, m_points,
         calculateDistanceAndBearing (decodedtext), m_muted, &classification, true,
-        {ruleEffects.row_background, ruleEffects.row_foreground}, false, beforeRow);
+        {ruleEffects.row_background, ruleEffects.row_foreground}, false, beforeRow, hiddenForAlerts);
+
+    if (!displayed_left)
+      {
+        if (hideStationRow)
+          {
+            recordHiddenDecode (decodedtext, operating.band, operating.mode,
+                                hiddenStationReason (hidden.entry), true, hidden.caller, operating.diskData);
+          }
+        else if (hiddenByRule)
+          recordHiddenDecode (decodedtext, operating.band, operating.mode,
+                              ruleEffects.hide_rule_name.isEmpty () ? tr ("Custom decode rule")
+                                : tr ("Custom rule: %1").arg (ruleEffects.hide_rule_name),
+                              false, false, operating.diskData);
+        else if (filtered && !m_config.filters_for_Wait_and_Pounce_only ())
+          recordHiddenDecode (decodedtext, operating.band, operating.mode,
+                              plainFilterReason (!mskExtraRule.isEmpty () ? mskExtraRule : filterResult.ruleKey, operating.band),
+                              false, false, operating.diskData);
+        else if (cqOnlyActive ())
+          recordHiddenDecode (decodedtext, operating.band, operating.mode, tr ("CQ only"), false, false, operating.diskData);
+      }
 
     auto * const decodePane = displayed_left ? bandActivityDisplay () : nullptr;
     bool const whitelist_wanted = m_config.alert_Enabled ()
@@ -3987,12 +4211,16 @@ void MainWindow::fastSink(qint64 frames)
     if (!pounce && (m_config.highlight_DXcall () or m_config.alert_Enabled())
         && !m_hisCall.isEmpty() && decodedtext.fields().sender == m_hisCall) {
       if (m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
-      if (decodePane && m_config.highlight_DXcall()) {
+      if (decodePane && m_config.highlight_DXcall() && !effectiveHidden) {
         // repeated highlighting to override JTAlert
-        bandActivityDisplay ()->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);
-        QTimer::singleShot (500, this, [=] {bandActivityDisplay ()->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
-        QTimer::singleShot (1000, this, [=] {bandActivityDisplay ()->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
-        QTimer::singleShot (2500, this, [=] {bandActivityDisplay ()->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);});
+        auto const highlightDxCall = [this, call = m_hisCall] {
+          if (m_hisCall == call && (!isStationHidden (call) || isActiveQsoPartner (call)))
+            bandActivityDisplay ()->highlight_callsign (call, Theme::Text::DxCall, true);
+        };
+        highlightDxCall ();
+        QTimer::singleShot (500, this, highlightDxCall);
+        QTimer::singleShot (1000, this, highlightDxCall);
+        QTimer::singleShot (2500, this, highlightDxCall);
       }
     }
     if (!pounce && (m_config.highlight_DXgrid () or m_config.alert_Enabled())
@@ -4003,6 +4231,8 @@ void MainWindow::fastSink(qint64 frames)
     if (decodePane && (ruleEffects.sender_background.isValid () || ruleEffects.sender_foreground.isValid ()))
       highlight_rule_sender (*decodePane, *sharedRuleContext (),
                              ruleEffects.sender_background, ruleEffects.sender_foreground);
+    if (decodePane && effectiveHidden)
+      decodePane->highlight_callsign (classification.sender, Theme::Text::Blocked, true);
     playDecodeAlertSound (play_Wanted, play_DXcall, decodeRuleAlert (ruleEffects, decodedtext, operating, ruleContext ? &*ruleContext : nullptr));
     play_Wanted = play_DXcall = false;
 
@@ -4015,7 +4245,7 @@ void MainWindow::fastSink(qint64 frames)
     bool stdMsg = decodedtext.report(m_baseCall,
                   Radio::base_callsign(ui->dxCallEntry->text()),m_rptRcvd);
     if (stdMsg) pskPost (decodedtext);
-    if(ui->actionEnable_QSY_Popups->isChecked() || m_qsymonitorWidget) showQSYMessage(message);
+    if (!effectiveHidden && (ui->actionEnable_QSY_Popups->isChecked() || m_qsymonitorWidget)) showQSYMessage(message);
   }
 
   float fracTR=float(k)/(12000.0*m_TRperiod);
@@ -4068,9 +4298,13 @@ void MainWindow::fastSink(qint64 frames)
 void MainWindow::showQSYMessage(QString message)
 {
   QString the_line = message;
+  if (!QSYMessageParser::mightContainMessage (the_line.mid (22))) return;
+  DecodedText const decoded {message};
+  auto const sender = decoded.fields ().sender;
+  if (!sender.isEmpty () && isStationHidden (sender) && !isActiveQsoPartner (sender)) return;
   QString qCall = QString(Radio::base_callsign(m_config.my_callsign ()));
   QString qDXCall = QString(Radio::base_callsign(ui->dxCallEntry->text()));
-  if(QSYMessageParser::mightContainMessage(the_line.mid(22))) {
+  if (true) {
     if(!(the_line.contains("OKQSY") || the_line.contains("NOQSY"))) {
       QStringList bhList = the_line.split(" ",SkipEmptyParts);
       QSYMessageParser::LineResult const qsy = QSYMessageParser::decodeLine (the_line, m_config.region ());
@@ -4079,7 +4313,7 @@ void MainWindow::showQSYMessage(QString message)
         QString const finalMatch = qsy.payload;
         if(the_call == qCall && ui->actionEnable_QSY_Popups->isChecked()) {
           if(m_QSYMessageWidget) m_QSYMessageWidget->write_settings();
-          m_QSYMessageWidget.reset (new QSYMessage(finalMatch, qCall, m_settings, &m_config));
+          m_QSYMessageWidget.reset (new QSYMessage(finalMatch, qCall, m_settings, m_config.region ()));
 
           connect (this, &MainWindow::finished, m_QSYMessageWidget.data (), &QSYMessage::close);
           connect (m_QSYMessageWidget.data (), &QSYMessage::sendReply, this, &MainWindow::reply_tx5,static_cast<Qt::ConnectionType>(Qt::UniqueConnection));
@@ -4102,7 +4336,7 @@ void MainWindow::showQSYMessage(QString message)
       on_stopTxButton_clicked();
       QString qNewMessage = QString("$ ") + qDXCall + yesOrNo;
       if(m_QSYMessageWidget) m_QSYMessageWidget->write_settings();
-      m_QSYMessageWidget.reset (new QSYMessage(qNewMessage, qDXCall, m_settings, &m_config));
+      m_QSYMessageWidget.reset (new QSYMessage(qNewMessage, qDXCall, m_settings, m_config.region ()));
 
       connect (this, &MainWindow::finished, m_QSYMessageWidget.data (), &QSYMessage::close);
       m_QSYMessageWidget->show();
@@ -4131,10 +4365,12 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
   auto const previous_hamlib_rx = m_config.hamlib_audio_rx ();
   auto const previous_hamlib_tx = m_config.hamlib_audio_tx ();
   // The radio's frequency for this dial depends on the station (transverter) offset.
-  auto const dial_before_settings = m_operatingFrequency.rx ();
-  auto const station_offset_before = dial_before_settings
-    ? m_config.stations ()->offset (dial_before_settings) : 0;
+  // The dial can still follow the radio while Settings is open.
+  StationList const stations_before {m_config.bands (), m_config.stations ()->station_list ()};
   if (QDialog::Accepted == m_config.exec ()) {
+    // Before anything below can open a message box, during which a transmission could start.
+    if (stationOffsetChanged (stations_before))
+      m_config.hold_tx_for_station_offset ();
     resetReceiveContext ("settings changed");
     updateJttySentExchange ();  // the contest exchange may have changed
     applyFootswitchSettings ();
@@ -4306,7 +4542,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
     ui->labDXped->setVisible(SpecOp::NONE != m_specOp);
     set_mode(m_mode, ModeEntry::RetunePolicy::Preserve);
     // Preserve keeps the dial, so nothing above sent it again.
-    reapplyDialAfterStationOffsetChange (dial_before_settings, station_offset_before);
+    reapplyDialAfterStationOffsetChange (stations_before);
 
     // ensure a balanced layout
     qreal pointSize = m_config.text_font().pointSizeF();
@@ -4876,7 +5112,7 @@ void MainWindow::keyPressEvent (QKeyEvent * e)
       break;
     case Qt::Key_I:
       if(e->modifiers() & Qt::ControlModifier) {
-        addCallsignToignoreList();
+        hideStation (m_hisCall, false);
         return;
       }
       break;
@@ -5008,6 +5244,7 @@ void MainWindow::displayDialFrequency ()
 
   Theme::setState (ui->labDialFreq, valid ? State::Readout : State::OutOfBand);
   ui->labDialFreq->setText (Radio::pretty_frequency_MHz_string (dial_frequency));
+  updateCentralMinimumWidth ();
 }
 
 void MainWindow::cancelWaitRetry(bool reply)
@@ -5029,11 +5266,18 @@ void MainWindow::invalidateWaitRetries()
   cancelWaitRetry(false);
 }
 
+bool MainWindow::isWaitStation (QString const& call) const
+{
+  // DX Call can gain a prefix or suffix during a QSO, so a timer started for the base call stays.
+  return call == m_hisCall
+    || DecodedMessageReaction::isSelectedStation (call, m_hisCall, m_mode, m_specOp);
+}
+
 void MainWindow::startWaitRetry(bool reply, int milliseconds, QDateTime const& receivedPeriod,
                                 bool acknowledge, WaitCallTimeoutOwner owner)
 {
   cancelWaitRetry(reply);
-  WaitRetryContext context {Radio::base_callsign(m_hisCall), m_mode, nominalRxBand (),
+  WaitRetryContext context {m_hisCall, m_mode, nominalRxBand (),
                             m_TRperiod, receivedPeriod, ++m_waitRetryGeneration, acknowledge};
   auto& timer = reply ? stopWRTimer : stopWCTimer;
   timer.disconnect(this);
@@ -5068,8 +5312,9 @@ void MainWindow::acknowledgeWaitReply(DecodedText const& message, QDateTime cons
   if (m_mode == "MSK144" && ui->actionFull_Duplex_Mode->isChecked() && m_txing) return;
   if (message.isTX() || m_tune) return;
   bool const directed = message.isStandardMessage() && fields.sender != "..." && fields.destination != "..."
-    && Radio::base_callsign(fields.sender) == Radio::base_callsign(m_hisCall)
-    && Radio::base_callsign(fields.destination) == m_baseCall;
+    && DecodedMessageReaction::isSelectedStation(fields.sender, m_hisCall, m_mode, m_specOp,
+                                                 !fields.acknowledgedRecipient.isEmpty())
+    && DecodedMessageReaction::isSelectedStation(fields.destination, m_config.my_callsign (), m_mode, m_specOp);
   if (!directed && !sequencedReply) return;
   if (directed && m_mode == "MSK144" && ui->DX_Call_Button->isChecked()) {
     disarmWaitAndCall ();
@@ -5078,7 +5323,7 @@ void MainWindow::acknowledgeWaitReply(DecodedText const& message, QDateTime cons
     if (!attempt || !attempt->acknowledgeReply || !receivedPeriod.isValid()
         || receivedPeriod < attempt->receivedPeriod
         || ((reply || m_mode != "MSK144") && receivedPeriod == attempt->receivedPeriod)) return;
-    if (attempt->call != Radio::base_callsign(m_hisCall) || attempt->mode != m_mode
+    if (!isWaitStation (attempt->call) || attempt->mode != m_mode
         || attempt->band != nominalRxBand () || attempt->period != m_TRperiod) return;
     bool const waitCall = !reply && m_waitCallTimeoutOwner == WaitCallTimeoutOwner::WaitAndCall;
     if (waitCall) disarmWaitAndCall ();
@@ -5093,7 +5338,7 @@ void MainWindow::stopWRTimeout()
 {
   auto const attempt = m_waitReplyAttempt;
   cancelWaitRetry(true);
-  if (!attempt || attempt->call != Radio::base_callsign(m_hisCall) || attempt->mode != m_mode
+  if (!attempt || !isWaitStation (attempt->call) || attempt->mode != m_mode
       || attempt->band != nominalRxBand () || attempt->period != m_TRperiod) return;
   auto_tx_mode(false);
 }
@@ -5103,7 +5348,7 @@ void MainWindow::stopWCTimeout()
   auto const attempt = m_waitCallAttempt;
   auto const owner = m_waitCallTimeoutOwner;
   cancelWaitRetry(false);
-  if (!attempt || attempt->call != Radio::base_callsign(m_hisCall) || attempt->mode != m_mode
+  if (!attempt || !isWaitStation (attempt->call) || attempt->mode != m_mode
       || attempt->band != nominalRxBand () || attempt->period != m_TRperiod) return;
   if (owner == WaitCallTimeoutOwner::None) return;
   if (owner == WaitCallTimeoutOwner::WaitAndCall && ui->DX_Call_Button->isChecked())
@@ -5121,6 +5366,7 @@ void MainWindow::statusChanged()
     m_q65PileupCopiedCallers.clear();
   }
   if (m_specOp==SpecOp::Q65_PILEUP && m_mode != "Q65") on_actionQ65_triggered();
+  if (m_specOp != prior_spec_op) updateFilterStatusButton ();
   MainWindowHelp::updateModeHelp (*ui, m_mode, m_specOp, m_config.superFox ());
   QTimer::singleShot (50, this, &MainWindow::refreshWaitFeatureControls);
   statusUpdate ();
@@ -5430,6 +5676,17 @@ void MainWindow::createStatusBar()                           //createStatusBar
   connect (&m_config, &Configuration::tx_inhibit_status_changed,
            this, &MainWindow::handleTxInhibitStatus);
 
+  m_filterStatusButton = new QToolButton {this};
+  m_filterStatusButton->setObjectName (QStringLiteral ("filterStatusButton"));
+  m_filterStatusButton->setAccessibleName (tr ("Filter status"));
+  m_filterStatusButton->setToolTip (tr ("Show active filters and recently hidden decodes"));
+  m_filterStatusButton->setFocusPolicy (Qt::TabFocus);
+  m_filterStatusButton->setAutoRaise (false);
+  m_filterStatusButton->setMinimumHeight (18);
+  m_filterStatusButton->hide ();
+  statusBar ()->addWidget (m_filterStatusButton);
+  connect (m_filterStatusButton, &QToolButton::clicked, this, &MainWindow::showFilterStatusPopup);
+
   config_label.setAlignment (Qt::AlignHCenter);
   config_label.setMinimumSize (QSize {80, 18});
   config_label.setFrameStyle (QFrame::Panel | QFrame::Sunken);
@@ -5613,6 +5870,20 @@ void MainWindow::startPendingRigTune ()
   rigTuneTimer.start (6000);
 }
 
+void MainWindow::noteUnresolvedRefusal (Frequency dial)
+{
+  auto const refused = m_config.refused_rx_frequency ();
+  auto message = tr ("Tx is held: the radio does not accept %1 MHz").arg (Radio::frequency_MHz_string (refused, 6));
+  if (refused != dial) message += tr (" (%1 MHz on the dial)").arg (Radio::frequency_MHz_string (dial, 6));
+  auto const shown = std::make_pair (m_config.frequency_generation (), dial + m_config.stations ()->offset (dial));
+  if (shown == m_refusalShown) return;
+  m_refusalShown = shown;
+  // What was armed must not start by itself when the radio accepts the frequency later.
+  requestTxStop (TxEvidence::TxStopReason::Error);
+  updateRadioModeStatus ();
+  showStatusWarning (message);
+}
+
 void MainWindow::updateRadioModeStatus ()
 {
   bool const unavailable = m_config.rig_unavailable ();
@@ -5633,6 +5904,20 @@ void MainWindow::updateRadioModeStatus ()
         {
           tx_status_label.setText (tr ("Radio not restored yet; Tx is held"));
           details = tr ("Transmission is held until the radio is connected and the antennas, the dial and the mode have been sent to it.");
+        }
+      else if (auto const refused = m_config.refused_rx_frequency ())
+        {
+          tx_status_label.setText (tr ("Radio refused %1 MHz; Tx is held")
+                                   .arg (Radio::frequency_MHz_string (refused, 6)));
+          details = tr ("The radio is not on the frequency that the dial and the station offset call for. "
+                        "Correct the station offset in Settings | Frequencies or choose another band; "
+                        "transmission is held until the radio accepts the frequency.");
+        }
+      else if (m_config.station_offset_hold () && !m_config.radio_mode_yielded ())
+        {
+          tx_status_label.setText (tr ("Waiting for the new station offset; Tx is held"));
+          details = tr ("The radio is not yet on the frequency that the dial and the new station offset call for. "
+                        "Monitor, Tune and Enable Tx send it; transmission is held until the radio accepts it.");
         }
       else if (m_config.tx_antenna_hold ())
         {
@@ -6563,6 +6848,8 @@ void MainWindow::closeEvent(QCloseEvent * e)
     }
   PerformanceTrace::Phase close {"window.close"};
   resetReceiveContext ("application closing");
+  if (m_hamlibTxActive || m_keyedPreparation)
+    QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::abortTransmit, Qt::QueuedConnection);
   releaseNetworkPreparation (std::exchange (m_keyedPreparation, 0));
   m_closing = true;
   m_valid = false;              // suppresses subprocess errors
@@ -6618,8 +6905,7 @@ void MainWindow::closeEvent(QCloseEvent * e)
     PerformanceTrace::Phase settings_write {"mainwindow.settings_write"};
     writeSettings ();
   }
-  m_astroWidget.reset ();
-  if(m_sunNoiseDialog) m_sunNoiseDialog.reset ();
+  if(m_decodeMarginDialog) m_decodeMarginDialog.reset ();
   if(m_QSYMessageCreatorWidget) {
     QCloseEvent closeEvent;
     QApplication::sendEvent(m_QSYMessageCreatorWidget.data(), &closeEvent);
@@ -6724,6 +7010,10 @@ void MainWindow::on_actionReset_Window_Layout_triggered ()
       profile.primary == PrimarySpectrum::Fast ? m_fastGraphDock : m_wideGraphDock};
     if (profile.echoSupplement) openGraphs.append (m_echoGraphDock);
     m_dockWorkspace->resetLayout (openGraphs);
+    m_astroCompactSize = {};
+    m_astroExpandedSize = {};
+    m_astroFittedForTracking = false;
+    fitFloatingAstro ();
   }
   updateCompanionActivity ();
 }
@@ -6815,6 +7105,7 @@ void MainWindow::change_layout (std::size_t n)
       break;
     }
   cancelBestSPForCQSelection ();
+  updateCentralMinimumWidth ();
 }
 
 void MainWindow::cycleRespondMode()
@@ -6978,29 +7269,102 @@ void MainWindow::resetAstroRigCorrection ()
   displayDialFrequency ();
 }
 
-void MainWindow::on_actionAstronomical_data_toggled (bool checked)
+void MainWindow::prepareAstro ()
 {
-  if (checked)
+  if (!m_astroWidget)
     {
-      if (!m_astroWidget)
+      auto * scroll = new QScrollArea {m_astroDock->widget ()};
+      scroll->setBackgroundRole (QPalette::Window);
+      scroll->setFocusPolicy (Qt::NoFocus);
+      scroll->setFrameShape (QFrame::NoFrame);
+      scroll->setAlignment (Qt::AlignHCenter | Qt::AlignTop);
+      m_astroWidget.reset (new Astro {m_settings, m_astroController, scroll->viewport ()});
+      m_astroWidget->setKeepAboveMainWindow (DockWorkspace::floatingKeepAboveMainWindow (m_astroDock));
+      m_astroWidget->setKeepAboveMainWindowVisible (m_astroDock->isInFloatingContainer ());
+      scroll->setWidget (m_astroWidget.data ());
+      m_astroDock->widget ()->layout ()->addWidget (scroll);
+      connect (m_astroWidget.data (), &Astro::skedFreq, this, &MainWindow::skedFreq);
+      connect (m_astroWidget.data (), &Astro::keepAboveMainWindowToggled, this, [this] (bool keepAbove) {
+        m_settings->setValue ("Astro/KeepAboveMainWindow", keepAbove);
+        m_dockWorkspace->setFloatingKeepAboveMainWindow (m_astroDock, keepAbove);
+      });
+      connect (&m_astroController, &AstroController::tracking_update, this, &MainWindow::fitFloatingAstro);
+      connect (m_astroDock, &ads::CDockWidget::visibilityChanged, this, &MainWindow::scheduleFitFloatingAstro);
+      connect (m_astroDock, &ads::CDockWidget::topLevelChanged, this, &MainWindow::scheduleFitFloatingAstro);
+    }
+  if (m_operatingFrequency.rx ())
+    m_astroController.nominal_frequency (m_operatingFrequency.rx (), m_operatingFrequency.tx (),
+                                         QApplication::keyboardModifiers ().testFlag (Qt::ControlModifier));
+}
+
+void MainWindow::scheduleFitFloatingAstro ()
+{
+  if (!m_astroWidget) return;
+  m_astroWidget->setKeepAboveMainWindowVisible (m_astroDock->isInFloatingContainer ());
+  auto * floating = m_astroDock->floatingDockContainer ();
+  if (!floating || floating->dockWidgets ().size () != 1)
+    {
+      m_astroCompactSize = {};
+      m_astroExpandedSize = {};
+      m_astroFittedForTracking = false;
+      return;
+    }
+  if (m_astroFitPending) return;
+  m_astroFitPending = true;
+  // Non-opaque drag-out creates the floating container inside
+  // CFloatingDragPreview::finishDragging(), pumps events, and then resizes the
+  // container back to the preview's docked size before deleting the preview.
+  for (auto * widget : QApplication::topLevelWidgets ())
+    {
+      if (qobject_cast<ads::CFloatingDragPreview *> (widget))
         {
-          m_astroWidget.reset (new Astro {m_settings, m_astroController});
-          m_astroWidget->setAttribute (Qt::WA_QuitOnClose, false);
-          connect (m_astroWidget.data (), &Astro::closed, this,
-                   [this] { ui->actionAstronomical_data->setChecked (false); });
-          connect (m_astroWidget.data (), &Astro::skedFreq, this, &MainWindow::skedFreq);
+          connect (widget, &QObject::destroyed, this, [this] {
+            m_astroFitPending = false;
+            fitFloatingAstro ();
+          }, Qt::QueuedConnection);
+          return;
         }
-      m_astroController.nominal_frequency (m_operatingFrequency.rx (), m_operatingFrequency.tx (),
-                                           QApplication::keyboardModifiers ().testFlag (Qt::ControlModifier));
-      m_astroWidget->showNormal ();
-      m_astroWidget->raise ();
-      m_astroWidget->activateWindow ();
     }
-  else
+  QTimer::singleShot (0, this, [this] {
+    m_astroFitPending = false;
+    fitFloatingAstro ();
+  });
+}
+
+void MainWindow::fitFloatingAstro ()
+{
+  if (!m_astroWidget) return;
+  m_astroWidget->setKeepAboveMainWindowVisible (m_astroDock->isInFloatingContainer ());
+  auto * floating = m_astroDock->floatingDockContainer ();
+  if (!floating || floating->dockWidgets ().size () != 1)
     {
-      if (m_astroWidget) m_astroWidget->hide ();
-      m_astroController.write_settings ();
+      m_astroCompactSize = {};
+      m_astroExpandedSize = {};
+      m_astroFittedForTracking = false;
+      return;
     }
+  if (!floating->isVisible () || floating->isMaximized () || floating->isFullScreen ()
+      || floating->isDraggingActive ())
+    return;
+  if (!m_astroController.tracking_selected ())
+    {
+      if (m_astroCompactSize.isValid ()
+          && (!m_astroExpandedSize.isValid () || floating->size () == m_astroExpandedSize))
+        floating->resize (m_astroCompactSize);
+      m_astroCompactSize = {};
+      m_astroExpandedSize = {};
+      m_astroFittedForTracking = false;
+      return;
+    }
+  if (m_astroFittedForTracking) return;
+  m_astroFittedForTracking = true;
+  auto const frame = floating->size () - m_astroDock->widget ()->size ();
+  auto const size = floating->size ().expandedTo (m_astroWidget->sideBySideSizeHint () + frame);
+  if (size == floating->size ()) return;
+  m_astroCompactSize = floating->size ();
+  floating->resize (size);
+  if (auto * screen = floating->screen ()) WindowGeometryGuard::fitOnScreen (*floating, *screen);
+  m_astroExpandedSize = floating->size ();
 }
 
 void MainWindow::skedFreq (double freqMHz)
@@ -7014,9 +7378,10 @@ void MainWindow::skedFreq (double freqMHz)
 void MainWindow::on_actionQSYMessage_Creator_triggered()
 {
   if (!m_QSYMessageCreatorWidget) {
-    m_QSYMessageCreatorWidget.reset (new QSYMessageCreator {m_settings, &m_config});
+    m_QSYMessageCreatorWidget.reset (new QSYMessageCreator {m_settings, [this] { return m_config.region (); }});
     // hook up termination signal
     connect (this, &MainWindow::finished, m_QSYMessageCreatorWidget.data (), &QSYMessageCreator::close);
+    connect (&m_config, &Configuration::region_changed, m_QSYMessageCreatorWidget.data (), &QSYMessageCreator::refresh_for_region);
     //connect to signal from QSYMessageCreator
     connect (m_QSYMessageCreatorWidget.data (), &QSYMessageCreator::sendMessage, this, &MainWindow::update_tx5);
     connect (m_QSYMessageCreatorWidget.data (), &QSYMessageCreator::sendQSYMessageCreatorStatus, this, &MainWindow::setQSYMessageCreatorStatus);
@@ -7033,7 +7398,8 @@ void MainWindow::on_actionQSYMessage_Creator_triggered()
 void MainWindow::on_actionQSY_Monitor_triggered()
 {
   if (!m_qsymonitorWidget) {
-    m_qsymonitorWidget.reset (new QSYMonitor {m_settings, m_config.decoded_text_font (), &m_config});
+    m_qsymonitorWidget.reset (new QSYMonitor {m_settings, m_config.decoded_text_font (),
+                                              [this] { return m_config.region (); }});
     // hook up termination signal
     connect (this, &MainWindow::finished, m_qsymonitorWidget.data (), &QSYMonitor::close);
   }
@@ -7043,37 +7409,31 @@ void MainWindow::on_actionQSY_Monitor_triggered()
   m_qsymonitorWidget->activateWindow();
 }
 
-void MainWindow::on_fox_log_action_triggered()
+void MainWindow::prepareFoxLog ()
 {
   if (!m_foxLogWindow)
     {
-      m_foxLogWindow.reset (new FoxLogWindow {m_settings, &m_config, m_logBook.fox_log ()});
-
-      // Connect signals from fox log window
-      connect (this, &MainWindow::finished, m_foxLogWindow.data (), &FoxLogWindow::close);
+      m_foxLogWindow.reset (new FoxLogWindow {m_settings, m_config.decoded_text_font (),
+                                              m_config.bands (), m_config.writeable_data_dir (),
+                                              m_logBook.fox_log (), m_foxLogDock->widget ()});
+      m_foxLogDock->widget ()->layout ()->addWidget (m_foxLogWindow.data ());
       connect (m_foxLogWindow.data (), &FoxLogWindow::reset_log_model, [this] () {
           m_logBook.fox_log ()->reset ();
         });
     }
-  m_foxLogWindow->showNormal ();
-  m_foxLogWindow->raise ();
-  m_foxLogWindow->activateWindow ();
 }
 
-void MainWindow::on_contest_log_action_triggered()
+void MainWindow::prepareContestLog ()
 {
   if (!m_contestLogWindow)
     {
-      m_contestLogWindow.reset (new CabrilloLogWindow {m_settings, &m_config, m_logBook.contest_log ()->model ()});
-
-      // Connect signals from contest log window
-      connect (this, &MainWindow::finished, m_contestLogWindow.data (), &CabrilloLogWindow::close);
+      m_contestLogWindow.reset (new CabrilloLogWindow {m_settings, m_config.decoded_text_font (),
+                                                       m_logBook.contest_log ()->model (),
+                                                       m_contestLogDock->widget ()});
+      m_contestLogDock->widget ()->layout ()->addWidget (m_contestLogWindow.data ());
       connect (m_logBook.contest_log (), &CabrilloLog::qso_count_changed,
                m_contestLogWindow.data (), &CabrilloLogWindow::set_nQSO);
     }
-  m_contestLogWindow->showNormal ();
-  m_contestLogWindow->raise ();
-  m_contestLogWindow->activateWindow ();
   m_contestLogWindow->set_nQSO(m_logBook.contest_log()->n_qso());
 }
 
@@ -8320,10 +8680,23 @@ void::MainWindow::fast_decode_done()
     //Left (Band activity) window
     DecodedText decodedtext {message.replace (QChar::LineFeed, "")};
     if (!m_diskData) m_decodedGridHistory.observe(decodedtext);
+    auto const& sender = decodedtext.fields ().sender;
+    auto const hidden = hiddenDecodePresentation (decodedtext, sender, m_config.my_callsign ());
+    bool const effectiveHidden = hidden.hidden;
+    bool const hiddenForAlerts = hidden.muteAlerts;
+    bool const hideStationRow = hidden.suppress;
     if(!m_bFastDone) {
-      bandActivityDisplay ()->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
-         m_logBook, m_currentBandPeriod, m_config.ppfx (), false, false, 0.0, false, -99, "", m_muted);
-      ui->lh_decodes_widget->restoreHorizontalScroll ();
+      bool const displayed = !hideStationRow
+        && bandActivityDisplay ()->displayDecodedText (decodedtext, m_config.my_callsign (), m_mode, m_config.DXCC (),
+           m_logBook, m_currentBandPeriod, m_config.ppfx (), false, false, 0.0, false, -99, "",
+           m_muted || hiddenForAlerts, nullptr, true, {}, !hiddenForAlerts, {}, hiddenForAlerts);
+      if (displayed && effectiveHidden)
+        bandActivityDisplay ()->highlight_callsign (sender, Theme::Text::Blocked, true);
+      if (displayed)
+        ui->lh_decodes_widget->restoreHorizontalScroll ();
+      else if (hideStationRow)
+        recordHiddenDecode (decodedtext, nominalRxBand (), m_mode,
+                            hiddenStationReason (hidden.entry), true, hidden.caller, m_diskData);
     }
 
     t=decodedtext.dt();
@@ -8342,7 +8715,8 @@ void::MainWindow::fast_decode_done()
 // extract details and send to PSKreporter
       if (stdMsg) pskPost (decodedtext);
     }
-    if (tmax >= 0.0) auto_sequence (decodedtext, ui->sbFtol->value (), ui->sbFtol->value ());
+    if (tmax >= 0.0 && (!m_config.builtin_decode_rules ().skips_station (sender) || isActiveQsoPartner (sender)))
+      auto_sequence (decodedtext, ui->sbFtol->value (), ui->sbFtol->value ());
   }
   m_startAnother=m_loopall;
   m_nPick=0;
@@ -9131,11 +9505,15 @@ void MainWindow::refreshPileupList()
 
         // Callsign is at offset 11 (6 chars); the final byte is the otherwise-unused terminating char(0), repurposed here for '#'.
         QString const call = QString::fromLatin1(line + 11, 6).trimmed ();
+        if (!call.isEmpty () && isStationHidden (call) && !isActiveQsoPartner (call) && !ui->cbBypass->isChecked ()) {
+          continue;
+        }
         if (m_q65PileupCopiedCallers.contains (call)) {
           line[Q65_CALLER_ROW_WIDTH - 1] = '#';
         }
 
         t0=QString::fromLatin1(line, sizeof line)+"\n";
+        // Clicks use the printed row number even when earlier callers are hidden.
         m_callers[i]=t0;
         t+=t0;
       }
@@ -9167,6 +9545,7 @@ void MainWindow::queueActiveWindowHound2(QString line) {
         LOG_INFO(QString("ActiveStations Window click: %1 called with signal report %2").arg(caller).arg(w[7]));
       }
       if (caller.length() > 2) {
+        if (suppressHoundCaller (caller)) return;
         // make sure it's not already in the queue
         for ( QString hs : m_houndQueue) {
           if (hs.startsWith(caller)) {
@@ -9224,6 +9603,7 @@ void MainWindow::callSandP2(int n, bool doubleClick)
     m_bDoubleClicked=true;
     m_txFirst=true;
     setDXInfo(m_deCall, m_deGrid);
+    releaseNoTxSelection ();
     ui->txFirstCheckBox->setChecked(m_txFirst);
     genStdMsgs("-22");
     setTxMsg(3);
@@ -9279,6 +9659,7 @@ void MainWindow::callSandP2(int n, bool doubleClick)
     if(w[3].right(1)=="F") ui->sbSubmode->setValue(5);
     m_bDoubleClicked=true;
     setDXInfo(m_deCall, m_deGrid);
+    releaseNoTxSelection ();
     genStdMsgs(w[3]);
     setTxMsg(1);
     ui->txFirstCheckBox->setChecked(m_txFirst);
@@ -9320,6 +9701,7 @@ void MainWindow::applyQ65StationSelection (Q65StationSelection const& selection)
 
   m_bDoubleClicked=true;
   setDXInfo(m_deCall, m_deGrid);
+  releaseNoTxSelection ();
   ui->rptSpinBox->setValue(selection.report.toInt());
   genStdMsgs(selection.report);
   setTxMsg(1);
@@ -9594,7 +9976,9 @@ void MainWindow::readFromStdout()                             //readFromStdout
       if (action.kind == DecodeOutputPlan::ActionKind::ShowQsyMessage) {
         showQSYMessage (action.text);
       } else if (action.kind == DecodeOutputPlan::ActionKind::AccumulateFoxActivity) {
-        all_decodes.append (action.text);
+        DecodedText const foxDecode {action.text, decodeContext.mode};
+        auto const foxHidden = hiddenDecodePresentation (foxDecode, foxDecode.fields ().sender, decodeContext.receiveCall ());
+        if (!foxHidden.suppress) all_decodes.append (action.text);
       } else if (action.kind == DecodeOutputPlan::ActionKind::UpdateArrlActivity) {
         updateArrlActivity = true;
       }
@@ -9684,13 +10068,21 @@ void MainWindow::readFromStdout()                             //readFromStdout
         : WaitReaction::NoReaction;
       if (waitReaction == WaitReaction::IgnoreDecode) return;
 
+      auto const hidden = hiddenDecodePresentation (decodedtext, classification.sender, decodeContext.receiveCall ());
+      bool const effectiveHidden = hidden.hidden;
+      bool const hiddenForAlerts = hidden.muteAlerts;
+      bool const hideStationRow = hidden.suppress;
+
       auto const exclusions = selectionExclusions (classification, QDateTime::currentDateTimeUtc ().date ());
       m_muted = DecodeOutputPlan::shouldMuteAlerts (
-        exclusions, pounce || m_auto, ui->cbBypass->isChecked (), ignoredCall (classification.sender));
+        exclusions, pounce || m_auto, ui->cbBypass->isChecked (), hiddenForAlerts);
 
 //Left (Band activity) window
       if(!bAvgMsg) {
         if(m_mode=="FT8" and SpecOp::FOX == m_specOp) {
+          if (hideStationRow && hidden.caller)
+            recordHiddenDecode (decodedtext, decodeContext.band, decodeContext.mode,
+                                hiddenStationReason (hidden.entry), true, true, decodeContext.diskData);
           if(!m_bDisplayedOnce) {
             // This hack sets the font.  Surely there's a better way!
             DecodedText dt{"."};
@@ -9717,6 +10109,17 @@ void MainWindow::readFromStdout()                             //readFromStdout
                                   sharedLegacyHighlights (), filter, filtered_before_rules, *evidence);
         if (filter.resetPounceScores && !exclusions.excluded ()) m_autoRespondScores.reset ();
         if (!filter.continueProcessing) {
+          if (hideStationRow)
+            {
+              recordHiddenDecode (decodedtext, decodeContext.band, decodeContext.mode,
+                                  hiddenStationReason (hidden.entry), true, hidden.caller, decodeContext.diskData);
+            }
+          else
+            {
+              recordHiddenDecode (decodedtext, decodeContext.band, decodeContext.mode,
+                                  plainFilterReason (filter.ruleKey, decodeContext.band),
+                                  false, hidden.caller, decodeContext.diskData);
+            }
           playDecodeAlertSound (false, false, decodeRuleAlert (ruleEffects, decodedtext, decodeContext, ruleContext ? &*ruleContext : nullptr));
           return;
         }
@@ -9734,26 +10137,46 @@ void MainWindow::readFromStdout()                             //readFromStdout
         if (DecodeOutputPlan::shouldDisplayLeft(bAvgMsg, decodeContext.mode,
                                                 decodeContext.specOp, filtered,
                                                 m_config.filters_for_Wait_and_Pounce_only())) {
-          QString const distance = hiddenByRule ? QString {} : calculateDistanceAndBearing (decodedtext);
+          QString const distance = (hiddenByRule || hideStationRow) ? QString {} : calculateDistanceAndBearing (decodedtext);
           displayed = displayDecodedTextLine (decodedtext1, beforeRow, distance, haveFSpread, fSpread, bDisplayPoints,
-                                              classification, !hiddenByRule, customRowColors);
-          if (!hiddenByRule) ui->lh_decodes_widget->restoreHorizontalScroll ();
+                                              classification, !hiddenByRule && !hideStationRow, customRowColors,
+                                              !hiddenForAlerts, hiddenForAlerts, true);
+          if (!hiddenByRule && !hideStationRow) ui->lh_decodes_widget->restoreHorizontalScroll ();
         }
         auto const ordinarily_displayed = displayed;
-        if (!displayed && !filtered_before_rules && keepCallerVisible (m_config.builtin_decode_rules (),
-            decodedtext, decodeContext.receiveCall (), decodeContext.specOp, decodeContext.diskData,
-            ui->cbBypass->isChecked (), filter.ruleKey))
+        if (!displayed && !filtered_before_rules && !hideStationRow && (hidden.revealCaller
+            || keepCallerVisible (m_config.builtin_decode_rules (), decodedtext, decodeContext.receiveCall (),
+                                  decodeContext.specOp, decodeContext.diskData, ui->cbBypass->isChecked (), filter.ruleKey)))
           {
             auto const distance = calculateDistanceAndBearing (decodedtext);
             displayed = displayDecodedTextLine (decodedtext1, beforeRow, distance, haveFSpread, fSpread,
-                                                bDisplayPoints, classification, true, customRowColors, false);
+                                                bDisplayPoints, classification, true, customRowColors, false,
+                                                hiddenForAlerts, false);
             if (displayed) ui->lh_decodes_widget->restoreHorizontalScroll ();
           }
+        if (!displayed)
+          {
+            if (hideStationRow)
+              {
+                recordHiddenDecode (decodedtext, decodeContext.band, decodeContext.mode,
+                                    hiddenStationReason (hidden.entry), true, hidden.caller, decodeContext.diskData);
+              }
+            else if (hiddenByRule)
+              recordHiddenDecode (decodedtext, decodeContext.band, decodeContext.mode,
+                                  ruleEffects.hide_rule_name.isEmpty () ? tr ("Custom decode rule")
+                                    : tr ("Custom rule: %1").arg (ruleEffects.hide_rule_name),
+                                  false, false, decodeContext.diskData);
+            else if (filtered && !m_config.filters_for_Wait_and_Pounce_only ())
+              recordHiddenDecode (decodedtext, decodeContext.band, decodeContext.mode,
+                                  plainFilterReason (filter.ruleKey, decodeContext.band), false, false, decodeContext.diskData);
+            else if (cqOnlyActive ())
+              recordHiddenDecode (decodedtext, decodeContext.band, decodeContext.mode, tr ("CQ only"), false, false, decodeContext.diskData);
+          }
         // Callsign labels on the Wide Graph: only a live decode that Band Activity
-        // shows, so a station hidden or ignored there (worked today, ignore list,
+        // shows, so a station hidden or ignored there (worked today, hidden stations,
         // territory, keywords, CQ only, ...) gets no label and cannot be called
         // from one.
-        if (ordinarily_displayed && !decodeContext.diskData
+        if (ordinarily_displayed && !hideStationRow && !decodeContext.diskData
             && (decodeContext.mode == "FT8" || decodeContext.mode == "FT4")
             && m_mode == decodeContext.mode && decodeContext.specOp != SpecOp::FOX) {
           auto const& fields = decodedtext0.fields ();
@@ -9762,7 +10185,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                                    decodeContext.myCall, decodedtext0.string ());
         }
         // The IQ window also labels JT65 and Q65 (the Wide Graph does not).
-        if (m_iq_audio && m_iqWaterfall && ordinarily_displayed && !decodeContext.diskData
+        if (m_iq_audio && m_iqWaterfall && ordinarily_displayed && !hideStationRow && !decodeContext.diskData
             && (decodeContext.mode == "FT8" || decodeContext.mode == "FT4"
                 || decodeContext.mode == "JT65" || decodeContext.mode == "Q65")
             && m_mode == decodeContext.mode && decodeContext.specOp != SpecOp::FOX) {
@@ -9773,7 +10196,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                                      decodeContext.trPeriod, decodeContext.myCall, decodedtext0.string (),
                                      m_wideGraph->signalBandwidth ());
         }
-        bool const evaluate_highlight_alerts = ordinarily_displayed || (m_config.alert_Enabled () && !m_muted);
+        bool const evaluate_highlight_alerts = (ordinarily_displayed && !hiddenForAlerts) || (m_config.alert_Enabled () && !m_muted);
         if (displayed || evaluate_highlight_alerts)
           applyHighlighting (decodedtext, displayed ? bandActivityDisplay () : nullptr,
                             evaluate_highlight_alerts, play_Wanted, play_DXcall, &decodeContext,
@@ -9781,6 +10204,8 @@ void MainWindow::readFromStdout()                             //readFromStdout
         if (displayed && (ruleEffects.sender_background.isValid () || ruleEffects.sender_foreground.isValid ()))
           highlight_rule_sender (*bandActivityDisplay (), *sharedRuleContext (),
                                  ruleEffects.sender_background, ruleEffects.sender_foreground);
+        if (displayed && effectiveHidden)
+          bandActivityDisplay ()->highlight_callsign (classification.sender, Theme::Text::Blocked, true);
         if (m_mode=="FT8" && ((m_multithreadFT8 && m_ft8DecoderStart<2) or m_operatingFrequency.rx ()>45000000))
           earlyDecodeKeys.insert(DecodeOutputPlan::duplicateKey(decodedtext));
 
@@ -9871,7 +10296,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
           decodedtext);
       }
 
-      if (bDisplayRight) {
+      if (bDisplayRight && !hideStationRow) {
         // This msg is within 10 hertz of our tuned frequency, or a JT4 or JT65 avg, or contains MyCall
 
         if(!pounce && (!m_bestSP.armed () or m_mode!="FT4")) {
@@ -9884,22 +10309,37 @@ void MainWindow::readFromStdout()                             //readFromStdout
           if (m_config.alert_Enabled() && averagingEnabled ()) bandActivityDisplay ()->new_period (); // ensure alerts are played
           auto const displayed_right = rxFrequencyDisplay ()->displayDecodedText (decodedtext0, m_config.my_callsign (), m_mode, m_config.DXCC (),
             m_logBook, nominalRxBand (), m_config.ppfx (), false, false, 0.0, bDisplayPoints, m_points, "", m_muted, &classification, true,
-            StateColors {ruleEffects.row_background, ruleEffects.row_foreground});
+            StateColors {ruleEffects.row_background, ruleEffects.row_foreground}, !hiddenForAlerts, {}, hiddenForAlerts);
           if (displayed_right) applyHighlighting(decodedtext, rxFrequencyDisplay (), false, play_Wanted, play_DXcall, &decodeContext,
                                                  ruleHighlightingEnabled () ? sharedRuleContext () : nullptr);
           if (displayed_right && (ruleEffects.sender_background.isValid () || ruleEffects.sender_foreground.isValid ()))
             highlight_rule_sender (*rxFrequencyDisplay (), *sharedRuleContext (),
                                    ruleEffects.sender_background, ruleEffects.sender_foreground);
+          if (displayed_right && effectiveHidden)
+            rxFrequencyDisplay ()->highlight_callsign (classification.sender, Theme::Text::Blocked, true);
         }
         m_QSOText = decodedtext.string ().trimmed ();
+      } else if (bAvgMsg && bDisplayRight && hideStationRow) {
+        recordHiddenDecode (decodedtext, decodeContext.band, decodeContext.mode,
+                            hiddenStationReason (hidden.entry), true, hidden.caller, decodeContext.diskData);
       }
 
       postDecode (true, decodedtext.string ());
 
       if(m_mode=="FT8" and SpecOp::HOUND==m_specOp) {
-        auto const houndPlan = DecodedMessageReaction::planHoundReply(
+        auto houndPlan = DecodedMessageReaction::planHoundReply(
           decodedtext0, qsoReactionSnapshot(Qt::NoModifier, DecodedMessageReaction::SelectionOrigin::Synthetic));
         if (houndPlan.disposition == DecodedMessageReaction::ReactionDisposition::IgnoreDecode) return;
+        if (m_dxSelectedWithoutTx || exclusions.listed) {
+          // Keep Fox RR73/ack logging intact while suppressing automatic Hound replies and Tx.
+          using Kind = DecodedMessageReaction::QsoReactionEffect::Kind;
+          auto& effects = houndPlan.effects;
+          effects.erase (std::remove_if (effects.begin (), effects.end (), [] (auto const& effect) {
+            return effect.kind == Kind::PrepareHoundReply
+              || effect.kind == Kind::ProcessSyntheticMessageNow
+              || (effect.kind == Kind::SetAutoEnabled && effect.boolValue);
+          }), effects.end ());
+        }
         applyQsoReactionPlan(houndPlan, decodedtext0);
       }
 
@@ -11058,35 +11498,8 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     } else if(m_monitoring) {
       if (!m_tx_watchdog && m_config.radio_mode_ready ()) {
         Theme::setState (&tx_status_label, State::Active);
+        tx_status_label.setMinimumSize (QSize  {100, 18});
         auto t = tr ("Receiving");
-        // switching tx_status_label text and color when filters are enabled
-        if (((SpecOp::NONE==m_specOp or SpecOp::HOUND==m_specOp) && !m_config.filters_for_Wait_and_Pounce_only() &&
-             (m_config.Blacklisted () or m_config.Whitelisted ())) or cqOnlyActive ()
-              or ui->actionHideToday->isChecked() or ui->actionHideIgnored->isChecked()
-              or ui->actionHideTerritory1->isChecked() or ui->actionHideTerritory2->isChecked()
-              or ui->actionHideTerritory3->isChecked() or ui->actionHideTerritory4->isChecked()
-              or ui->actionHideB4->isChecked() or ui->actionHideEU->isChecked() or ui->actionHideAS->isChecked()
-              or ui->actionHideNA->isChecked() or ui->actionHideSA->isChecked() or ui->actionHideAF->isChecked()
-              or ui->actionHideOC->isChecked() or ui->actionHideAN->isChecked()
-              or (m_specOp == SpecOp::NONE && m_mode != "JTTY" && m_mode != "WSPR" && m_mode != "Echo" && m_mode != "FreqCal"
-                  && m_config.decode_rule_filters_enabled ())) {
-          tx_status_label.setMinimumSize (QSize  {120, 18});
-          if (ui->cbBypass->isChecked()) {
-            if (ui->cbCQonly->isChecked()) {
-              Theme::setState (&tx_status_label, State::Information);
-              t = " Receiving, Filters On ";
-            } else {
-              Theme::setState (&tx_status_label, State::Active);
-              t = " Receiving, Filters bypassed ";
-            }
-          } else {
-            Theme::setState (&tx_status_label, State::Information);
-            t = " Receiving, Filters On ";
-          }
-        } else {
-          tx_status_label.setMinimumSize (QSize  {100, 18});
-          Theme::setState (&tx_status_label, State::Active);
-        }
         if(m_mode=="MSK144") {
           int npct=int(100.0*m_fCPUmskrtd/0.298667);
           if(npct>90) Theme::setState (&tx_status_label, State::Error);
@@ -11112,6 +11525,7 @@ void MainWindow::guiUpdateAt (QDateTime const& nowUtc)
     ui->labUTC->setText(utc);
     if (m_bestSP.timeout (t)) setBestSPArmed (false, tr ("Best S+P timed out."));
     if(!m_monitoring and !m_diskData) ui->signal_meter_widget->setValue(0,0);
+    resendHeldDial ();                   // what a transmission held back
     m_sec0=nsec;
     displayDialFrequency ();
   }
@@ -11403,13 +11817,15 @@ void MainWindow::captureJttyTxEvidenceTotals (qint64 servedSamples,
 
 void MainWindow::stopTx()
 {
+  bool const networkNormalEnd = m_hamlibTxActive
+    && m_pendingTxStopReason == TxEvidence::TxStopReason::NormalEnd;
+  if (!networkNormalEnd && (m_hamlibTxActive || m_keyedPreparation))
+    QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::abortTransmit, Qt::QueuedConnection);
   releaseNetworkPreparation (std::exchange (m_keyedPreparation, 0));
   m_tx_when_ready = false;
   ptt1Timer.stop ();
   m_networkTxAudioStartMs = -1;
   m_networkTxLatestStartMs = -1;
-  bool const networkNormalEnd = m_hamlibTxActive
-    && m_pendingTxStopReason == TxEvidence::TxStopReason::NormalEnd;
   auto const jttyStop = m_jttyTxLifecycle.beginStop ();
   bool const jttyTx = bool (jttyStop);
 #ifdef WIN32
@@ -11437,8 +11853,6 @@ void MainWindow::stopTx()
   else Q_EMIT endTransmitMessage (m_hamlibTxActive && !networkNormalEnd);
   m_networkTxDrainPending = networkNormalEnd;
   auto const networkDrainEpoch = ++m_networkTxDrainEpoch;
-  if (m_hamlibTxActive && !networkNormalEnd)
-    QMetaObject::invokeMethod (m_soundOutput, &AudioOutputSink::reset, Qt::QueuedConnection);
   if (jttyTx && !tciAudio) {
     if (networkNormalEnd)
       QMetaObject::invokeMethod (m_jttyTxStream, &JttyTxStream::finish, Qt::QueuedConnection);
@@ -11481,7 +11895,7 @@ void MainWindow::stopTx()
             }, Qt::QueuedConnection);
         }
     }, Qt::QueuedConnection);
-    QTimer::singleShot (3000, this, [this, networkDrainEpoch] {
+    QTimer::singleShot (NetworkAudioTxTiming::finish_timeout_ms, this, [this, networkDrainEpoch] {
       if (expireNetworkTxDrain (networkDrainEpoch))
         showSoundOutMessage (tr ("Hamlib network audio did not finish its transmit tail."));
     });
@@ -11859,6 +12273,90 @@ void MainWindow::on_txb5_doubleClicked()
 }
 
 
+void MainWindow::selectStationWithoutTx (QString const& call, QString const& grid, QString const& mode,
+                                         int frequency, int snr, unsigned timeSeconds)
+{
+  if (mode != m_mode || call.isEmpty ()
+      || m_mode == "WSPR" || m_mode == "FST4W" || m_mode == "Echo"
+      || m_mode == "FreqCal" || m_mode == "JTTY")
+    return;
+  // A decode can arrive or Tx can start while the context menu is open.
+  if (m_auto || ui->autoButton->isChecked () || m_tune || iqTxKeyed () || m_tx_when_ready
+      || ptt1Timer.isActive () || TxAgainTimer.isActive () || m_networkTxDrainPending)
+    {
+      showStatusMessage (tr ("Stop transmitting and disable Tx before selecting a station."));
+      return;
+    }
+  if (SpecOp::HOUND == m_specOp && timeSeconds % 30 != 0)
+    {
+      showStatusMessage (tr ("Hound: select a Fox at :00 or :30."));
+      return;
+    }
+  bool updateTxFirst = false;
+  bool txFirst = m_txFirst;
+  if (operatingControl (ModeUiControl::TxFirst) && m_TRperiod > 0.0)
+    {
+      int const nmod = std::fmod (double (timeSeconds), 2.0 * m_TRperiod);
+      bool const oppositeTxFirst = nmod != 0;
+      if (!(m_tx_first_user_enabled && m_tx_first_mode_enabled))
+        {
+          if (oppositeTxFirst != ui->txFirstCheckBox->isChecked ())
+            {
+              showStatusMessage (tr ("Tx even/1st is locked to this station's period."));
+              return;
+            }
+        }
+      else
+        {
+          txFirst = oppositeTxFirst;
+          if (m_specOp == SpecOp::HOUND) txFirst = false;
+          if (m_specOp == SpecOp::FOX) txFirst = true;
+          updateTxFirst = true;
+        }
+    }
+
+  // A double-click can advance the exchange, queue a Hound or request Quick Call.
+  QScopedValueRollback<bool> no_tx {m_suppressTxEnable, true};
+  setBestSPArmed (false);
+  disarmWaitAndCall ();
+  if (updateTxFirst)
+    {
+      m_txFirst = txFirst;
+      ui->txFirstCheckBox->setChecked (m_txFirst);
+    }
+  auto const currentGrid = call == m_hisCall ? ui->dxGridEntry->text () : QString {};
+  auto resolvedGrid = grid.isEmpty () ? m_decodedGridHistory.lookup (call, currentGrid) : grid;
+  if (!currentGrid.isEmpty () && !resolvedGrid.isEmpty ()
+      && currentGrid.size () > resolvedGrid.size ()
+      && currentGrid.startsWith (resolvedGrid, Qt::CaseInsensitive))
+    resolvedGrid = currentGrid;
+  {
+    QScopedValueRollback<bool> selection {m_bDoubleClicked, true};
+    setDXInfo (call, resolvedGrid);
+  }
+  lookup ();
+  m_hisGrid = ui->dxGridEntry->text ();
+  if ((isSuperHoundOperation () || m_superHoundFoxSelection == SuperHoundFoxSelection::AwaitingDecode)
+      && !m_hisCall.isEmpty ())
+    m_superHoundFoxSelection = SuperHoundFoxSelection::Decoded;
+  // Wait & Reply and Hound can otherwise enable Tx on a later decode from this station.
+  m_dxSelectedWithoutTx = true;
+  m_maxPoints = -1;
+  if (ui->RxFreqSpinBox->isEnabled () && m_mode != "MSK144")
+    ui->RxFreqSpinBox->setValue (frequency);
+  ui->rptSpinBox->setValue (snr);
+  genStdMsgsForSelection (QString::number (ui->rptSpinBox->value ()));
+  selectTxNextMessage (ui->tx1->isEnabled () ? 1 : 2);
+  check_button_color ();
+}
+
+void MainWindow::releaseNoTxSelection ()
+{
+  if (!m_dxSelectedWithoutTx) return;
+  m_dxSelectedWithoutTx = false;
+  check_button_color ();
+}
+
 void MainWindow::doubleClickOnCall2(QString const& line, QString const& word,
                                     Qt::KeyboardModifiers modifiers,
                                     QString const& clicked_token)
@@ -11967,9 +12465,11 @@ void MainWindow::handleDecodeSelection(
     QScopedValueRollback<bool> selectionContext {m_bDoubleClicked};
     m_bDoubleClicked = true;
     m_hisCall0 = m_hisCall;
+    bool const altOnly = SpecOp::FOX != m_specOp && modifiers == Qt::AltModifier;
+    QScopedValueRollback<bool> suppressTx {m_suppressTxEnable, m_suppressTxEnable || altOnly};
     processMessage (message, modifiers, selection_origin);
     // pressing ALT while double-clicking on a call only adds the callsign to DX Call Box
-    if(SpecOp::FOX!=m_specOp && modifiers==Qt::AltModifier) {
+    if(altOnly) {
         m_bDoubleClicked = false;
         if (m_auto) auto_tx_mode (false);
     }
@@ -12379,7 +12879,15 @@ void MainWindow::processMessage(DecodedText const& message, Qt::KeyboardModifier
                                 DecodedMessageReaction::SelectionOrigin selection_origin)
 {
   auto const snapshot = qsoReactionSnapshot(modifiers, selection_origin);
-  applyQsoReactionPlan(DecodedMessageReaction::planProcessMessage(message, snapshot), message);
+  auto const plan = DecodedMessageReaction::planProcessMessage(message, snapshot);
+  applyQsoReactionPlan(plan, message);
+  if (plan.disposition == DecodedMessageReaction::ReactionDisposition::Reacted
+      && !m_suppressTxEnable && modifiers != Qt::AltModifier
+      && (selection_origin == DecodedMessageReaction::SelectionOrigin::ManualLeftPane
+          || selection_origin == DecodedMessageReaction::SelectionOrigin::ManualRightPane)
+      && !m_hisCall.isEmpty ()
+      && Radio::base_callsign (message.fields ().sender) == Radio::base_callsign (m_hisCall))
+    releaseNoTxSelection ();
 }
 
 void MainWindow::processSyntheticMessage(DecodedText const& message)
@@ -12682,10 +13190,10 @@ void MainWindow::genStdMsgs(QString rpt, bool unconditional)
       if (!keepTx5) msgtype(t, ui->tx5->lineEdit());
     } else if ("MSK144" == m_mode && m_bShMsgs) {
       if (!keepTx5) msgtype(t, ui->tx5->lineEdit());
-    } else if(unconditional || hisBase != m_lastCallsign || !m_lastCallsign.size ()) {
+    } else if(unconditional || hisCall != m_lastCallsign || !m_lastCallsign.size ()) {
       // only update tx5 when forced or  callsign changes
       if (!keepTx5) msgtype(t, ui->tx5->lineEdit());
-      m_lastCallsign = hisBase;
+      m_lastCallsign = hisCall;
     }
   }
 
@@ -12802,6 +13310,8 @@ void MainWindow::clearDX ()
     ui->txrb6->setChecked(true);
   }
   m_QSOProgress = CALLING;
+  refreshHiddenStationPresentation ();
+  refreshCallRosterPresentation ();
 }
 
 void MainWindow::lookup ()
@@ -12965,7 +13475,7 @@ void MainWindow::stepDial (FrequencyDelta delta, FrequencyChangeIntent intent)
     ? m_queuedDialStep->target : m_operatingFrequency.rx ();
   auto const target = OperatingFrequency::shiftedDial (base, delta);
   if (!target) return;
-  if (pending)
+  if (pending && (!m_config.refused_rx_frequency () || m_operatingFrequency.snapshot ().pendingRx))
     {
       // CAT accepts one RX request at a time. Fold further steps into its successor.
       m_queuedDialStep = DialStep {pending, *target, intent};
@@ -13008,7 +13518,8 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
              && rigFrequencyChangeDecision (RigFrequencyChangePolicy::ChangeKind::NominalQsy).allowed)
       {
         if (m_auto) auto_tx_mode (false);
-        if (!m_config.tx_antenna_hold () && m_config.prepare_radio_mode ())
+        resendHeldDial (true);
+        if (!m_config.tx_start_held () && m_config.prepare_radio_mode ())
           {
             m_pendingRigTune = true;
             startPendingRigTune ();
@@ -13250,6 +13761,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
 
 void MainWindow::on_dxCallEntry_textChanged (QString const& call)
 {
+  m_dxSelectedWithoutTx = false;
   if (m_qsoCompletion && call != m_qsoCompletion->call) endQsoRepeat (QsoRepeatEnd::Superseded);
   m_q65PileupCopiedLastRxCall.clear();
   clearCwQsoFields ();   // a different station: a new report and a new name
@@ -13555,6 +14067,7 @@ void MainWindow::applyModeUiState(ModeUiState state)
   m_lastCallsign.clear ();     // ensures Tx5 is updated for new modes
   b=m_mode.startsWith("FST4");
   ui->sbNB->setVisible(b);
+  updateCentralMinimumWidth ();
   genStdMsgs (m_rpt, true);
   configActiveStations();
   ui->lh_decodes_widget->updateAccessibility ();
@@ -13617,7 +14130,7 @@ void MainWindow::updateMainWindowAccessibility()
   ui->DX_Call_Button->setAccessibleDescription (ui->DX_Call_Button->toolTip ());
   ui->lookupButton->setAccessibleName (tr ("Lookup DX call"));
   ui->addButton->setAccessibleName (tr ("Add DX call"));
-  ui->ignoreButton->setAccessibleName (tr ("Ignore DX call"));
+  ui->ignoreButton->setAccessibleName (tr ("Hide DX call"));
 
   ui->respondComboBox->setAccessibleName (tr ("CQ response mode"));
   ui->respondComboBox->setAccessibleDescription (tr ("Selects a station automatically from replies to your pending CQ after Enable Tx is armed in the current receive period, or from CQ messages for Wait & Pounce."));
@@ -14051,6 +14564,7 @@ void MainWindow::WSPR_config(bool b)
   ui->DX_controls_widget->setVisible (!b or (m_mode=="Echo"));
   ui->logQSOButton->setVisible(!b);
   updateDecodeControls ();
+  updateCentralMinimumWidth ();
   bool bFST4W=(m_mode=="FST4W");
   ui->sbTxPercent->setEnabled(!bFST4W
                               or configuredRoundRobinPolicy ().kind == BeaconTx::RoundRobinPolicy::Kind::Random);
@@ -14338,7 +14852,7 @@ void MainWindow::on_reset_cabrillo_log_action_triggered ()
 
 void MainWindow::on_actionExport_Cabrillo_log_triggered()
 {
-  if (QDialog::Accepted == ExportCabrillo {m_settings, &m_config, m_logBook.contest_log ()}.exec())
+  if (QDialog::Accepted == ExportCabrillo {m_settings, m_config.writeable_data_dir (), m_logBook.contest_log ()}.exec())
     {
       MessageBox::information_message (this, tr ("Cabrillo Log saved"));
     }
@@ -14370,10 +14884,47 @@ void MainWindow::on_actionExport_EME_Cabrillo_log_triggered()
   dialog.exec ();
 }
 
-void MainWindow::on_actionSun_noise_predictor_triggered()
+void MainWindow::on_actionDecoding_margin_triggered()
 {
-  // An ordinary window, like the Astronomical Data window: it stays open beside
-  // the other windows and does not block them.
+  if (!m_decodeMarginDialog)
+    {
+      // The settings now in use here, for the tool to start from. It keeps its
+      // own copy: nothing changed there comes back.
+      auto current = [this] () {
+        DecodeMargin::Settings s;
+        s.codec = QDir {m_appDir}.filePath ("wsjt-codec");
+        s.share_dir = m_decoderDataDir.absolutePath ();
+        if ("Q65" == m_mode)
+          {
+            s.period = static_cast<int> (m_TRperiod);
+            s.submode = ui->sbSubmode->value ();
+            s.max_drift = ui->sbMaxDrift->value ();
+          }
+        s.depth = qBound (1, m_ndepth & 3, 3);
+        s.rx = ui->RxFreqSpinBox->value ();
+        s.tol = ui->sbFtol->value ();
+        s.my_call = m_config.my_callsign ();
+        s.my_grid = m_config.my_grid ();
+        s.dx_call = m_hisCall;
+        s.dx_grid = m_hisGrid;
+        return s;
+      };
+      auto busy = [this] () {return m_monitoring || m_transmitting || ui->autoButton->isChecked ();};
+      auto quiet = [this] () {
+        if (m_transmitting || ui->autoButton->isChecked ()) ui->stopTxButton->click ();
+        if (m_monitoring) monitor (false);
+      };
+      m_decodeMarginDialog.reset (new DecodeMarginDialog {m_settings, current, busy, quiet});
+      m_decodeMarginDialog->setAttribute (Qt::WA_QuitOnClose, false);
+      connect (this, &MainWindow::finished, m_decodeMarginDialog.data (), &DecodeMarginDialog::close);
+    }
+  m_decodeMarginDialog->showNormal ();
+  m_decodeMarginDialog->raise ();
+  m_decodeMarginDialog->activateWindow ();
+}
+
+void MainWindow::prepareSunNoise ()
+{
   if (!m_sunNoiseDialog)
     {
       // Reuse the recent station ephemeris to avoid disturbing the rate
@@ -14393,13 +14944,16 @@ void MainWindow::on_actionSun_noise_predictor_triggered()
                                   distance, elevation))
           now = SunNoise::MoonNow {true, distance, elevation};
         return now;
-      }});
-      m_sunNoiseDialog->setAttribute (Qt::WA_QuitOnClose, false);
-      connect (this, &MainWindow::finished, m_sunNoiseDialog.data (), &SunNoiseDialog::close);
+      }, m_sunNoiseDock->widget ()});
+      auto * layout = m_sunNoiseDock->widget ()->layout ();
+      layout->addWidget (m_sunNoiseDialog.data ());
+      auto * buttons = m_sunNoiseDialog->addCloseButton ();
+      auto updateButtons = [this, buttons] { buttons->setVisible (m_sunNoiseDock->isFloating ()); };
+      connect (m_sunNoiseDock, &ads::CDockWidget::topLevelChanged, buttons, updateButtons);
+      connect (m_sunNoiseDock, &ads::CDockWidget::visibilityChanged, buttons, updateButtons);
+      updateButtons ();
+      connect (buttons, &QDialogButtonBox::rejected, m_sunNoiseDock, &ads::CDockWidget::closeDockWidget);
     }
-  m_sunNoiseDialog->showNormal ();
-  m_sunNoiseDialog->raise ();
-  m_sunNoiseDialog->activateWindow ();
 }
 
 
@@ -14432,9 +14986,7 @@ void MainWindow::on_actionErase_WSPR_hashtable_triggered()
 void MainWindow::saveToolWindowSettings ()
 {
   if (m_msgAvgWidget) m_msgAvgWidget->write_settings ();
-  if (m_sunNoiseDialog) m_sunNoiseDialog->write_settings ();
-  if (m_foxLogWindow) m_foxLogWindow->write_settings ();
-  if (m_contestLogWindow) m_contestLogWindow->write_settings ();
+  if (m_decodeMarginDialog) m_decodeMarginDialog->write_settings ();
   if (m_QSYMessageCreatorWidget) m_QSYMessageCreatorWidget->write_settings ();
   if (m_QSYMessageWidget) m_QSYMessageWidget->write_settings ();
   if (m_qsymonitorWidget) m_qsymonitorWidget->write_settings ();
@@ -16021,6 +16573,9 @@ void MainWindow::replyToCQ (QTime time, qint32 snr, float delta_time, quint32 de
                  << " low confidence: " << low_confidence << " modifiers: " << unsigned (modifiers));
     }
   auto const accepted = applyQsoReactionPlan (plan, message);
+  if (reacted && accepted && kbmod != Qt::AltModifier && !m_hisCall.isEmpty ()
+      && Radio::base_callsign (message.fields ().sender) == Radio::base_callsign (m_hisCall))
+    releaseNoTxSelection ();
   tx_watchdog (false);
   if (reacted && accepted) notifyAcceptedUdpRequest ();
 }
@@ -16198,7 +16753,9 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
       QStringList rxFields = t.split(QRegularExpression("\\s+", QRegularExpression::UseUnicodePropertiesOption));
       QString rxLine;
       QString grid="";
+      QString wsprCall;
       if ( rxFields.count() == 8 ) {
+          wsprCall = rxFields.at (5);
           rxLine = QString("%1 %2 %3 %4 %5   %6  %7  %8")
                   .arg(rxFields.at(0), 4)
                   .arg(rxFields.at(1), 4)
@@ -16211,6 +16768,7 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
           postWSPRDecode (true, rxFields, !m_wsprRecording);
           grid = rxFields.at(6);
       } else if ( rxFields.count() == 7 ) { // Type 2 message
+          wsprCall = rxFields.at (5);
           rxLine = QString("%1 %2 %3 %4 %5   %6  %7  %8")
                   .arg(rxFields.at(0), 4)
                   .arg(rxFields.at(1), 4)
@@ -16223,6 +16781,10 @@ void MainWindow::p1ReadFromStdout()                        //p1readFromStdout
           postWSPRDecode (true, rxFields, !m_wsprRecording);
       } else {
           rxLine = t;
+      }
+      if (!wsprCall.isEmpty () && isStationHidden (wsprCall)
+          && !isActiveQsoPartner (wsprCall) && !ui->cbBypass->isChecked ()) {
+        continue;
       }
       if(grid!="") {
         double utch=0.0;
@@ -16461,7 +17023,7 @@ void MainWindow::processBeaconActions (BeaconTx::Controller::Actions actions)
           break;
         case BeaconTx::ActionKind::StartAutomaticTune:
           // Nothing starts the tune while Tx is refused, so the controller must not wait for it.
-          if (m_config.radio_mode_yielded () || m_config.tx_antenna_hold ()) break;
+          if (m_config.radio_mode_yielded () || m_config.tx_start_held ()) break;
           followup = m_beaconTxController.tuneStarted (
             BeaconTx::TuneKind::Automatic, action.planId);
           if (m_beaconTxController.tuneKind () == BeaconTx::TuneKind::Automatic
@@ -16661,20 +17223,38 @@ bool MainWindow::tryRequestNominalFrequencyChange (Frequency frequency,
   return true;
 }
 
-bool MainWindow::reapplyDialAfterStationOffsetChange (Radio::Frequency dial_before,
-                                                      Radio::FrequencyDelta offset_before)
+bool MainWindow::stationOffsetChanged (StationList const& stations_before) const
 {
-  // Echo never monitors but its dial drives the radio all the same.
-  if (dial_before && dial_before == m_operatingFrequency.rx ()
-      && m_config.stations ()->offset (dial_before) != offset_before
-      && (m_monitoring || m_mode == "Echo") && m_config.is_transceiver_online ())
-    {
-      m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation ());
-      return m_operatingFrequency.reapplyRx ([this] (RigFrequency::Request const& request) {
+  auto const dial = m_operatingFrequency.rx ();
+  return dial && m_config.stations ()->offset (dial) != stations_before.offset (dial);
+}
+
+bool MainWindow::reapplyDialAfterStationOffsetChange (StationList const& stations_before)
+{
+  if (!stationOffsetChanged (stations_before)) return false;
+  m_config.hold_tx_for_station_offset ();
+  auto const sent = resendHeldDial ();
+  updateRadioModeStatus ();
+  return sent;
+}
+
+// Without Monitor the radio is left alone until the operator wants to transmit. Echo never monitors
+// but its dial drives the radio all the same, and a request that is being retried is replaced.
+bool MainWindow::resendHeldDial (bool transmitting_requested)
+{
+  bool const other_dial = m_config.refused_rx_frequency () && m_operatingFrequency.outstandingRxOutdated ();
+  if (!(m_config.dial_resend_needed () || other_dial) || m_config.rig_restore_hold ()
+      || !(transmitting_requested ? m_config.transceiver_online () : m_config.is_transceiver_online ())
+      || !(transmitting_requested || m_monitoring || m_mode == "Echo" || other_dial || m_config.replaces_retry ())) return false;
+  if (m_config.radio_mode_yielded () && !(transmitting_requested && m_config.prepare_radio_mode ())) return false;
+  m_operatingFrequency.setConnectionGeneration (m_config.frequency_generation ());
+  if (!m_operatingFrequency.reapplyRx ([this] (RigFrequency::Request const& request) {
         return dispatchNominalFrequency (request, FrequencyRequestOrigin::Automatic, true);
-      });
-    }
-  return false;
+      })) return false;
+  m_config.resend_tx_frequency ();
+  if (transmitting_requested)
+    showStatusWarning (tr ("The frequency is being sent to the radio. Try again in a moment."));
+  return true;
 }
 
 bool MainWindow::reapplyCurrentRigFrequencyCorrection ()
@@ -17130,6 +17710,7 @@ void MainWindow::refreshQmapActiveStations(QDateTime const& nowUtc)
 
   QVector<Q65ActiveStation> stations;
   for(auto i=m_EMECall.cbegin(); i!=m_EMECall.cend(); ++i) {
+    if (isStationHidden (i.key ()) && !isActiveQsoPartner (i.key ()) && !ui->cbBypass->isChecked ()) continue;
     stations.append({i.key(), i->grid4, i->frx, i->fsked, i->nsnr, i->lastHeard,
                      i->submode, i->ready2call, worked(i.key())});
   }
@@ -17241,6 +17822,9 @@ void MainWindow::FoxReset(QString reason="")
   ui->foxTxListTextBrowser->clear();
 
   m_houndQueue.clear();
+  m_rawHoundCallers.clear();
+  m_houndCallers.clear();
+  m_nSortedHounds = 0;
   m_foxQSO.clear();
   m_foxQSOinProgress.clear();
   m_discard_decoded_hounds_this_cycle = true;     // discard decoded messages until the next cycle
@@ -17426,25 +18010,21 @@ QString MainWindow::sortHoundCalls(QString t, int isort, int max_dB)
     a = NULL;
   }
 
-  int i0=t.indexOf("\n") + 1;
-  m_nSortedHounds=0;
-  if(i0 > 0) {
-    m_nSortedHounds=qMin(t.length(),m_Nlist*i0)/i0; // Number of sorted & displayed Hounds
-  }
-  m_houndCallers=t.mid(0,m_Nlist*i0);
-
+  m_rawHoundCallers = t;
+  rebuildDisplayedHoundCallers ();
   return m_houndCallers;
 }
 
 void MainWindow::removeHoundFromCallingList(QString callsign)
 {
-  QString text = m_houndCallers;
-  QRegularExpression re = QRegularExpression("^" + callsign + "[^\\n]+\\n", QRegularExpression::MultilineOption);
+  QString text = m_rawHoundCallers;
+  QRegularExpression re = QRegularExpression("^" + QRegularExpression::escape (callsign) + " [^\\n]+\\n",
+                                             QRegularExpression::MultilineOption);
   text.remove(re);
-  if (text != m_houndCallers) {
-    m_nSortedHounds--;
-    m_houndCallers = text;
-    bandActivityDisplay ()->setHighlightedHoundText(m_houndCallers);
+  if (text != m_rawHoundCallers) {
+    m_rawHoundCallers = text;
+    rebuildDisplayedHoundCallers ();
+    showHoundCallers ();
   }
 }
 //------------------------------------------------------------------------------
@@ -17460,6 +18040,7 @@ void MainWindow::selectHound(QString line, bool bTopQueue)
   QStringList houndFields = line.split(" ",SkipEmptyParts);
   if(houndFields.size() < 3) return;
   QString houndCall=houndFields.at(0);
+  if (suppressHoundCaller (houndCall)) return;
 
 // Don't add a call already enqueued or in QSO
   if(ui->houndQueueTextBrowser->toPlainText().indexOf(houndCall) >= 0) return;
@@ -17490,9 +18071,9 @@ void MainWindow::selectHound(QString line, bool bTopQueue)
     return;
   }
 
-  m_houndCallers=m_houndCallers.remove(line+"\n");      // Remove t from sorted Hound list
-  m_nSortedHounds--;
-  bandActivityDisplay ()->setHighlightedHoundText(m_houndCallers); // Populate left window with Hound callers
+  m_rawHoundCallers.remove (line + "\n");
+  rebuildDisplayedHoundCallers ();
+  showHoundCallers ();
   t1=t1.mid(0,12) + t2;
   // display the callers, highlighting calls if necessary
   ui->houndQueueTextBrowser->insertText(bTopQueue ? t1 + "\n" : t1, QColor{}, QColor{}, houndCall, "", bTopQueue ? QTextCursor::Start : QTextCursor::End);
@@ -17596,9 +18177,14 @@ void MainWindow::houndCallers()
 // Sort and display accumulated list of Hound callers
     if(t.length()>30) {
       m_isort=ui->comboBoxHoundSort->currentIndex();
-      QString t1=sortHoundCalls(t,m_isort,m_max_dB);
-      bandActivityDisplay ()->setHighlightedHoundText(t1);
+      sortHoundCalls(t,m_isort,m_max_dB);
     }
+    else {
+      m_rawHoundCallers.clear ();
+      m_houndCallers.clear ();
+      m_nSortedHounds = 0;
+    }
+    showHoundCallers ();
     QTextCursor cursor = bandActivityDisplay ()->textCursor();
     cursor.setPosition(0);                                 // Set scroll at top, in preparation for highlighting messages
     bandActivityDisplay ()->setTextCursor(cursor);
@@ -17671,6 +18257,7 @@ bool MainWindow::foxTxSequencer()
   m_tFoxTxSinceOTP++;
   m_tFoxTx++;                               //Increment Fox Tx cycle counter
   clearFoxTxMessages();
+  pruneHiddenHoundQueue ();
 
   if (m_config.superFox()) {
     qint32 const previousFoxTx0 = m_tFoxTx0;
@@ -17723,15 +18310,16 @@ bool MainWindow::foxTxSequencer()
         m_hisGrid = qso.grid;
         m_rptSent = qso.sent;
         m_rptRcvd = qso.rcvd;
-        if (!m_foxLogWindow) on_fox_log_action_triggered();
+        if (!m_foxLogWindow) setCompanionOpen (m_foxLogDock, true, false);
         if (m_logBook.fox_log()->add_QSO(QSO_time, m_hisCall, m_hisGrid,
                                          m_rptSent, m_rptRcvd, processedOperatingBand ())) {
           writeFoxQSO(QString {" Log:  %1 %2 %3 %4 %5"}.arg(m_hisCall).arg(m_hisGrid)
                       .arg(m_rptSent).arg(m_rptRcvd).arg(processedOperatingBand ()));
           on_logQSOButton_clicked();
-          QTimer::singleShot(13000, [=] {
+          QTimer::singleShot(13000, this, [=] {
             m_foxQSOinProgress.removeOne(houndCall);
             updateFoxQSOsInProgressDisplay();
+            refreshHiddenStationPresentation ();
           });
         }
         m_loggedByFox[houndCall] += (processedOperatingBand () + " ");
@@ -17848,6 +18436,7 @@ bool MainWindow::foxTxSequencer()
         m_foxQSOinProgress.removeOne(houndCall);
       }
     }
+    refreshHiddenStationPresentation ();
 
     if (m_foxLogWindow) {
       update_foxLogWindow_rate();
@@ -17993,7 +18582,7 @@ list2Done:
         m_hisGrid=m_foxQSO[hc1].grid;
         m_rptSent=m_foxQSO[hc1].sent;
         m_rptRcvd=m_foxQSO[hc1].rcvd;
-        if (!m_foxLogWindow) on_fox_log_action_triggered ();
+        if (!m_foxLogWindow) setCompanionOpen (m_foxLogDock, true, false);
         if (m_logBook.fox_log ()->add_QSO (QSO_time, m_hisCall, m_hisGrid, m_rptSent, m_rptRcvd, processedOperatingBand ()))
           {
             writeFoxQSO (QString {" Log:  %1 %2 %3 %4 %5"}.arg (m_hisCall).arg (m_hisGrid)
@@ -18002,6 +18591,7 @@ list2Done:
             QTimer::singleShot (13000, this, [=] {
                 m_foxQSOinProgress.removeOne(hc1); //Remove from In Progress window
                 updateFoxQSOsInProgressDisplay();  //Update InProgress display after Tx is complete
+                refreshHiddenStationPresentation ();
             });
           }
           m_loggedByFox[hc1] += (processedOperatingBand () + " ");
@@ -18072,6 +18662,7 @@ Transmit:
       m_foxQSOinProgress.removeOne(hc);
     }
   }
+  refreshHiddenStationPresentation ();
 
   if (m_foxLogWindow)
     {
@@ -18447,7 +19038,7 @@ void MainWindow::chkFT4()
       ui->labDXped->setVisible(true);
       ui->labDXped->setText(t0);
     }
-    if(m_specOp!=SpecOp::Q65_PILEUP) on_contest_log_action_triggered();
+    if(m_specOp!=SpecOp::Q65_PILEUP) setCompanionOpen (m_contestLogDock, true, false);
   }
   if (SpecOp::HOUND == m_specOp or SpecOp::FOX == m_specOp) {
     ui->labDXped->setVisible(false);
@@ -18483,11 +19074,18 @@ void MainWindow::updateCallRosterVisibility (CallRosterEntry& entry, DecodedText
 {
   auto const& rules = m_config.builtin_decode_rules ();
   auto const& reception = entry.reception;
+  auto const hidden = hiddenDecodePresentation (decoded, entry.call, reception.receiveCall ());
+  if (hidden.suppress)
+    {
+      entry.keepCallerVisible = false;
+      entry.visibleByDecodeRules = false;
+      return;
+    }
   bool const cq_only = cqOnlyActive ();
   bool const cq_visible = !cq_only || DisplayText::isCQRow (decoded, m_config.highlight_73 ());
-  entry.keepCallerVisible = !entry.filteredBeforeRules && keepCallerVisible (
+  entry.keepCallerVisible = !entry.filteredBeforeRules && (hidden.revealCaller || keepCallerVisible (
     rules, decoded, reception.receiveCall (), reception.specOp, reception.diskData,
-    ui->cbBypass->isChecked (), filter.ruleKey);
+    ui->cbBypass->isChecked (), filter.ruleKey));
   entry.visibleByDecodeRules = filter.continueProcessing && (entry.keepCallerVisible
     || (!hiddenByRule && cq_visible && (!filter.filtered || m_config.filters_for_Wait_and_Pounce_only ())));
 }
@@ -18834,9 +19432,9 @@ void MainWindow::check_button_color()
       m_config.NCCC_Sprint()
     };
     auto const waitAndCallEligible = wait_and_call_arming_eligible (waitContext);
-    auto const enableTxWarning = enable_tx_warning (waitContext);
+    auto const enableTxWarning = m_dxSelectedWithoutTx ? EnableTxWarning::NONE : enable_tx_warning (waitContext);
     auto expiredContext = [this] (std::optional<WaitRetryContext> const& attempt) {
-      return attempt && (attempt->call != Radio::base_callsign(m_hisCall)
+      return attempt && (!isWaitStation (attempt->call)
         || attempt->mode != m_mode || attempt->band != nominalRxBand () || attempt->period != m_TRperiod);
     };
     if (expiredContext(m_waitReplyAttempt)) cancelWaitRetry(true);
@@ -18974,13 +19572,13 @@ void MainWindow::check_button_color()
     }
 
     if (m_config.twoDays()) {
-      ui->actionHideToday->setText("Hide stations worked today or yesterday");
-      ui->actionIgnoreToday->setText("Ignore stations worked today or yesterday");
-      ui->actionHighlightToday->setText("Highlight callsigns worked today or yesterday");
+      ui->actionHideToday->setText(tr ("Hide stations worked today or yesterday"));
+      ui->actionIgnoreToday->setText(tr ("Skip worked today or yesterday (auto-calling)"));
+      ui->actionHighlightToday->setText(tr ("Highlight callsigns worked today or yesterday"));
     } else {
-      ui->actionHideToday->setText("Hide stations worked today");
-      ui->actionIgnoreToday->setText("Ignore stations worked today");
-      ui->actionHighlightToday->setText("Highlight callsigns worked today");
+      ui->actionHideToday->setText(tr ("Hide stations worked today"));
+      ui->actionIgnoreToday->setText(tr ("Skip worked today (auto-calling)"));
+      ui->actionHighlightToday->setText(tr ("Highlight callsigns worked today"));
     }
 
     auto const set_button_state = [less_coloring = m_config.button_coloring_disabled ()] (QPushButton * button, State state) {
@@ -19202,53 +19800,608 @@ void MainWindow::on_actionErase_Tx_Log_triggered()
   }
 }
 
-void MainWindow::addCallsignToignoreList()
+void MainWindow::openDecodeRulesEditor ()
 {
-  if (m_hisCall!="") {
-    QFile ignoreFile {writable_file_path (m_config.writeable_data_dir (), "ignore.list")};
-    ensure_parent_directory (ignoreFile.fileName ());
-    if(ignoreFile.open(QIODevice::Text | QIODevice::Append)) {
-      QString ignoreEntry= (m_hisCall + ",");
-      QTextStream out(&ignoreFile);
-      out << ignoreEntry <<
-  #if QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
-                   endl
-  #else
-                   Qt::endl
-  #endif
-                   ;
-      ignoreFile.close();
-      QTimer::singleShot (2000, this, [=] {read_ignoreList();});
-      QTimer::singleShot (7000, this, [=] {read_ignoreList();});
-      MessageBox::information_message (this, tr ("\"%1\" added to Ignore List").arg (m_hisCall));
+  if (!m_config.unified_decode_rules_available ())
+    {
+      m_config.select_decode_rules_page ();
+      on_actionSettings_triggered ();
     }
-  }
+  else if (m_config.edit_decode_rules (this))
+    {
+      cancelBestSPForCQSelection ();
+      check_button_color ();
+    }
 }
 
-void MainWindow::read_ignoreList()
+void MainWindow::updateHiddenStationsActionLabel ()
 {
-    auto const previous = ignoreList;
-    QFile ignoreFile {writable_file_path (m_config.writeable_data_dir (), "ignore.list")};
-    QTextStream ignoreStream(&ignoreFile);
-    if(ignoreFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        ignoreList = ignoreStream.readAll();
-        ignoreFile.close();
-    } else if (!ignoreFile.exists ()) {
-        ignoreList.clear ();
-    }
-    if (ignoreList != previous) refreshCallRosterPresentation ();
+  if (!m_hiddenStationsAction) return;
+  auto const active = m_config.builtin_decode_rules ().active_hidden_station_count ();
+  m_hiddenStationsAction->setText (active > 0
+    ? tr ("Hidden Stations (%1)…").arg (active)
+    : tr ("Hidden Stations…"));
 }
 
-void MainWindow::on_actionErase_Ignore_List_triggered()
+void MainWindow::hideStation (QString const& callsign, bool includePortable)
 {
-  int ret = MessageBox::query_message (this, tr ("Confirm Erase"),
-          tr ("Are you sure you want to erase the Ignore List?"));
-  if(ret==MessageBox::Yes) {
-    QFile ignoreFile {writable_file_path (m_config.writeable_data_dir (), "ignore.list")};
-    ignoreFile.remove();
-    ignoreList = "";
-    refreshCallRosterPresentation ();
-  }
+  auto const normalized = Radio::normalize_callsign (callsign);
+  if (normalized.isEmpty ()) return;
+  if (!DecodeRules::is_valid_hidden_station_callsign (normalized))
+    {
+      showStatusMessage (tr ("\"%1\" is not a valid callsign to hide.").arg (normalized));
+      return;
+    }
+  if (m_config.decode_rule_editor_active ())
+    {
+      m_config.raise_active_decode_rule_editor ();
+      return;
+    }
+  auto const resolve_portable_base = [this] (QString const& call) {
+    auto const base = Radio::suggested_portable_base (call, [this] (QString const& token) {
+      return isKnownDxccPrefix (token);
+    });
+    return (!base.isEmpty () && base != call && !base.contains (QLatin1Char ('/'))) ? base : QString {};
+  };
+  auto const prior_list = m_config.builtin_decode_rules ().hidden_stations;
+  DecodeRules::HiddenStationEntry saved_entry;
+  bool limit_reached {false};
+  bool list_changed {false};
+  bool added_only {false};
+  bool const saved = m_config.mutate_hidden_stations ([&] (auto& list) {
+    auto it = std::find_if (list.begin (), list.end (), [&normalized] (auto const& e) {
+      return Radio::normalize_callsign (e.callsign_) == normalized;
+    });
+    if (it != list.end ())
+      {
+        auto updated = *it;
+        updated.enabled_ = true;
+        updated.skip_only_ = false;
+        updated.include_portable_ = updated.include_portable_ || includePortable;
+        if (updated.include_portable_ && updated.portable_base_.isEmpty ())
+          updated.portable_base_ = resolve_portable_base (updated.callsign_);
+        saved_entry = updated;
+        if (!(*it == updated))
+          {
+            *it = updated;
+            list_changed = true;
+          }
+      }
+    else
+      {
+        saved_entry = {normalized, includePortable, true, false,
+                       includePortable ? resolve_portable_base (normalized) : QString {}};
+        bool collapsed_any {false};
+        // Replacing redundant exact entries covered by a new portable entry keeps the count accurate.
+        if (includePortable)
+          {
+            auto const before_collapse = list.size ();
+            list.erase (std::remove_if (list.begin (), list.end (), [&saved_entry] (auto const& existing) {
+              return existing.enabled_ && !existing.skip_only_ && !existing.include_portable_
+                && saved_entry.matches (existing.callsign_);
+            }), list.end ());
+            collapsed_any = list.size () != before_collapse;
+          }
+        if (list.size () >= DecodeRules::maximum_hidden_stations)
+          {
+            limit_reached = true;
+            return;
+          }
+        list.append (saved_entry);
+        list_changed = true;
+        added_only = !collapsed_any;
+      }
+    if (includePortable && saved_entry.include_portable_)
+      {
+        auto const before_size = list.size ();
+        list.erase (std::remove_if (list.begin (), list.end (), [&saved_entry] (auto const& existing) {
+          return existing.callsign_ != saved_entry.callsign_
+            && existing.enabled_ && !existing.skip_only_ && !existing.include_portable_
+            && saved_entry.matches (existing.callsign_);
+        }), list.end ());
+        if (list.size () != before_size)
+          {
+            list_changed = true;
+            added_only = false;
+          }
+      }
+  });
+  if (limit_reached)
+    {
+      if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+      MessageBox::warning_message (this, tr ("Could not save Hidden Stations"),
+                                   tr ("Hidden Stations is limited to %1 entries.").arg (DecodeRules::maximum_hidden_stations));
+      return;
+    }
+  if (!saved)
+    {
+      if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+      MessageBox::warning_message (this, tr ("Could not save Hidden Stations"),
+                                   tr ("The hidden station list could not be written to this profile."));
+      return;
+    }
+  check_button_color ();
+  if (!list_changed)
+    {
+      showStatusMessage (tr ("%1 is already hidden.").arg (normalized));
+      return;
+    }
+
+  auto const after_list = m_config.builtin_decode_rules ().hidden_stations;
+  auto const undo = [this, prior_list, after_list, saved_entry, added_only] {
+    if (m_config.decode_rule_editor_active ())
+      {
+        m_config.raise_active_decode_rule_editor ();
+        return;
+      }
+    if (!m_config.mutate_hidden_stations ([&] (auto& list) {
+      if (list == after_list)
+        {
+          list = prior_list;
+        }
+      else if (added_only)
+        {
+          auto it = std::find (list.begin (), list.end (), saved_entry);
+          if (it != list.end ()) list.erase (it);
+        }
+    }))
+      {
+        MessageBox::warning_message (this, tr ("Could not save Hidden Stations"),
+                                     tr ("The hidden station list could not be written to this profile."));
+        return;
+      }
+    check_button_color ();
+  };
+  if (isActiveQsoPartner (normalized))
+    {
+      bandActivityDisplay ()->showHideConfirmation (
+        tr ("Active QSO with %1 continues; hidden afterward").arg (normalized), {}, {}, undo);
+    }
+  else if (!saved_entry.include_portable_ && normalized.contains (QLatin1Char ('/')))
+    {
+      auto const base = resolve_portable_base (normalized);
+      if (!base.isEmpty () && base != normalized)
+        {
+          bandActivityDisplay ()->showHideConfirmation (
+            tr ("%1 hidden").arg (normalized),
+            tr ("Hide all %1 portable").arg (base),
+            [this, base] { hideStation (base, true); },
+            undo);
+        }
+      else
+        {
+          bandActivityDisplay ()->showHideConfirmation (
+            tr ("%1 hidden").arg (normalized),
+            tr ("Include portable"),
+            [this, normalized] { hideStation (normalized, true); },
+            undo);
+        }
+    }
+  else if (!saved_entry.include_portable_)
+    {
+      bandActivityDisplay ()->showHideConfirmation (
+        tr ("%1 hidden").arg (normalized),
+        tr ("Include portable"),
+        [this, normalized] { hideStation (normalized, true); },
+        undo);
+    }
+  else
+    {
+      bandActivityDisplay ()->showHideConfirmation (
+        tr ("%1 (incl. portable) hidden").arg (normalized), {}, {}, undo);
+    }
+}
+
+void MainWindow::unhideStation (QString const& callsign)
+{
+  auto const normalized = Radio::normalize_callsign (callsign);
+  if (normalized.isEmpty ()) return;
+  if (m_config.decode_rule_editor_active ())
+    {
+      m_config.raise_active_decode_rule_editor ();
+      return;
+    }
+  auto const prior_list = m_config.builtin_decode_rules ().hidden_stations;
+  QList<DecodeRules::HiddenStationEntry> removed;
+  if (!m_config.mutate_hidden_stations ([&normalized, &removed] (auto& list) {
+    auto it = std::remove_if (list.begin (), list.end (), [&normalized, &removed] (auto const& entry) {
+      bool const hit = entry.enabled_ && !entry.skip_only_ && entry.matches (normalized);
+      if (hit) removed.append (entry);
+      return hit;
+    });
+    list.erase (it, list.end ());
+  }))
+    {
+      if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+      MessageBox::warning_message (this, tr ("Could not save Hidden Stations"),
+                                   tr ("The hidden station list could not be written to this profile."));
+      return;
+    }
+  check_button_color ();
+  if (removed.isEmpty ()) return;
+
+  auto const after_list = m_config.builtin_decode_rules ().hidden_stations;
+  auto const undo = [this, prior_list, after_list] {
+    if (m_config.decode_rule_editor_active ())
+      {
+        m_config.raise_active_decode_rule_editor ();
+        return;
+      }
+    if (!m_config.mutate_hidden_stations ([&] (auto& list) {
+      if (list == after_list) list = prior_list;
+    }))
+      {
+        MessageBox::warning_message (this, tr ("Could not save Hidden Stations"),
+                                     tr ("The hidden station list could not be written to this profile."));
+        return;
+      }
+    check_button_color ();
+  };
+  bool const removed_portable = std::any_of (removed.cbegin (), removed.cend (), [] (auto const& e) {
+    return e.include_portable_;
+  });
+  auto const message = removed_portable
+    ? tr ("%1 unhidden (removed portable hide rule)").arg (normalized)
+    : tr ("%1 unhidden").arg (normalized);
+  bandActivityDisplay ()->showHideConfirmation (message, {}, {}, undo);
+}
+
+QString MainWindow::plainFilterReason (QString const& ruleKey, QString const& band) const
+{
+  if (ruleKey == QLatin1String ("HideB4"))
+    return band.isEmpty () ? tr ("Worked before on this band") : tr ("Worked before on %1").arg (band);
+  if (ruleKey == QLatin1String ("HideToday"))
+    return m_config.twoDays () ? tr ("Worked today or yesterday") : tr ("Worked today");
+  if (ruleKey == QLatin1String ("Blacklisted")) return tr ("Blacklist matched");
+  if (ruleKey == QLatin1String ("Whitelisted")) return tr ("Not in Whitelist");
+  if (ruleKey == QLatin1String ("HideEU")) return tr ("Continent: Europe");
+  if (ruleKey == QLatin1String ("HideNA")) return tr ("Continent: North America");
+  if (ruleKey == QLatin1String ("HideSA")) return tr ("Continent: South America");
+  if (ruleKey == QLatin1String ("HideAS")) return tr ("Continent: Asia");
+  if (ruleKey == QLatin1String ("HideAF")) return tr ("Continent: Africa");
+  if (ruleKey == QLatin1String ("HideOC")) return tr ("Continent: Oceania");
+  if (ruleKey == QLatin1String ("HideAN")) return tr ("Continent: Antarctica");
+  if (ruleKey == QLatin1String ("HideTerritory1"))
+    return tr ("Country: %1").arg (m_config.Territory1 ().isEmpty () ? tr ("Territory 1") : m_config.Territory1 ());
+  if (ruleKey == QLatin1String ("HideTerritory2"))
+    return tr ("Country: %1").arg (m_config.Territory2 ().isEmpty () ? tr ("Territory 2") : m_config.Territory2 ());
+  if (ruleKey == QLatin1String ("HideTerritory3"))
+    return tr ("Country: %1").arg (m_config.Territory3 ().isEmpty () ? tr ("Territory 3") : m_config.Territory3 ());
+  if (ruleKey == QLatin1String ("HideTerritory4"))
+    return tr ("Country: %1").arg (m_config.Territory4 ().isEmpty () ? tr ("Territory 4") : m_config.Territory4 ());
+  return ruleKey.isEmpty () ? tr ("Filtered") : ruleKey;
+}
+
+void MainWindow::recordHiddenDecode (DecodedText const& message, QString const& band, QString const& mode,
+                                     QString const& reason, bool fromHiddenStation, bool hiddenCaller,
+                                     bool playback)
+{
+  if (playback || m_diskData) return;
+  auto const utc = QDateTime::currentDateTimeUtc ().toString (QStringLiteral ("hh:mm"));
+  auto const sender = message.fields ().sender;
+  auto const payload = message.payload ().trimmed ();
+  auto const id = m_recentHiddenDecodes.isEmpty () ? 1 : m_recentHiddenDecodes.first ().id + 1;
+  m_recentHiddenDecodes.prepend (RecentHiddenDecode {
+    id, utc, band, mode, sender, payload.isEmpty () ? message.string ().trimmed () : payload,
+    reason, fromHiddenStation
+  });
+  while (m_recentHiddenDecodes.size () > 15) m_recentHiddenDecodes.removeLast ();
+
+  if (hiddenCaller && !sender.isEmpty ())
+    {
+      auto const normalized = Radio::normalize_callsign (sender);
+      m_hiddenCallers.erase (std::remove_if (m_hiddenCallers.begin (), m_hiddenCallers.end (),
+        [&normalized] (auto const& existing) {
+          return Radio::normalize_callsign (existing.callsign) == normalized;
+        }), m_hiddenCallers.end ());
+      m_hiddenCallers.prepend (HiddenCallerEntry {
+        sender, utc, payload.isEmpty () ? message.string ().trimmed () : payload
+      });
+      while (m_hiddenCallers.size () > 10) m_hiddenCallers.removeLast ();
+      updateFilterStatusButton ();
+    }
+  else if (m_filterStatusPopup && m_filterStatusPopup->isVisible ())
+    {
+      m_filterStatusPopup->queueSnapshot ([this] { return buildFilterStatusSnapshot (); });
+    }
+}
+
+FilterStatusSnapshot MainWindow::buildFilterStatusSnapshot (bool includeRecent)
+{
+  FilterStatusSnapshot snap;
+  snap.bypass = ui->cbBypass->isChecked ();
+  bool const unified_available = m_config.unified_decode_rules_available ();
+  snap.hiddenCallers = m_hiddenCallers;
+  for (auto& caller : snap.hiddenCallers) caller.canUnhide = unified_available;
+  auto const& builtins = m_config.builtin_decode_rules ();
+  if (includeRecent)
+    {
+      snap.recentHidden = m_recentHiddenDecodes;
+      for (auto& record : snap.recentHidden)
+        record.canUnhide = unified_available && record.fromHiddenStation
+          && builtins.matches_hidden_station (record.sender);
+    }
+
+  auto const toggle_off = [this] (QString const& key) {
+    return [this, key] {
+      if (m_config.decode_rule_editor_active ())
+        {
+          if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+          m_config.raise_active_decode_rule_editor ();
+          return;
+        }
+      if (!m_config.set_decode_rule_menu_switch (key, false))
+        {
+          if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+          MessageBox::warning_message (this, tr ("Could not save filter setting"),
+                                       tr ("The filter setting could not be written to this profile."));
+        }
+      check_button_color ();
+      updateFilterStatusButton ();
+    };
+  };
+
+  auto const toggle_worked_off = [this] (QString const& hide_key, QString const& skip_key) {
+    return [this, hide_key, skip_key] {
+      if (m_config.decode_rule_editor_active ())
+        {
+          if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+          m_config.raise_active_decode_rule_editor ();
+          return;
+        }
+      if (!m_config.set_worked_filter_mode (hide_key, skip_key, false, false))
+        {
+          if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+          MessageBox::warning_message (this, tr ("Could not save filter setting"),
+                                       tr ("The filter setting could not be written to this profile."));
+        }
+      check_button_color ();
+      updateFilterStatusButton ();
+    };
+  };
+
+  bool const wait_pounce_only = m_config.filters_for_Wait_and_Pounce_only ();
+  auto const scope_suffix = wait_pounce_only ? tr (" (auto-calling only)") : QString {};
+
+  auto const active_hidden = builtins.active_hidden_station_count ();
+  auto const skip_only = builtins.active_skip_only_station_count ();
+  if (active_hidden > 0 || skip_only > 0)
+    {
+      auto title = active_hidden > 0 ? tr ("Hidden stations (%1 active)").arg (active_hidden) : QString {};
+      if (skip_only > 0)
+        {
+          if (!title.isEmpty ()) title += QStringLiteral (" · ");
+          title += tr ("Auto-calling only (%1 skipped)").arg (skip_only);
+        }
+      snap.activeFilters.append ({
+        QStringLiteral ("HiddenStations"), title,
+        tr ("Edit…"),
+        [this] {
+          if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+          if (!m_config.unified_decode_rules_available ())
+            {
+              m_config.select_decode_rules_page ();
+              on_actionSettings_triggered ();
+            }
+          else if (m_config.edit_hidden_stations (this))
+            {
+              cancelBestSPForCQSelection ();
+              check_button_color ();
+            }
+        }
+      });
+    }
+  if (ui->actionHideB4->isChecked ())
+    snap.activeFilters.append ({QStringLiteral ("HideB4"),
+                                wait_pounce_only ? tr ("Worked before on band (auto-calling only)")
+                                                 : tr ("Worked before on band (Hide)"),
+                                tr ("Off"), toggle_worked_off (QStringLiteral ("HideB4"), QStringLiteral ("IgnoreB4"))});
+  else if (ui->actionIgnoreB4->isChecked ())
+    snap.activeFilters.append ({QStringLiteral ("IgnoreB4"),
+                                tr ("Worked before on band (skip auto-calling)"),
+                                tr ("Off"), toggle_worked_off (QStringLiteral ("HideB4"), QStringLiteral ("IgnoreB4"))});
+  if (ui->actionHideToday->isChecked ())
+    snap.activeFilters.append ({
+      QStringLiteral ("HideToday"),
+      wait_pounce_only
+        ? (m_config.twoDays () ? tr ("Worked today or yesterday (auto-calling only)")
+                               : tr ("Worked today (auto-calling only)"))
+        : (m_config.twoDays () ? tr ("Worked today or yesterday (Hide)")
+                               : tr ("Worked today (Hide)")),
+      tr ("Off"), toggle_worked_off (QStringLiteral ("HideToday"), QStringLiteral ("IgnoreToday"))
+    });
+  else if (ui->actionIgnoreToday->isChecked ())
+    snap.activeFilters.append ({
+      QStringLiteral ("IgnoreToday"),
+      m_config.twoDays () ? tr ("Worked today or yesterday (skip auto-calling)")
+                          : tr ("Worked today (skip auto-calling)"),
+      tr ("Off"), toggle_worked_off (QStringLiteral ("HideToday"), QStringLiteral ("IgnoreToday"))
+    });
+  if (cqOnlyActive ())
+    {
+      snap.activeFilters.append ({
+        QStringLiteral ("CQOnly"), tr ("CQ only"), tr ("Off"),
+        [this] { ui->cbCQonly->setChecked (false); }
+      });
+    }
+
+  QStringList continents;
+  struct ContItem { QAction * action; char const * key; char const * code; };
+  ContItem const cont_items[] = {
+    {ui->actionHideEU, "HideEU", "EU"}, {ui->actionHideNA, "HideNA", "NA"},
+    {ui->actionHideSA, "HideSA", "SA"}, {ui->actionHideAS, "HideAS", "AS"},
+    {ui->actionHideAF, "HideAF", "AF"}, {ui->actionHideOC, "HideOC", "OC"},
+    {ui->actionHideAN, "HideAN", "AN"},
+  };
+  for (auto const& c : cont_items)
+    if (c.action->isChecked ()) continents << QString::fromLatin1 (c.code);
+  if (!continents.isEmpty ())
+    {
+      snap.activeFilters.append ({
+        QStringLiteral ("Continents"),
+        (wait_pounce_only ? tr ("Continents filtered (auto-calling only): %1")
+                          : tr ("Continents hidden: %1")).arg (continents.join (QStringLiteral (", "))),
+        tr ("Off"),
+        [this] {
+          if (m_config.decode_rule_editor_active ())
+            {
+              if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+              m_config.raise_active_decode_rule_editor ();
+              return;
+            }
+          QVector<QPair<QString, bool>> const clear_all {
+            {QStringLiteral ("HideEU"), false}, {QStringLiteral ("HideNA"), false},
+            {QStringLiteral ("HideSA"), false}, {QStringLiteral ("HideAS"), false},
+            {QStringLiteral ("HideAF"), false}, {QStringLiteral ("HideOC"), false},
+            {QStringLiteral ("HideAN"), false},
+          };
+          if (!m_config.set_decode_rule_menu_switches (clear_all))
+            {
+              if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+              MessageBox::warning_message (this, tr ("Could not save filter setting"),
+                                           tr ("The filter setting could not be written to this profile."));
+            }
+          check_button_color ();
+          updateFilterStatusButton ();
+        }
+      });
+    }
+
+  auto add_territory = [&] (QAction * act, QString const& key, QString const& name, int idx) {
+    if (act->isChecked ())
+      snap.activeFilters.append ({
+        key,
+        (wait_pounce_only ? tr ("Country filtered (auto-calling only): %1")
+                          : tr ("Country hidden: %1")).arg (name.isEmpty () ? tr ("Territory %1").arg (idx) : name),
+        tr ("Off"), toggle_off (key)
+      });
+  };
+  add_territory (ui->actionHideTerritory1, QStringLiteral ("HideTerritory1"), m_config.Territory1 (), 1);
+  add_territory (ui->actionHideTerritory2, QStringLiteral ("HideTerritory2"), m_config.Territory2 (), 2);
+  add_territory (ui->actionHideTerritory3, QStringLiteral ("HideTerritory3"), m_config.Territory3 (), 3);
+  add_territory (ui->actionHideTerritory4, QStringLiteral ("HideTerritory4"), m_config.Territory4 (), 4);
+
+  if (m_specOp == SpecOp::NONE || m_specOp == SpecOp::HOUND)
+    {
+      auto count_non_empty = [] (QStringList const& list) {
+        int count {0};
+        for (auto const& s : list)
+          if (!s.trimmed ().isEmpty ()) ++count;
+        return count;
+      };
+      if (m_config.Blacklisted ())
+        snap.activeFilters.append ({
+          QStringLiteral ("Blacklisted"),
+          tr ("Hide messages containing (%1)").arg (count_non_empty (m_config.blacklist_keywords ())) + scope_suffix,
+          tr ("Off"), toggle_off (QStringLiteral ("Blacklisted"))
+        });
+      if (m_config.Whitelisted ())
+        snap.activeFilters.append ({
+          QStringLiteral ("Whitelisted"),
+          tr ("Show only messages containing (%1)").arg (count_non_empty (m_config.whitelist_keywords ())) + scope_suffix,
+          tr ("Off"), toggle_off (QStringLiteral ("Whitelisted"))
+        });
+    }
+  if (m_specOp == SpecOp::NONE && m_mode != "JTTY" && m_mode != "WSPR" && m_mode != "Echo" && m_mode != "FreqCal"
+      && m_config.decode_rule_filters_enabled ())
+    {
+      snap.activeFilters.append ({
+        QStringLiteral ("CustomHide"), tr ("Custom Hide rules"), tr ("Edit…"),
+        [this] {
+          if (m_filterStatusPopup) m_filterStatusPopup->hide ();
+          if (!m_config.unified_decode_rules_available ())
+            {
+              m_config.select_decode_rules_page ();
+              on_actionSettings_triggered ();
+            }
+          else if (m_config.edit_advanced_decode_rules (this))
+            {
+              cancelBestSPForCQSelection ();
+              check_button_color ();
+            }
+        }
+      });
+    }
+  return snap;
+}
+
+void MainWindow::updateFilterStatusButton ()
+{
+  if (!m_filterStatusButton) return;
+  auto const snap = buildFilterStatusSnapshot (false);
+  int const count = snap.activeFilters.size ();
+  bool const bypass = snap.bypass;
+  bool const cq_only = cqOnlyActive ();
+  bool const has_callers = !snap.hiddenCallers.isEmpty ();
+  bool const show_btn = count > 0 || has_callers || bypass;
+  m_filterStatusButton->setVisible (show_btn);
+  if (show_btn)
+    {
+      QString text;
+      State state = State::Information;
+      if (bypass && cq_only)
+        {
+          text = tr ("Filters bypassed · CQ only");
+          state = State::Information;
+        }
+      else if (bypass)
+        {
+          text = tr ("Filters bypassed (BP)");
+          state = State::Active;
+        }
+      else if (count > 0)
+        {
+          text = tr ("Filters On (%1)").arg (count);
+          state = State::Information;
+        }
+      else
+        {
+          text = tr ("Hidden callers");
+          state = State::Information;
+        }
+      if (has_callers)
+        text += snap.hiddenCallers.size () == 1
+          ? tr (" · 1 hidden caller")
+          : tr (" · %1 hidden callers").arg (snap.hiddenCallers.size ());
+      m_filterStatusButton->setText (text);
+      m_filterStatusButton->setAccessibleName (text);
+      Theme::setState (m_filterStatusButton, state);
+    }
+  else
+    {
+      m_filterStatusButton->setAccessibleName (tr ("Filter status"));
+    }
+  if (m_filterStatusPopup && m_filterStatusPopup->isVisible ())
+    m_filterStatusPopup->queueSnapshot ([this] { return buildFilterStatusSnapshot (); });
+}
+
+void MainWindow::showFilterStatusPopup ()
+{
+  if (!m_filterStatusPopup)
+    {
+      m_filterStatusPopup = new FilterStatusPopup {this};
+      connect (m_filterStatusPopup, &FilterStatusPopup::bypassToggled, ui->cbBypass, &QCheckBox::setChecked);
+      connect (m_filterStatusPopup, &FilterStatusPopup::unhideStationRequested, this, &MainWindow::unhideStation);
+      connect (m_filterStatusPopup, &FilterStatusPopup::dismissHiddenCallersRequested, this, [this] {
+        m_hiddenCallers.clear ();
+        updateFilterStatusButton ();
+      });
+      connect (m_filterStatusPopup, &FilterStatusPopup::editFiltersRequested, this, &MainWindow::openDecodeRulesEditor);
+      connect (m_filterStatusPopup, &FilterStatusPopup::openAdvancedRulesRequested, this, [this] {
+        if (!m_config.unified_decode_rules_available ())
+          {
+            m_config.select_decode_rules_page ();
+            on_actionSettings_triggered ();
+          }
+        else if (m_config.edit_advanced_decode_rules (this))
+          {
+            cancelBestSPForCQSelection ();
+            check_button_color ();
+          }
+      });
+    }
+  m_filterStatusPopup->setSnapshot (buildFilterStatusSnapshot ());
+  m_filterStatusPopup->popupAbove (m_filterStatusButton);
 }
 
 void MainWindow::read_ALLCALL7()
@@ -19381,7 +20534,7 @@ MainWindow::WaitReaction MainWindow::processWaitReplyCall(
   auto const receivedPeriod = source == DecodedMessageReaction::WaitDecodeSource::SlowDecoder
     ? m_activeJt9Decode.context.sequenceStart : m_dateTimeSeqStart;
   auto stale = [this] (std::optional<WaitRetryContext> const& attempt) {
-    return attempt && (attempt->call != Radio::base_callsign(m_hisCall)
+    return attempt && (!isWaitStation (attempt->call)
       || attempt->mode != m_mode || attempt->band != nominalRxBand () || attempt->period != m_TRperiod);
   };
   if (stale(m_waitReplyAttempt)) cancelWaitRetry(true);
@@ -19390,7 +20543,8 @@ MainWindow::WaitReaction MainWindow::processWaitReplyCall(
 
   if (!waitDecodeEligible (source, m_mode, m_specOp)) return DecodedMessageReaction::ReactionDisposition::NoReaction;
   auto snapshot = qsoReactionSnapshot();
-  snapshot.waitStationIgnored = ui->actionIgnoreIgnored->isChecked () && waitStationOnIgnoreList (message.fields ().sender);
+  snapshot.waitStationIgnored = m_config.builtin_decode_rules ().skips_station (message.fields ().sender, true)
+    && !isActiveQsoPartner (message.fields ().sender);
   auto const plan = DecodedMessageReaction::planWaitReplyCall(message, snapshot, source);
   if (!applyWaitReactionPlan(plan, message, block_right_display))
     return DecodedMessageReaction::ReactionDisposition::NoReaction;
@@ -19400,6 +20554,7 @@ MainWindow::WaitReaction MainWindow::processWaitReplyCall(
 bool MainWindow::waitDecodeEligible (DecodedMessageReaction::WaitDecodeSource source, QString const& mode,
                                     SpecialOperatingActivity activity) const
 {
+  if (m_dxSelectedWithoutTx) return false;
   bool const waitFeaturesEnabled = m_config.Wait_features_enabled();
   WaitFeatureContext const waitContext {
     mode,
@@ -19461,7 +20616,7 @@ DecodeOutputPlan::VisibilityFilterContext MainWindow::visibilityFilterContext (D
   visibility.hideAfrica = enabled (ui->actionHideAF, QStringLiteral ("HideAF"));
   visibility.hideOceania = enabled (ui->actionHideOC, QStringLiteral ("HideOC"));
   visibility.hideAntarctica = enabled (ui->actionHideAN, QStringLiteral ("HideAN"));
-  visibility.hideIgnored = enabled (ui->actionHideIgnored, QStringLiteral ("HideIgnored"));
+  visibility.hideIgnored = false;
   visibility.hideWorkedToday = enabled (ui->actionHideToday, QStringLiteral ("HideToday"));
   return visibility;
 }
@@ -19508,6 +20663,169 @@ MessageFilterLogic::FilterContext MainWindow::msk144FilterContext (
   return context;
 }
 
+bool MainWindow::isActiveQsoPartner (QString const& sender) const
+{
+  if (sender.isEmpty ()) return false;
+  auto const normalizedSender = Radio::normalize_callsign (sender);
+  if (m_mode == QLatin1String ("FT8") && m_specOp == SpecOp::FOX)
+    {
+      if (m_foxQSOinProgress.contains (normalizedSender)) return true;
+      if (!normalizedSender.contains (QLatin1Char ('/')))
+        {
+          QString matched;
+          for (auto const& hound : m_foxQSOinProgress)
+            {
+              auto const normalizedHound = Radio::normalize_callsign (hound);
+              if (normalizedHound.contains (QLatin1Char ('/'))
+                  && Radio::base_callsign (normalizedHound) == normalizedSender)
+                {
+                  if (!matched.isEmpty ()) return false;
+                  matched = normalizedHound;
+                }
+            }
+          if (!matched.isEmpty ()) return true;
+        }
+      return false;
+    }
+  if (m_hisCall.isEmpty () || m_bCallingCQ) return false;
+  if (!m_auto && !m_transmitting) return false;
+  if (m_QSOProgress == CALLING) return false;
+  return DecodedMessageReaction::isSelectedStation (
+    normalizedSender, m_hisCall, m_mode, m_specOp, m_config.superFox ());
+}
+
+bool MainWindow::isStationHidden (QString const& sender) const
+{
+  return m_config.builtin_decode_rules ().matches_hidden_station (sender);
+}
+
+bool MainWindow::isStationHiddenPortable (QString const& base) const
+{
+  auto const normalized = Radio::normalize_callsign (base);
+  if (normalized.isEmpty ()) return false;
+  auto const& entries = m_config.builtin_decode_rules ().hidden_stations;
+  return std::any_of (entries.cbegin (), entries.cend (), [&normalized] (auto const& entry) {
+    return entry.enabled_ && !entry.skip_only_ && entry.include_portable_ && entry.matches (normalized);
+  });
+}
+
+MainWindow::HiddenDecodePresentation MainWindow::hiddenDecodePresentation (
+  DecodedText const& decoded, QString const& sender, QString const& operatorCall,
+  DecodeRules::BuiltinRuleSettings const * draft) const
+{
+  auto const& rules = draft ? *draft : m_config.builtin_decode_rules ();
+  HiddenDecodePresentation result;
+  bool const matched = rules.matches_hidden_station (sender, &result.entry);
+  result.muteAlerts = matched;
+  result.hidden = matched && !isActiveQsoPartner (sender);
+  if (result.hidden)
+    {
+      result.caller = DecodeRules::addressed_to_operator (decoded, operatorCall);
+      result.revealCaller = result.caller && rules.enabled (QStringLiteral ("ShowHiddenCallers"));
+      result.suppress = !result.revealCaller && !ui->cbBypass->isChecked ();
+    }
+  return result;
+}
+
+QString MainWindow::hiddenStationReason (DecodeRules::HiddenStationEntry const& entry) const
+{
+  return entry.include_portable_ ? tr ("Hidden station (%1 + portable)").arg (entry.callsign_)
+                                 : tr ("Hidden station (%1)").arg (entry.callsign_);
+}
+
+void MainWindow::rebuildDisplayedHoundCallers ()
+{
+  QStringList visible;
+  if (!m_rawHoundCallers.isEmpty ())
+    {
+      for (auto const& line : m_rawHoundCallers.split (QLatin1Char ('\n'), Qt::SkipEmptyParts))
+        {
+          if (suppressHoundCaller (line.section (QLatin1Char (' '), 0, 0))) continue;
+          visible << line;
+          if (m_Nlist > 0 && visible.size () >= m_Nlist) break;
+        }
+    }
+  m_nSortedHounds = visible.size ();
+  m_houndCallers = visible.isEmpty () ? QString {} : visible.join (QLatin1Char ('\n')) + QLatin1Char ('\n');
+}
+
+void MainWindow::pruneHiddenHoundQueue ()
+{
+  if (m_mode != QLatin1String ("FT8") || m_specOp != SpecOp::FOX || m_houndQueue.isEmpty ()) return;
+  bool changed {false};
+  for (auto it = m_houndQueue.begin (); it != m_houndQueue.end ();)
+    {
+      auto const hc = it->mid (0, 12).trimmed ();
+      if (isStationHidden (hc) && !isActiveQsoPartner (hc))
+        {
+          it = m_houndQueue.erase (it);
+          changed = true;
+        }
+      else ++it;
+    }
+  if (changed) refreshHoundQueueDisplay ();
+}
+
+void MainWindow::refreshHiddenStationPresentation ()
+{
+  auto const& rules = m_config.builtin_decode_rules ();
+  if (!ui->cbBypass->isChecked () && rules.active_hidden_station_count () > 0)
+    {
+      bool const revealCallers = rules.enabled (QStringLiteral ("ShowHiddenCallers"));
+      auto const myCall = m_config.my_callsign ();
+      auto const remove = [this, &rules, revealCallers, &myCall] (
+        QString const& call, WaterfallCalls::Kind kind, QString const& line) {
+        bool isCaller = kind == WaterfallCalls::Kind::Me;
+        if (revealCallers && !line.isEmpty () && !line.startsWith (QLatin1String ("WSPR ")))
+          isCaller = DecodeRules::addressed_to_operator (DecodedText {line, m_mode}, myCall);
+        return !(revealCallers && isCaller)
+          && rules.matches_hidden_station (call) && !isActiveQsoPartner (call);
+      };
+      if (m_wideGraph) m_wideGraph->removeCallLabelsWhere (remove);
+      if (m_iqWaterfall) m_iqWaterfall->removeCallLabelsWhere (remove);
+    }
+  if (m_mode == QLatin1String ("Q65") && m_ActiveStationsWidget)
+    {
+      if (m_specOp == SpecOp::Q65_PILEUP || m_specOp == SpecOp::NA_VHF
+          || m_specOp == SpecOp::ARRL_DIGI || m_specOp == SpecOp::WW_DIGI)
+        refreshPileupList ();
+      else
+        displayQ65ActiveStations ();
+    }
+  if (m_mode != QLatin1String ("FT8") || m_specOp != SpecOp::FOX) return;
+  pruneHiddenHoundQueue ();
+  if (m_rawHoundCallers.isEmpty ()) return;
+  rebuildDisplayedHoundCallers ();
+  showHoundCallers ();
+}
+
+bool MainWindow::suppressHoundCaller (QString const& call) const
+{
+  auto const& rules = m_config.builtin_decode_rules ();
+  return !ui->cbBypass->isChecked () && !rules.enabled (QStringLiteral ("ShowHiddenCallers"))
+    && rules.matches_hidden_station (call) && !isActiveQsoPartner (call);
+}
+
+void MainWindow::showHoundCallers ()
+{
+  auto * pane = bandActivityDisplay ();
+  pane->setHighlightedHoundText (m_houndCallers);
+  for (auto const& line : m_houndCallers.split (QLatin1Char ('\n'), Qt::SkipEmptyParts))
+    {
+      auto const call = line.section (QLatin1Char (' '), 0, 0);
+      if (isStationHidden (call) && !isActiveQsoPartner (call))
+        pane->highlight_displayed_callsign (call, Theme::Text::Blocked);
+    }
+}
+
+bool MainWindow::isKnownDxccPrefix (QString const& token, std::optional<bool> includeWae) const
+{
+  if (!m_logBook.countries ()) return false;
+  bool const useWae = includeWae.value_or (m_config.include_WAE_entities ());
+  return m_logBook.countries ()->is_known_prefix (
+    token, useWae ? AD1CCty::EntityView::WAE : AD1CCty::EntityView::DXCC);
+}
+
 DecodeOutputPlan::SelectionExclusions MainWindow::selectionExclusions (
   DecodeClassification const& facts, QDate const& todayUtc, DecodeRules::BuiltinRuleSettings const * draft,
   bool example) const
@@ -19516,11 +20834,14 @@ DecodeOutputPlan::SelectionExclusions MainWindow::selectionExclusions (
     return draft ? draft->enabled (key) : action->isChecked ();
   };
   DecodeOutputPlan::SelectionFilterContext context;
-  context.ignoreListed = enabled (ui->actionIgnoreIgnored, QStringLiteral ("IgnoreIgnored"));
-  context.ignoreWorkedOnBand = enabled (ui->actionIgnoreB4, QStringLiteral ("IgnoreB4"));
   context.bypass = ui->cbBypass->isChecked ();
-  if (!example && context.ignoreListed) context.ignoreList = ignoreList;
-  if (!example && enabled (ui->actionIgnoreToday, QStringLiteral ("IgnoreToday")))
+  auto const& rules = draft ? *draft : m_config.builtin_decode_rules ();
+  context.hiddenStation = !example && rules.skips_station (facts.sender) && !isActiveQsoPartner (facts.sender);
+  context.ignoreWorkedOnBand = enabled (ui->actionIgnoreB4, QStringLiteral ("IgnoreB4"))
+    || enabled (ui->actionHideB4, QStringLiteral ("HideB4"));
+  bool const skipToday = enabled (ui->actionIgnoreToday, QStringLiteral ("IgnoreToday"))
+    || enabled (ui->actionHideToday, QStringLiteral ("HideToday"));
+  if (!example && skipToday)
     context.ignoreWorkedToday = recentLookup (todayUtc, draft ? draft->enabled (QStringLiteral ("TwoDays")) : m_config.twoDays ());
   return DecodeOutputPlan::selectionExclusions (facts.sender, facts.workedOnBand && facts.workedOnBand->call, context);
 }
@@ -19540,7 +20861,6 @@ DecodeOutputPlan::KeywordFilterDecision MainWindow::decodeFilterDecision (
   auto visibility = visibilityFilterContext (draft);
   visibility.alreadyFiltered = keywordDecision.filtered;
   visibility.alwaysPassed = keywordDecision.alwaysPassed;
-  if (!sample || !sample->example) visibility.ignoreList = ignoreList;
   if (visibility.hideWorkedToday)
     visibility.workedRecently = recentLookup (QDateTime::currentDateTimeUtc ().date (),
                                               rules.enabled (QStringLiteral ("TwoDays")), sample && sample->example);
@@ -19688,12 +21008,12 @@ DecodeRules::DecodeContext MainWindow::decodeRuleContext (DecodedText const& dec
       return callB4onBand;
     };
   context.worked_today_ = recentLookup (QDateTime::currentDateTimeUtc ().date (), m_config.twoDays ());
-  context.ignored_ = [cache = QMap<QString, bool> {}] (QString const& call) mutable {
+  context.ignored_ = [this, cache = QMap<QString, bool> {}] (QString const& call) mutable {
     auto const cached = cache.constFind (call);
     if (cached != cache.cend ()) return cached.value ();
-    bool const ignored = ignoredCall (call);
-    cache.insert (call, ignored);
-    return ignored;
+    bool const hidden = isStationHidden (call);
+    cache.insert (call, hidden);
+    return hidden;
   };
 
   return context;
@@ -19814,7 +21134,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
       whitelist_matched = filter.whitelistMatched;
       if (continue_processing && !sample.example)
         {
-          auto const additional = msk144AdditionalFilterRule (sender, result.bypass, enabled ("HideIgnored"),
+          auto const additional = msk144AdditionalFilterRule (sender, result.bypass,
                                                               enabled ("HideToday"), include_yesterday);
           if (!additional.isEmpty ())
             {
@@ -19850,7 +21170,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
         {"Whitelisted", QT_TR_NOOP ("Whitelist did not match")},
         {"HideB4", QT_TR_NOOP ("Worked before on this band")},
         {"HideToday", QT_TR_NOOP ("Worked recently")},
-        {"HideIgnored", QT_TR_NOOP ("Ignore List")},
+        {"HideIgnored", QT_TR_NOOP ("Hidden stations")},
         {"HideEU", QT_TR_NOOP ("Europe")}, {"HideAS", QT_TR_NOOP ("Asia")},
         {"HideNA", QT_TR_NOOP ("North America")}, {"HideSA", QT_TR_NOOP ("South America")},
         {"HideAF", QT_TR_NOOP ("Africa")}, {"HideOC", QT_TR_NOOP ("Oceania")},
@@ -19866,22 +21186,39 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
       else result.details << tr ("%1 would filter this decode with BP off.").arg (name);
     }
 
-  bool runtime_muted {false};
+  auto const hidden = sample.example ? HiddenDecodePresentation {}
+    : hiddenDecodePresentation (message, sender, sample.context.operator_call_, &draft);
+  bool const effective_hidden = hidden.hidden;
+  bool const hidden_for_alerts = hidden.muteAlerts;
+  bool const hide_station_row = hidden.suppress;
+  if (hide_station_row)
+    {
+      result.hides_band_activity = true;
+      result.details << tr ("Hidden station removes this decode from Band Activity and Rx Frequency, mutes alerts, and skips automatic calling.");
+    }
+  else if (effective_hidden)
+    {
+      result.details << (result.bypass
+        ? tr ("BP shows this hidden station on screen, but keeps it muted and skipped for automatic calling.")
+        : tr ("Still show hidden stations when they call me shows this decode on screen, but keeps it muted and skipped for automatic calling."));
+    }
+
+  auto const exclusions = selectionExclusions (classification, QDateTime::currentDateTimeUtc ().date (),
+                                                &draft, sample.example.has_value ());
   if (continue_processing)
     {
-      auto const exclusions = selectionExclusions (classification, QDateTime::currentDateTimeUtc ().date (),
-                                                    &draft, sample.example.has_value ());
       result.filters_automatic_selection |= exclusions.excluded ();
-      if (exclusions.listed) result.details << tr ("The Ignore List excludes this station from automatic selection.");
+      if (exclusions.listed) result.details << tr ("The station list excludes this station from automatic selection.");
       if (exclusions.workedRecently) result.details << tr ("Worked Today excludes this station from automatic selection.");
       if (exclusions.workedOnBand) result.details << tr ("Worked Before on Band excludes this station from automatic selection.");
-      runtime_muted = DecodeOutputPlan::shouldMuteAlerts (
-        exclusions, pounce || m_auto, result.bypass, !sample.example && ignoredCall (sender));
     }
+  bool const runtime_muted = DecodeOutputPlan::shouldMuteAlerts (
+    exclusions, pounce || m_auto, result.bypass, hidden_for_alerts);
   using namespace DecodedMessageReaction;
   auto const waitSource = msk144 ? WaitDecodeSource::Msk144FastDecoder : WaitDecodeSource::SlowDecoder;
   if (mode == m_mode && !sample.example && !sample.context.playback_
-      && sample.special_activity == SpecOp::NONE && enabled ("IgnoreIgnored") && waitStationOnIgnoreList (sender)
+      && draft.skips_station (sender, true)
+      && !isActiveQsoPartner (sender)
       && waitDecodeEligible (waitSource, mode, sample.special_activity))
     {
       auto snapshot = qsoReactionSnapshot ();
@@ -19892,7 +21229,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
       if (reaction == ReactionDisposition::Reacted || reaction == ReactionDisposition::WaitCallOpening)
         {
           result.filters_automatic_selection = true;
-          result.details << tr ("The Ignore list blocks Wait & Reply/Call for this decode.");
+          result.details << tr ("The station list blocks Wait & Reply/Call for this decode.");
         }
     }
 
@@ -19918,9 +21255,9 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
 
   bool const reaches_row_formatter = band_activity_route && continue_processing && !result.hides_band_activity;
   bool const visible_row = reaches_row_formatter && formatted.visible_under_cq_only;
-  result.keeps_caller_visible = band_activity_route && continue_processing && !sample.routing.filtered_before_rules
-    && keepCallerVisible (draft, message, sample.context.operator_call_, sample.special_activity, sample.context.playback_,
-                          result.bypass, winning_filter, !sample.example);
+  result.keeps_caller_visible = band_activity_route && continue_processing && !sample.routing.filtered_before_rules && !hide_station_row
+    && (hidden.revealCaller || keepCallerVisible (draft, message, sample.context.operator_call_, sample.special_activity,
+                                sample.context.playback_, result.bypass, winning_filter));
   result.hides_band_activity &= !result.keeps_caller_visible;
   result.other_band_activity_suppression = !band_activity_route
     || (reaches_row_formatter && !visible_row && !result.keeps_caller_visible);
@@ -19928,8 +21265,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
   else if (!band_activity_route) result.details << tr ("FT8 Fox uses its dedicated decode display.");
   else if (result.keeps_caller_visible) result.details << tr ("Keep callers visible applies to this decode.");
   else if (reaches_row_formatter && !visible_row) result.details << tr ("CQ-only hides the Band Activity row.");
-  result.suppresses_custom_alert = suppressCustomDecodeAlert (sample.context.playback_, runtime_muted,
-                                                            result.bypass || sample.example.has_value (), sender);
+  result.suppresses_custom_alert = suppressCustomDecodeAlert (sample.context.playback_, runtime_muted);
   result.custom_alert_preview = [this] (DecodeRules::EditorRuleEffects const& effects, DecodeRules::DecodeContext const& context) {
     auto const key = DecodeRules::alert_cooldown_key (effects, context);
     switch (m_customAlertCooldown.state (key, effects.cooldown_seconds))
@@ -19948,7 +21284,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
     result.details << tr ("Entity rules need a known sender and country.");
 
   std::optional<DisplayText::FormattedDecodeRow> rx_row;
-  if (sample.routing.rx_frequency && continue_processing && (!msk144 || reaches_row_formatter))
+  if (sample.routing.rx_frequency && continue_processing && !hide_station_row && (!msk144 || reaches_row_formatter))
     {
       auto rx_options = format_options;
       rx_options.cq_only = false;
@@ -19958,7 +21294,8 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
       rx_row = DisplayText::formatDecodedRow (&m_config, original, classification, m_logBook, rx_options);
     }
   auto const row_alerts = DisplayText::previewDecodeAlerts (draft, message, classification,
-    {reaches_row_formatter ? &formatted : nullptr, rx_row ? &*rx_row : nullptr}, m_config.DXCC (), runtime_muted);
+    {reaches_row_formatter ? &formatted : nullptr, rx_row ? &*rx_row : nullptr}, m_config.DXCC (), runtime_muted,
+    hidden_for_alerts);
   result.queued_alerts = row_alerts.queued;
   if (!row_alerts.coalesced.isEmpty ())
     result.details << tr ("Combined with higher-priority queued alerts: %1.").arg (row_alerts.coalesced.join (QStringLiteral (", ")));
@@ -20002,7 +21339,7 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
       HighlightPolicies::WorkedStatusOptions status;
       status.worked_before_ = enabled ("HighlightB4");
       status.worked_today_ = enabled ("HighlightToday");
-      status.ignored_ = enabled ("HighlightIgnored");
+      status.ignored_ = false;
       status.bypass_ = result.bypass;
       status.territory1_ = enabled ("HighlightTerritory1") ? draft.text (QStringLiteral ("Territory1")) : QString {};
       status.territory2_ = enabled ("HighlightTerritory2") ? draft.text (QStringLiteral ("Territory2")) : QString {};
@@ -20014,7 +21351,6 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
       };
       context.worked_today_ = recentLookup (QDateTime::currentDateTimeUtc ().date (), include_yesterday,
                                             sample.example.has_value ());
-      context.ignored_ = [&sample] (QString const& call) {return !sample.example && ignoredCall (call);};
       HighlightPolicies::WorkedStatusHighlighter highlighter;
       for (auto const& match : highlighter.evaluate (status, context))
         {
@@ -20022,7 +21358,6 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
             {
             case Field::WorkedBefore: highlight_token (match.callsign_, Theme::Text::Worked, tr ("Worked Before")); break;
             case Field::WorkedToday: highlight_token (match.callsign_, Theme::Text::Ignored, tr ("Worked Recently")); break;
-            case Field::Ignored: highlight_token (match.callsign_, Theme::Text::Blocked, tr ("Ignore List")); break;
             case Field::CountryName: highlight_token (match.callsign_, Theme::Text::Territory, tr ("Territory")); break;
             default: break;
             }
@@ -20040,8 +21375,10 @@ DecodeRules::BuiltinRulePreview MainWindow::previewBuiltinDecodeRules (
       }
     bool const dx_call = !pounce && !m_hisCall.isEmpty () && sender == m_hisCall;
     bool const dx_grid = !pounce && !m_hisGrid.isEmpty () && fields.grid.left (4) == m_hisGrid.left (4);
-    if (dx_call && enabled ("highlight_DXcall")) highlight_token (m_hisCall, Theme::Text::DxCall, tr ("DX Call"));
+    if (dx_call && enabled ("highlight_DXcall") && !effective_hidden) highlight_token (m_hisCall, Theme::Text::DxCall, tr ("DX Call"));
     if (dx_grid && enabled ("highlight_DXgrid")) highlight_token (m_hisGrid.left (4), Theme::Text::DxGrid, tr ("DX Grid"));
+    if (effective_hidden && !hide_station_row)
+      highlight_token (sender, Theme::Text::Blocked, tr ("Hidden station"));
     if (band_activity_route && continue_processing && !runtime_muted)
       {
         bool const wanted = applied.wanted_ || (whitelist_sender_match && enabled ("WantedWhitelist"));
@@ -20089,7 +21426,8 @@ MainWindow::CustomDecodeAlert MainWindow::decodeRuleAlert (DecodeRules::EditorRu
 {
   if (effects.alert.isEmpty () || !m_config.alert_Enabled ()) return {};
   auto const& sender = message.fields ().sender;
-  if (suppressCustomDecodeAlert (reception.diskData, m_muted, ui->cbBypass->isChecked (), sender)) return {};
+  if (!sender.isEmpty () && isStationHidden (sender)) return {};
+  if (suppressCustomDecodeAlert (reception.diskData, m_muted)) return {};
   auto const sound = effects.alert == QStringLiteral ("DXcall") ? DecodeAlertSound::DXcall : DecodeAlertSound::Wanted;
   return {sound, context ? DecodeRules::alert_cooldown_key (effects, *context) : std::nullopt, effects.cooldown_seconds};
 }
@@ -20097,7 +21435,7 @@ MainWindow::CustomDecodeAlert MainWindow::decodeRuleAlert (DecodeRules::EditorRu
 bool MainWindow::workedStatusHighlightingEnabled () const
 {
   return ui->actionHighlightB4->isChecked () || ui->actionHighlightToday->isChecked ()
-    || ui->actionHighlightIgnored->isChecked () || ui->actionHighlightTerritory1->isChecked ()
+    || ui->actionHighlightTerritory1->isChecked ()
     || ui->actionHighlightTerritory2->isChecked () || ui->actionHighlightTerritory3->isChecked ()
     || ui->actionHighlightTerritory4->isChecked ();
 }
@@ -20120,7 +21458,6 @@ QList<QPair<QString, Theme::Text>> MainWindow::workedStatusHighlights (DecodeRul
 {
   bool const highlightB4 = ui->actionHighlightB4->isChecked ();
   bool const highlightToday = ui->actionHighlightToday->isChecked ();
-  bool const highlightIgnored = ui->actionHighlightIgnored->isChecked ();
   bool const highlightTerritory1 = ui->actionHighlightTerritory1->isChecked ();
   bool const highlightTerritory2 = ui->actionHighlightTerritory2->isChecked ();
   bool const highlightTerritory3 = ui->actionHighlightTerritory3->isChecked ();
@@ -20128,7 +21465,7 @@ QList<QPair<QString, Theme::Text>> MainWindow::workedStatusHighlights (DecodeRul
   HighlightPolicies::WorkedStatusOptions options;
   options.worked_before_ = highlightB4;
   options.worked_today_ = highlightToday;
-  options.ignored_ = highlightIgnored;
+  options.ignored_ = false;
   options.bypass_ = ui->cbBypass->isChecked ();
   options.territory1_ = highlightTerritory1 ? m_config.Territory1 () : QString {};
   options.territory2_ = highlightTerritory2 ? m_config.Territory2 () : QString {};
@@ -20248,15 +21585,19 @@ void MainWindow::applyHighlighting(const DecodedText& decodedtext, DisplayText *
   if (!pounce && (m_config.highlight_DXcall() or (updateAlertState && m_config.alert_Enabled()))
       && !m_hisCall.isEmpty() && decodedtext.fields().sender == m_hisCall) {
     if (updateAlertState && m_config.alert_Enabled() && m_config.alert_DXcall() && !m_muted) play_DXcall = true;
-    if (decodePane && m_config.highlight_DXcall()) {
-      decodePane->highlight_callsign(m_hisCall, Theme::Text::DxCall, true);
+    if (decodePane && m_config.highlight_DXcall()
+        && (!isStationHidden (m_hisCall) || isActiveQsoPartner (m_hisCall))) {
+      auto pane = QPointer<DisplayText> {decodePane};
+      auto const highlightDxCall = [this, pane, call = m_hisCall] {
+        if (pane && m_hisCall == call && (!isStationHidden (call) || isActiveQsoPartner (call)))
+          pane->highlight_callsign (call, Theme::Text::DxCall, true);
+      };
+      highlightDxCall ();
       if (updateAlertState) {
-        auto pane = QPointer<DisplayText> {decodePane};
-        auto call = m_hisCall;
         // Repeated highlighting keeps the Band Activity marking visible when external clients update it.
-        QTimer::singleShot (500, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::Text::DxCall, true);});
-        QTimer::singleShot (1000, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::Text::DxCall, true);});
-        QTimer::singleShot (2500, this, [pane, call] {if (pane) pane->highlight_callsign(call, Theme::Text::DxCall, true);});
+        QTimer::singleShot (500, this, highlightDxCall);
+        QTimer::singleShot (1000, this, highlightDxCall);
+        QTimer::singleShot (2500, this, highlightDxCall);
       }
     }
   }
@@ -20538,13 +21879,14 @@ DecodedText MainWindow::bandActivityMessage (DecodedText const& message, QString
 bool MainWindow::displayDecodedTextLine (DecodedText const& decodedtext, std::function<void()> const& beforeRow,
                                          QString const& distance, bool haveFSpread, float fSpread, bool bDisplayPoints,
                                          DecodeClassification const& classification, bool showRow,
-                                         StateColors const& customRowColors, bool queueAlerts)
+                                         StateColors const& customRowColors, bool queueAlerts,
+                                         bool muteMyCall, bool applyCqOnly)
 {
-  bool const cqOnly = queueAlerts && cqOnlyActive ();
+  bool const cqOnly = applyCqOnly && cqOnlyActive ();
   auto const displayed = bandActivityDisplay ()->displayDecodedText (
     bandActivityMessage (decodedtext, m_mode), m_config.my_callsign (), m_mode, m_config.DXCC (),
     m_logBook, m_currentBandPeriod, m_config.ppfx (), cqOnly, haveFSpread, fSpread, bDisplayPoints,
-    m_points, distance, m_muted, &classification, showRow, customRowColors, queueAlerts, beforeRow);
+    m_points, distance, m_muted, &classification, showRow, customRowColors, queueAlerts, beforeRow, muteMyCall);
   if (displayed) Q_EMIT decodedMessageDisplayed (decodedtext.message ().simplified ());
   return displayed;
 }

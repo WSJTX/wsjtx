@@ -1,20 +1,28 @@
 #ifndef FOX_LOG_HPP_
 #define FOX_LOG_HPP_
 
+#include <functional>
+#include <QString>
 #include <boost/core/noncopyable.hpp>
 #include "pimpl_h.hpp"
 
 class QDateTime;
-class QString;
 class QSqlTableModel;
 class QTextStream;
-class Configuration;
 
 class FoxLog final
   : private boost::noncopyable
 {
 public:
-  explicit FoxLog (Configuration const *);
+  struct StationIdentity final
+  {
+    QString callsign;
+    QString grid;
+    QString operator_call;
+  };
+  using StationIdentityProvider = std::function<StationIdentity ()>;
+
+  explicit FoxLog (StationIdentityProvider identity_provider);
   ~FoxLog ();
 
   // returns false if insert fails, dupe call+band

@@ -37,8 +37,17 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       linux_image_tag: ${{ steps.linux-image.outputs.image_tag }}
       run_tests: ${{ steps.select.outputs.run }}
+      is_develop: ${{ steps.ref.outputs.is_develop }}
     steps:
       - uses: actions/checkout@v7
+      - id: ref
+        name: Check exact develop ref
+        run: |
+          if [ "${GITHUB_REF:-}" = "refs/heads/develop" ]; then
+            echo "is_develop=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_develop=false" >> "$GITHUB_OUTPUT"
+          fi
       - id: v
         run: |
           STATE=$(python3 .github/scripts/release-policy.py read-state)
@@ -75,7 +84,8 @@ jobs:
       artifact_retention_days: 7
 
   # Routine CI never builds Windows, so a Windows-only break otherwise first
-  # shows in a beta candidate. Nothing reads this build's packages.
+  # shows in a beta candidate. Nothing reads this build's packages, so skip
+  # packaging and persist develop's ccache so the cache stays warm daily.
   windows:
     needs: [prepare]
     if: needs.prepare.outputs.run_tests == 'true'
@@ -85,7 +95,50 @@ jobs:
     with:
       version: ${{ needs.prepare.outputs.version }}
       hamlib_branch: "4.7.2"
+      build_packages: false
+      save_ccache: true
       artifact_retention_days: 1
+
+  # Each develop save adds a new SHA-keyed Windows ccache entry, and rolling
+  # MSYS2 updates add new package caches. Keep only the newest entry per group
+  # so nightly runs do not crowd the repository cache quota. Pruning is
+  # housekeeping, so its failure must not fail the nightly or trigger the
+  # failure issue.
+  prune-windows-caches:
+    name: Prune superseded Windows caches
+    needs: [prepare, windows]
+    if: >-
+      always() && !cancelled() &&
+      needs.prepare.outputs.run_tests == 'true' &&
+      needs.prepare.outputs.is_develop == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - id: checkout
+        uses: actions/checkout@v7
+      - name: Prune superseded Windows ccache entries
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          python3 .github/scripts/prune_windows_ccache.py
+          --repository ${{ github.repository }}
+          --ref refs/heads/develop
+          --apply
+      - name: Prune superseded MSYS2 package caches
+        if: always() && !cancelled() && steps.checkout.outcome == 'success'
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          python3 .github/scripts/prune_msys2_cache.py
+          --repository ${{ github.repository }}
+          --ref refs/heads/develop
+          --apply
 
   # A scheduled run notifies no one, so a failure goes to an issue; a dispatch
   # is watched by whoever started it.

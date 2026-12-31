@@ -58,8 +58,11 @@ should not change the current VFO, split status or dial frequency
 using controls on the radio.
 
 * If *DX Grid* contains a valid Maidenhead locator, the corresponding
-great-circle azimuth and distance from your location are displayed 
-below the *DX Call* and *DX Grid* entry fields.
+great-circle azimuth and distance from your location are displayed
+below the *DX Call* and *DX Grid* entry fields. When you select a
+decoded message that does not include a locator, _WSJT-X_ fills an
+empty *DX Grid* with a valid locator decoded earlier for that exact
+callsign during the current session before falling back to `CALL3.TXT`.
 
 * The program can maintain and make use of a database of callsigns and
 locators for future reference.  Click *Add* to insert the present call
@@ -70,7 +73,9 @@ reasonably stable, such as EME (Earth-Moon-Earth) communication.  The
 callsign file name is `CALL3.TXT`, and you can download it from
 *File | Settings | Advanced | Reference Databases*.
 
-* You can invoke on-line searches for details about a station with a
-simple mouse click. Right-click on the *Lookup* button to search for
-the DX Call on `qrz.com`, the *Add* button for `hamqth.com`, and the
-*Ignore* button `qrzcq.com`.
+* Click *Hide* (or press *Ctrl+I*) to add the current *DX Call* to
+*Hidden stations*, hiding its decodes, muting its alerts, and excluding
+it from automatic calling. You can also invoke on-line searches for
+details about a station with a right-click: right-click *Lookup* to
+search for the DX Call on `qrz.com`, *Add* for `hamqth.com`, and *Hide*
+for `qrzcq.com`.

@@ -4,21 +4,18 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QDir>
+#include <QFont>
 #include <QItemSelectionModel>
 #include <QMessageBox>
-#include <QNetworkAccessManager>
 #include <QSettings>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QSqlTableModel>
-#include <QStandardPaths>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTimer>
 
-#include "Configuration.hpp"
-#include "MetaDataRegistry.hpp"
 #include "widgets/AbstractLogWindow.hpp"
 #include "widgets/itoneAndicw.h"
 
@@ -30,8 +27,8 @@ namespace
   class LogWindow final : public AbstractLogWindow
   {
   public:
-    LogWindow (QSettings * settings, Configuration const * configuration)
-      : AbstractLogWindow {"log", settings, configuration} {}
+    LogWindow (QSettings * settings, QFont const& decoded_text_font)
+      : AbstractLogWindow {"log", settings, decoded_text_font} {}
 
     int changes {};
 
@@ -45,9 +42,7 @@ class TestLogWindowDeletion final : public QObject
   Q_OBJECT
 
   QTemporaryDir directory_;
-  QNetworkAccessManager network_;
   std::unique_ptr<QSettings> settings_;
-  std::unique_ptr<Configuration> configuration_;
   QSqlDatabase database_;
   std::unique_ptr<QSqlTableModel> model_;
   std::unique_ptr<LogWindow> window_;
@@ -106,12 +101,9 @@ class TestLogWindowDeletion final : public QObject
 private slots:
   void initTestCase ()
   {
-    register_types ();
-    QStandardPaths::setTestModeEnabled (true);
     QCoreApplication::setApplicationName ("test_log_window_deletion");
     QVERIFY (directory_.isValid ());
     settings_.reset (new QSettings {directory_.filePath ("settings.ini"), QSettings::IniFormat});
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
   }
 
   void init ()
@@ -136,7 +128,7 @@ private slots:
     model_->setEditStrategy (QSqlTableModel::OnFieldChange);
     QVERIFY (model_->select ());
     QVERIFY (model_->rowCount () < 600);
-    window_.reset (new LogWindow {settings_.get (), configuration_.get ()});
+    window_.reset (new LogWindow {settings_.get (), QFont {}});
     view_ = new QTableView {window_.get ()};
     view_->setModel (model_.get ());
     window_->set_log_view (view_);

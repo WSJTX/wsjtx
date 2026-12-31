@@ -77,6 +77,7 @@ set (UG_IMGS
   images/active_stations_QMAP.png
   images/Add_Frequency.png
   images/Add_station_info.png
+  images/advanced-rules-preview.png
   images/alert-sounds.png
   images/algui.png
   images/AstroData_2.png
@@ -91,12 +92,15 @@ set (UG_IMGS
   images/band-settings.png
   images/Best_S+P.png
   images/colors.png
+  images/colors-independent-columns.png
   images/config-menu.png
   images/cqchoice.png
   images/CQoffset_cb.png
   images/cqtype.png
+  images/decode-margin.png
   images/decode-menu.png
   images/diagnostic.png
+  images/docked-workspace.png
   images/download_samples.png
   images/Echo_10GHz.png
   images/Echo_1296.png
@@ -108,6 +112,7 @@ set (UG_IMGS
   images/EME_Deep_2.png
   images/fast-graph-controls.png
   images/file-menu.png
+  images/filter-status-popup.png
   images/filters1.png
   images/filters2.png
   images/filters3.png
@@ -126,6 +131,7 @@ set (UG_IMGS
   images/ft4_waterfall.png
   images/ft8_decodes.png
   images/help-menu.png
+  images/hidden-stations.png
   images/livecq.png
   images/JT4F.png
   images/JT65B.png
@@ -164,6 +170,7 @@ set (UG_IMGS
   images/r3666-config-screen-80.png
   images/r3666-main-ui-80.png
   images/r4148-txmac-ui.png
+  images/radio-network-login.png
   images/RadioTab.png
   images/reporting.png
   images/rig_tuning.png

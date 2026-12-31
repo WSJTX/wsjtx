@@ -36,10 +36,11 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         self.assertIsNotNone(match, name)
         return match.group("body")
 
-    def assert_cache_tiers(self, text, prefix):
+    def assert_cache_tiers(self, text, prefix, qualifier=""):
         primary = (
             f"{prefix}${{{{ steps.image.outputs.ccache_compatibility_id }}}}-"
-            "${{ steps.image.outputs.generation }}-${{ github.sha }}"
+            "${{ steps.image.outputs.generation }}-"
+            f"{qualifier}${{{{ github.sha }}}}"
             "${{ steps.ccache-key.outputs.suffix }}"
         )
         generation = (
@@ -70,6 +71,32 @@ class LinuxCcachePolicyTests(unittest.TestCase):
             "if: inputs.save_ccache == 'true' && steps.image.outputs.recipe_match == 'true' && steps.ccache.outputs.cache-hit != 'true'",
             action,
         )
+
+    def test_stale_recipe_restores_verified_ccache_identity_while_gating_saves(self):
+        verifier = self.read(".github/scripts/verify-linux-ci-image.sh")
+        self.assertIn("verify_ccache_signature=true", verifier)
+        self.assertIn('if [ "$verify_ccache_signature" = true ]; then', verifier)
+        self.assertIn(
+            'elif [ "${ccache_compatibility_id:-}" = "$expected_ccache_compatibility_id" ]; then',
+            verifier,
+        )
+        armhf_verifier = self.read(".github/scripts/verify-armhf-ci-image.sh")
+        self.assertIn(
+            'require_equal ccache_compatibility_id "$ccache_compatibility_id" "$actual_ccache_id"',
+            armhf_verifier,
+        )
+        self.assertIn(
+            'printf \'%sccache_compiler_check=string:%s\\n\' "$output_prefix" "$compiler_signature_sha256"',
+            armhf_verifier,
+        )
+        payload = self.read(".github/actions/build-linux-payload/action.yml")
+        restore_payload = payload.split("    - name: Restore ccache\n", 1)[1].split("\n    - name: ", 1)[0]
+        self.assertNotIn("recipe_match", restore_payload)
+        sanitizers = self.read(".github/actions/build-linux-sanitizers/action.yml")
+        restore_sanitizers = sanitizers.split("    - name: Restore sanitizer objects\n", 1)[1].split("\n    - name: ", 1)[0]
+        self.assertNotIn("recipe_match", restore_sanitizers)
+        self.assertNotIn("recipe_match", self.armhf_step("Restore armhf ccache"))
+        self.assertNotIn("recipe_match", self.armhf_step("Restore compatible armhf ccache"))
 
     def test_sanitizer_save_requires_trusted_successful_build(self):
         action = self.read(".github/actions/build-linux-sanitizers/action.yml")
@@ -207,11 +234,22 @@ class LinuxCcachePolicyTests(unittest.TestCase):
                 self.assertIn("      save_ccache: ${{ github.ref == 'refs/heads/develop' }}\n", body)
         self.assertEqual(re.findall(r"save_ccache: (?:true|\$\{\{ true \}\})", workflow), [])
 
+    def test_armhf_checks_generation_on_default_branch_before_compatible_fallback(self):
+        current = self.armhf_step("Restore armhf ccache")
+        fallback = self.armhf_step("Restore compatible armhf ccache")
+        prefix = "${{ steps.image.outputs.ccache_compatibility_id }}-"
+        self.assertNotIn(prefix + "\n", current)
+        self.assertIn(prefix + "${{ steps.image.outputs.generation }}-\n", current)
+        self.assertIn("if: steps.ccache.outputs.cache-primary-key != '' && steps.ccache.outputs.cache-matched-key == ''", fallback)
+        self.assertIn(prefix + "\n", fallback)
+        self.assertIn("key: ${{ steps.ccache.outputs.cache-primary-key }}", fallback)
+
     def test_armhf_verifies_and_forwards_cache_identity(self):
         workflow = self.read(".github/workflows/build-linux.yml")
         self.assert_cache_tiers(workflow, "ccache-linux-armhf-"
                                 "${{ inputs.qt_major == '6' && 'qt6-' || '' }}"
-                                "${{ inputs.armhf_distro }}-")
+                                "${{ inputs.armhf_distro }}-",
+                                "${{ env.ARMHF_PACKAGE_ONLY == 'true' && 'package-' || '' }}")
         self.assertIn(
             "verify-armhf-ci-image.sh cross-builder armhf", workflow
         )
@@ -239,10 +277,6 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         self.assertIn("-e WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH", workflow)
         self.assertIn("cross_recipe_match", workflow)
         self.assertIn("runtime_recipe_match", workflow)
-        self.assertIn(
-            "if: inputs.save_ccache && (!inputs.armhf_build_only || github.ref == 'refs/heads/develop') && steps.image.outputs.recipe_match == 'true' && steps.ccache.outputs.cache-hit != 'true'",
-            workflow,
-        )
 
     def test_armhf_build_only_preserves_compilation_audits_and_pair_verification(self):
         workflow = self.read(".github/workflows/build-linux.yml")
@@ -256,7 +290,10 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         compile_step = self.armhf_step("Cross-build ARMHF binaries")
         self.assertIn("ARMHF_BUILD_ONLY: ${{ inputs.armhf_build_only }}", compile_step)
         self.assertIn("-e ARMHF_BUILD_ONLY", compile_step)
+        self.assertIn("ARMHF_PACKAGE_ONLY: ${{ !inputs.armhf_build_only && inputs.armhf_tests == 'skip' }}", self.armhf_job("build-armhf"))
+        self.assertIn("-e ARMHF_PACKAGE_ONLY", compile_step)
         script = self.read(".github/scripts/build-linux-armhf-cross.sh")
+        self.assertIn('-DWSJT_ARMHF_PACKAGE_ONLY="$ARMHF_PACKAGE_ONLY"', script)
         self.assertIn("-DWSJT_ENABLE_TESTS=ON", script)
         skip_install = script.index('if [ "$ARMHF_BUILD_ONLY" = true ]; then', script.index("cmake --build"))
         for audit in ("validate_linux_build_executables", ".github/scripts/audit-armhf-cross-build.sh"):
@@ -361,7 +398,9 @@ class LinuxCcachePolicyTests(unittest.TestCase):
         self.assertIn("(!inputs.armhf_build_only || github.ref == 'refs/heads/develop')", save)
         self.assertIn("inputs.save_ccache", save)
         self.assertIn("steps.image.outputs.recipe_match == 'true'", save)
+        self.assertIn("steps.ccache.outputs.cache-primary-key != ''", save)
         self.assertIn("steps.ccache.outputs.cache-hit != 'true'", save)
+        self.assertIn("steps.ccache-compatible.outputs.cache-hit != 'true'", save)
         self.assertIn("key: ${{ steps.ccache.outputs.cache-primary-key }}", save)
         self.assertNotIn("always()", save)
         self.assertNotIn("!cancelled()", save)

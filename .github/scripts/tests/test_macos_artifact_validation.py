@@ -20,7 +20,24 @@ class MacOSArtifactValidationTests(unittest.TestCase):
         self.tools = self.root / "bin"
         self.tools.mkdir()
         self.env = dict(os.environ, PATH=f"{self.tools}:{os.environ['PATH']}")
-        self.tool("file", 'echo "$1: Mach-O 64-bit executable arm64"')
+        self.tool("file", '''
+nul=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -00) nul=1; shift ;;
+    --) shift; break ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+for path in "$@"; do
+  if [ "$nul" -eq 1 ]; then
+    printf '%s\\0Mach-O 64-bit executable arm64\\0' "$path"
+  else
+    echo "$path: Mach-O 64-bit executable arm64"
+  fi
+done
+''')
         self.tool("lipo", 'echo "${TEST_ARCH:-arm64}"')
         self.tool("otool", '''
 case "$3" in
@@ -236,6 +253,154 @@ esac''')
         result = self.run_check("verify-macos-artifacts.sh", "--target", "14.4")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(str(plugin), result.stdout)
+
+    def test_batched_file_classification_skips_non_macho_and_handles_universal_binaries(self):
+        (self.stage / "header.h").write_text("// text\n", encoding="utf-8")
+        (self.stage / "universal-tool").write_bytes(b"fat")
+        self.tool("file", '''
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -00|--) shift ;;
+    *) break ;;
+  esac
+done
+for path in "$@"; do
+  case "$path" in
+    *.h) printf '%s\\0ASCII text\\0' "$path" ;;
+    *) printf '%s\\0Mach-O universal binary with 2 architectures\\n%s (for architecture arm64):\\tMach-O 64-bit executable arm64\\0' "$path" "$path" ;;
+  esac
+done
+''')
+        self.env["TEST_MINOS"] = "11.0"
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.env["TEST_MINOS"] = "12.0"
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("universal-tool", result.stdout)
+        self.assertNotIn("header.h", result.stdout)
+
+    def test_failed_and_truncated_batch_classifiers_still_audit_and_fail_closed(self):
+        (self.stage / "a_first").write_bytes(b"first")
+        (self.stage / "b_bad").write_bytes(b"second")
+        self.env["TEST_MINOS"] = "12.0"
+
+        # Batch file -00 exits nonzero mid-batch: per-file fallback must still catch b_bad.
+        self.tool("file", '''
+if [ "$1" = "-00" ]; then
+  printf '%s\\0ASCII text\\0' "$3"
+  exit 1
+fi
+[ "$1" = "--" ] && shift
+case "$1" in
+  *a_first) exit 1 ;;
+  *) echo "$1: Mach-O 64-bit executable arm64" ;;
+esac
+''')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Could not classify file type", result.stdout)
+        self.assertIn("b_bad", result.stdout)
+        self.assertIn("Requires macOS 12.0", result.stdout)
+
+        # Batch file -00 exits 0 with fewer records than inputs: must fail closed and audit b_bad.
+        self.tool("file", '''
+if [ "$1" = "-00" ]; then
+  printf '%s\\0ASCII text\\0' "$3"
+  exit 0
+fi
+[ "$1" = "--" ] && shift
+echo "$1: Mach-O 64-bit executable arm64"
+''')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Batch file classification returned 1 records for 2 inputs", result.stdout)
+        self.assertIn("b_bad", result.stdout)
+        self.assertIn("Requires macOS 12.0", result.stdout)
+
+    def test_malformed_target_version_is_rejected(self):
+        (self.stage / "wsjtx").write_bytes(b"executable")
+        for bad_target in ("1.b", "14.4.1.2", "sonoma"):
+            with self.subTest(target=bad_target):
+                result = subprocess.run(
+                    ["bash", str(SCRIPTS / "verify-macos-artifacts.sh"),
+                     "--target", bad_target, "--arch", "arm64", str(self.stage)],
+                    env=self.env, text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("Invalid --target version", result.stderr)
+
+    def test_validate_build_mode_rejects_distribution_and_release_refs(self):
+        cases = [
+            ("false", "validation", "refs/heads/develop", 0),
+            ("false", "distribution", "refs/tags/v3.3.0", 0),
+            ("true", "validation", "refs/heads/develop", 0),
+            ("true", "distribution", "refs/heads/develop", 1),
+            ("true", "validation", "refs/tags/v3.3.0", 1),
+            ("true", "validation", "refs/heads/release/3.3", 1),
+            ("yes", "validation", "refs/heads/develop", 1),
+        ]
+        script = self.workflow_step("Validate build mode")
+        for build_only, signing_mode, ref, expected in cases:
+            with self.subTest(build_only=build_only, signing_mode=signing_mode, ref=ref):
+                result = subprocess.run(
+                    ["bash", "-c", script],
+                    env=dict(self.env, BUILD_ONLY=build_only, SIGNING_MODE=signing_mode, REF=ref),
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_macos_workflow_verifies_qt_prefix_once_before_cache_save_and_uses_ninja_for_qt6(self):
+        workflow = (SCRIPTS.parent / "workflows/build-macos.yml").read_text(encoding="utf-8")
+        verify_qt6 = workflow.index("      - name: Verify controlled Qt 6 prefix\n")
+        verify_qt = workflow.index("      - name: Verify Qt prefix\n")
+        save_qt = workflow.index("      - name: Save Qt cache\n")
+        self.assertLess(verify_qt6, verify_qt)
+        self.assertLess(verify_qt, save_qt)
+        self.assertNotIn("verify-macos-artifacts.sh", workflow[verify_qt6:verify_qt])
+        verify_qt_step = workflow[verify_qt:save_qt]
+        self.assertEqual(verify_qt_step.count(".github/scripts/verify-macos-artifacts.sh"), 1)
+        self.assertIn('"${GITHUB_WORKSPACE}/qt-prefix"', verify_qt_step)
+        configure = self.workflow_step("Configure build and tests")
+        self.assertIn('qt_install_args=(-G Ninja -DWSJTX_QT_RELEASE_METADATA_DIR="$RUNNER_TEMP/qt-release-metadata")', configure)
+
+    def test_macos_build_only_gates_tests_and_packaging_while_keeping_ccache_save(self):
+        workflow = (SCRIPTS.parent / "workflows/build-macos.yml").read_text(encoding="utf-8")
+        declarations = workflow.split("      build_only:\n")[1:]
+        self.assertEqual(len(declarations), 2)
+        for decl in declarations:
+            block = "\n".join(decl.splitlines()[:4])
+            self.assertIn("        type: boolean", block)
+            self.assertIn("        default: false", block)
+            self.assertIn("        required: false", block)
+        build_job = workflow.split("\n  sign_distribution:\n", 1)[0]
+        step_blocks = build_job.split("\n      - ")[1:]
+        by_name = {}
+        for block in step_blocks:
+            if block.startswith("name: "):
+                name = block.splitlines()[0].removeprefix("name: ").strip()
+                by_name[name] = block
+        for kept in ("Build and test targets", "Save ccache", "Show ccache stats",
+                     "Verify architecture", "Summarize native caches"):
+            with self.subTest(kept=kept):
+                self.assertNotIn("inputs.build_only", by_name[kept])
+        for skipped in (
+            "Run tests", "Publish test summary", "Upload test results",
+            "Upload QtTest reports", "Upload WSJT-X startup diagnostics",
+            "Install app bundle and collect CLI assets",
+            "Verify CMake-installed app resources", "Deploy macOS app dependencies",
+            "Deploy macOS CLI tool dependencies", "Verify staged Qt 6 runtime",
+            "Verify bundled macOS deployment targets",
+            "Ad-hoc sign binaries for build validation", "Prepare installer package",
+            "Build unsigned validation package", "Verify unsigned validation package",
+            "Stage distribution signing input", "Upload distribution signing input",
+            "Write validation signing report", "Upload pkg", "Upload signing report",
+            "Package individual binaries", "Upload individual binaries",
+            "Package release tarballs", "Smoke-test release tarballs",
+            "Upload release tarballs", "Smoke-launch deployed WSJT-X app",
+            "Upload deployed WSJT-X startup diagnostics",
+        ):
+            with self.subTest(skipped=skipped):
+                self.assertIn("!inputs.build_only", by_name[skipped])
 
     def test_controlled_arm_fortran_accepts_sonoma_without_downloading(self):
         self.tool("curl", 'echo "Fixture blocks downloads" >&2; exit 78')

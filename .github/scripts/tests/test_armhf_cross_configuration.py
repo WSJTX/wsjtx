@@ -12,6 +12,22 @@ class ArmhfCrossConfigurationTests(unittest.TestCase):
     def read(self, relative_path):
         return (ROOT / relative_path).read_text(encoding="utf-8")
 
+    def test_cross_build_rejects_invalid_package_modes_before_compiling(self):
+        for build_only, package_only, diagnostic in (
+            ("true", "true", "must compile the full test suite"),
+            ("false", "invalid", "ARMHF_PACKAGE_ONLY must be true or false"),
+        ):
+            with self.subTest(build_only=build_only, package_only=package_only):
+                result = subprocess.run(
+                    ["bash", ".github/scripts/build-linux-armhf-cross.sh"],
+                    cwd=ROOT, capture_output=True, text=True,
+                    env={**os.environ, "VERSION": "test", "ARCH": "armhf",
+                         "HAMLIB_BRANCH": "test", "ARMHF_BUILD_ONLY": build_only,
+                         "ARMHF_PACKAGE_ONLY": package_only},
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(diagnostic, result.stderr)
+
     def test_cross_toolchain_preserves_bookworm_abi(self):
         image_config = self.read(".github/scripts/armhf-toolchain-config.sh")
         self.assertIn("ARMHF_GCC_VERSION=12", image_config)
@@ -209,8 +225,9 @@ class ArmhfCrossConfigurationTests(unittest.TestCase):
         builder = self.read(".github/images/linux-ci/Dockerfile.armhf-cross")
         runtime = self.read(".github/images/linux-ci/Dockerfile.armhf-runtime")
         self.assertIn("FROM debian:bookworm AS cross_builder\n", builder)
+        base_sysroot = self.read(".github/images/linux-ci/install-armhf-base-sysroot.sh")
         sysroot = self.read(".github/images/linux-ci/install-armhf-sysroot.sh")
-        self.assertIn("--architectures=armhf", sysroot)
+        self.assertIn("--architectures=armhf", base_sysroot)
         self.assertIn("qemu-user-static", builder)
         self.assertIn("normalize-armhf-sysroot-symlinks.sh", builder)
         self.assertIn("ARG CROSS_BUILDER_PLATFORM=linux/amd64", runtime)

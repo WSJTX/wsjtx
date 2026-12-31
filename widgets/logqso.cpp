@@ -1,18 +1,21 @@
 #include "logqso.h"
 #include "WindowGeometryGuard.hpp"
 
+#include <optional>
+
 #include <QLocale>
 #include <QString>
 #include <QSettings>
 #include <QStringList>
 #include <QDir>
+#include <QFile>
+#include <QTextStream>
 #include <QTimer>
 #include <QPushButton>
 
 #include "HelpTextWindow.hpp"
 #include "logbook/logbook.h"
 #include "MessageBox.hpp"
-#include "Configuration.hpp"
 #include "models/Bands.hpp"
 #include "models/CabrilloLog.hpp"
 #include "validators/MaidenheadLocatorValidator.hpp"
@@ -83,19 +86,25 @@ namespace
 }
 
 LogQSO::LogQSO(QString const& programTitle, QSettings * settings
-               , Configuration const * config, LogBook * log, QWidget *parent)
+               , DataDirectories const& data_dirs, Bands const * bands
+               , LoggingPreferences const * logging_preferences
+               , LogBook * log, QWidget *parent)
   : QDialog {parent, Qt::WindowTitleHint | Qt::WindowSystemMenuHint}
   , ui(new Ui::LogQSO)
   , m_settings (settings)
-  , m_config {config}
+  , m_data_dirs {data_dirs}
+  , m_bands {bands}
+  , m_logging_preferences {logging_preferences}
   , m_log {log}
 {
+  Q_ASSERT (m_bands);
+  Q_ASSERT (m_logging_preferences);
   PerformanceTrace::Phase construction {"logqso.construct"};
   ui->setupUi(this);
   setWindowTitle(programTitle + " - Log QSO");
   ui->comboBoxSatellite->addItem ("", "");
-  auto const& sat_file_location = writable_override_or_installed_file_path (m_config->writeable_data_dir (),
-                                                                           m_config->data_dir (), sat_file_name);
+  auto const& sat_file_location = writable_override_or_installed_file_path (m_data_dirs.writeable_data_dir,
+                                                                           m_data_dirs.data_dir, sat_file_name);
   QFile file {sat_file_location};
   QStringList wordList;
   QTextStream stream(&file);
@@ -224,12 +233,12 @@ void LogQSO::initLogQSO(QsoLogData const& data)
   caBtn->setDefault(false);
 
   ui->call->setText (hisCall);
-  if (m_config->log4digitGrids()) {
+  if (m_logging_preferences->log_4_digit_grids) {
     ui->grid->setText (hisGrid.left(4));
   } else {
     ui->grid->setText (hisGrid);
   }
-  if (hisGrid == "" && m_config->ZZ00()) ui->grid->setText("ZZ00");
+  if (hisGrid == "" && m_logging_preferences->zz00) ui->grid->setText("ZZ00");
   ui->name->clear ();
   if (ui->cbTxPower->isChecked ())
     {
@@ -256,7 +265,7 @@ void LogQSO::initLogQSO(QsoLogData const& data)
       ui->comments->setCurrentIndex(0);
       ui->comments->setItemText(ui->comments->currentIndex(), "");
     }
-  if (m_config->report_in_comments()) {
+  if (m_logging_preferences->report_in_comments) {
     auto t=mode;
     if(rptSent!="") t+="  Sent: " + rptSent;
     if(rptRcvd!="") t+="  Rcvd: " + rptRcvd;
@@ -264,13 +273,13 @@ void LogQSO::initLogQSO(QsoLogData const& data)
     ui->comments->setItemText(ui->comments->currentIndex(), t);
   }
   if(data.noSuffix and mode.mid(0,3)=="JT9") mode="JT9";
-  if(m_config->log_as_RTTY() and mode.mid(0,3)=="JT9") mode="RTTY";
+  if(m_logging_preferences->log_as_rtty and mode.mid(0,3)=="JT9") mode="RTTY";
   ui->mode->setText(mode);
   ui->sent->setText(rptSent);
   ui->rcvd->setText(rptRcvd);
   ui->start_date_time->setDateTime (data.dateTimeOn);
   ui->end_date_time->setDateTime (data.dateTimeOff);
-  ui->band->setText (m_config->bands ()->find (data.dialFreq));
+  ui->band->setText (m_bands->find (data.dialFreq));
   ui->loggedOperator->setText(data.operatorCall);
   ui->exchSent->setText (data.xSent);
   ui->exchRcvd->setText (data.xRcvd);
@@ -284,68 +293,68 @@ void LogQSO::initLogQSO(QsoLogData const& data)
       ui->comboBoxSatMode->setCurrentIndex (-1);
     }
 
-  using SpOp = Configuration::SpecialOperatingActivity;
+  using SpOp = SpecialOperatingActivity;
   auto special_op = data.specOp;
 
   // put contest name in comments
   if (SpOp::NONE != special_op && SpOp::HOUND != special_op && SpOp::FOX != special_op
-      && data.individualContestName && !m_config->report_in_comments()
-      && !data.contestName.isEmpty() && !ui->cbComments->isChecked() && m_config->specOp_in_comments()) {
+      && data.individualContestName && !m_logging_preferences->report_in_comments
+      && !data.contestName.isEmpty() && !ui->cbComments->isChecked() && m_logging_preferences->spec_op_in_comments) {
     QString Contest_Name = (data.contestName + " Contest");
     ui->comments->setCurrentIndex(0);
     ui->comments->setItemText(ui->comments->currentIndex(), Contest_Name);
   }
-  if (SpOp::NA_VHF == special_op && !data.individualContestName && !m_config->report_in_comments()
-      && !ui->cbComments->isChecked() && m_config->specOp_in_comments()) {
+  if (SpOp::NA_VHF == special_op && !data.individualContestName && !m_logging_preferences->report_in_comments
+      && !ui->cbComments->isChecked() && m_logging_preferences->spec_op_in_comments) {
     QString Contest_Name = ("NA VHF Contest");
     ui->comments->setCurrentIndex(0);
     ui->comments->setItemText(ui->comments->currentIndex(), Contest_Name);
   }
-  if (SpOp::EU_VHF == special_op && !data.individualContestName && !m_config->report_in_comments()
-      && !ui->cbComments->isChecked() && m_config->specOp_in_comments()) {
+  if (SpOp::EU_VHF == special_op && !data.individualContestName && !m_logging_preferences->report_in_comments
+      && !ui->cbComments->isChecked() && m_logging_preferences->spec_op_in_comments) {
     QString Contest_Name = ("EU VHF Contest");
     ui->comments->setCurrentIndex(0);
     ui->comments->setItemText(ui->comments->currentIndex(), Contest_Name);
   }
-  if (SpOp::WW_DIGI == special_op && !data.individualContestName && !m_config->report_in_comments()
-      && !ui->cbComments->isChecked() && m_config->specOp_in_comments()) {
+  if (SpOp::WW_DIGI == special_op && !data.individualContestName && !m_logging_preferences->report_in_comments
+      && !ui->cbComments->isChecked() && m_logging_preferences->spec_op_in_comments) {
     QString Contest_Name = ("WW Digi Contest");
     ui->comments->setCurrentIndex(0);
     ui->comments->setItemText(ui->comments->currentIndex(), Contest_Name);
   }
-  if (SpOp::FIELD_DAY == special_op && !data.individualContestName && !m_config->report_in_comments()
-      && !ui->cbComments->isChecked() && m_config->specOp_in_comments()) {
+  if (SpOp::FIELD_DAY == special_op && !data.individualContestName && !m_logging_preferences->report_in_comments
+      && !ui->cbComments->isChecked() && m_logging_preferences->spec_op_in_comments) {
     QString Contest_Name = ("ARRL Field Day");
     ui->comments->setCurrentIndex(0);
     ui->comments->setItemText(ui->comments->currentIndex(), Contest_Name);
   }
-  if (SpOp::RTTY == special_op && !data.individualContestName && !m_config->report_in_comments()
-      && !ui->cbComments->isChecked() && m_config->specOp_in_comments()) {
+  if (SpOp::RTTY == special_op && !data.individualContestName && !m_logging_preferences->report_in_comments
+      && !ui->cbComments->isChecked() && m_logging_preferences->spec_op_in_comments) {
     QString Contest_Name = ("FT Roundup messages");
     ui->comments->setCurrentIndex(0);
     ui->comments->setItemText(ui->comments->currentIndex(), Contest_Name);
   }
-  if (SpOp::ARRL_DIGI == special_op && !data.individualContestName && !m_config->report_in_comments()
-      && !ui->cbComments->isChecked() && m_config->specOp_in_comments()) {
+  if (SpOp::ARRL_DIGI == special_op && !data.individualContestName && !m_logging_preferences->report_in_comments
+      && !ui->cbComments->isChecked() && m_logging_preferences->spec_op_in_comments) {
     QString Contest_Name = ("ARRL Digi Contest");
     ui->comments->setCurrentIndex(0);
     ui->comments->setItemText(ui->comments->currentIndex(), Contest_Name);
   }
-  if (SpOp::HOUND == special_op && !m_config->report_in_comments()
-      && !ui->cbComments->isChecked() && m_config->specOp_in_comments()) {
+  if (SpOp::HOUND == special_op && !m_logging_preferences->report_in_comments
+      && !ui->cbComments->isChecked() && m_logging_preferences->spec_op_in_comments) {
     QString Contest_Name = ("F/H mode");
     if (data.superFox) Contest_Name = ("SF/H mode");
     ui->comments->setCurrentIndex(0);
     ui->comments->setItemText(ui->comments->currentIndex(), Contest_Name);
   }
-  if (SpOp::NONE == special_op && !m_config->report_in_comments()
-      && !ui->cbComments->isChecked() && m_config->specOp_in_comments()) {
+  if (SpOp::NONE == special_op && !m_logging_preferences->report_in_comments
+      && !ui->cbComments->isChecked() && m_logging_preferences->spec_op_in_comments) {
     m_comments = "";
   }
 
   if (SpOp::FOX == special_op
-      || (m_config->autoLog () && ((SpOp::NONE < special_op && special_op < SpOp::FOX)
-          || SpOp::ARRL_DIGI == special_op || !m_config->contestingOnly ())))
+      || (m_logging_preferences->auto_log && ((SpOp::NONE < special_op && special_op < SpOp::FOX)
+          || SpOp::ARRL_DIGI == special_op || !m_logging_preferences->contesting_only)))
     {
       // allow auto logging in Fox mode and contests
       accept();
@@ -373,7 +382,7 @@ void LogQSO::accept()
   auto xsent = ui->exchSent->text ().trimmed ();
   auto xrcvd = ui->exchRcvd->text ().trimmed ();
 
-  using SpOp = Configuration::SpecialOperatingActivity;
+  using SpOp = SpecialOperatingActivity;
   auto special_op = m_data.specOp;
 
   if (special_op == SpOp::NA_VHF or special_op == SpOp::WW_DIGI) {
@@ -429,7 +438,7 @@ void LogQSO::accept()
   }
   m_freqRx = ui->freqRx->text ();
   //Log this QSO to file "wsjtx.log"
-  QFile f {writable_file_path (m_config->writeable_data_dir (), "wsjtx.log")};
+  QFile f {writable_file_path (m_data_dirs.writeable_data_dir, "wsjtx.log")};
   ensure_parent_directory (f.fileName ());
   if(!f.open(QIODevice::Text | QIODevice::Append)) {
     MessageBox::warning_message (this, tr ("Log file error"),
@@ -524,8 +533,8 @@ void LogQSO::commentsChanged(const QString& text)
 
 void LogQSO::loadComments ()
 {
-  QFile file {writable_override_or_installed_file_path (m_config->writeable_data_dir (),
-                                                       m_config->data_dir (), "comments.txt")};
+  QFile file {writable_override_or_installed_file_path (m_data_dirs.writeable_data_dir,
+                                                       m_data_dirs.data_dir, "comments.txt")};
   ui->comments->clear ();
   auto text = file.open (QIODevice::ReadOnly | QIODevice::Text) ? read_qso_text (file) : std::nullopt;
   if (!text)
@@ -542,7 +551,7 @@ void LogQSO::on_addButton_clicked()
   m_settings->setValue ("LogComments", m_comments_temp);
   if (m_comments_temp.isEmpty ()) return;
 
-  auto const path = m_config->writeable_data_dir ().absoluteFilePath ("comments.txt");
+  auto const path = m_data_dirs.writeable_data_dir.absoluteFilePath ("comments.txt");
   if (!append_qso_comment (path, m_comments_temp)) return;
   MessageBox::information_message (this,
                                    "Your comment has been added to the comments list.\n\n"

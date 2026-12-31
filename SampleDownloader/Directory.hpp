@@ -1,6 +1,8 @@
 #ifndef SAMPLE_DOWNLOADER_DIRECTORY_HPP__
 #define SAMPLE_DOWNLOADER_DIRECTORY_HPP__
 
+#include <functional>
+
 #include <QObject>
 #include <QString>
 #include <QTreeWidget>
@@ -12,7 +14,6 @@
 #include "DirectoryDelegate.hpp"
 #include "RemoteFile.hpp"
 
-class Configuration;
 class QNetworkAccessManager;
 class QTreeWidgetItem;
 class QNetworkReply;
@@ -26,7 +27,9 @@ class Directory final
   Q_OBJECT
 
 public:
-  explicit Directory (Configuration const * configuration
+  using SaveDirectoryProvider = std::function<QDir ()>;
+
+  explicit Directory (SaveDirectoryProvider save_directory_provider
                       , QNetworkAccessManager * network_manager
                       , QWidget * parent = nullptr);
 
@@ -46,7 +49,7 @@ private:
   Q_SLOT void authentication (QNetworkReply *, QAuthenticator *);
   int parse_entries (QJsonArray const& entries, QDir const& dir, QTreeWidgetItem * parent);
 
-  Configuration const * configuration_;
+  SaveDirectoryProvider save_directory_provider_;
   QNetworkAccessManager * network_manager_;
   QDir root_dir_;
   QUrl url_root_;

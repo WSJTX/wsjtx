@@ -1,9 +1,12 @@
 #include "Directory.hpp"
 
+#include <utility>
+
 #include <QVariant>
 #include <QString>
 #include <QHeaderView>
 #include <QStringList>
+#include <QFile>
 #include <QFileInfo>
 #include <QDir>
 #include <QNetworkAccessManager>
@@ -16,7 +19,6 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
-#include "Configuration.hpp"
 #include "DirectoryNode.hpp"
 #include "EntryName.hpp"
 #include "FileNode.hpp"
@@ -31,17 +33,20 @@ namespace
   QString const contents_file_name = "contents_" + version (false) + ".json";
 }
 
-Directory::Directory (Configuration const * configuration
+Directory::Directory (SaveDirectoryProvider save_directory_provider
                       , QNetworkAccessManager * network_manager
                       , QWidget * parent)
   : QTreeWidget {parent}
-  , configuration_ {configuration}
+  , save_directory_provider_ {std::move (save_directory_provider)}
   , network_manager_ {network_manager}
-  , root_dir_ {configuration_->save_directory ()}
+  , root_dir_ {save_directory_provider_ ? save_directory_provider_ () : QDir {}}
   , contents_ {this
         , network_manager_
-        , QDir {root_dir_.absoluteFilePath (samples_dir_name)}.absoluteFilePath (contents_file_name)}
+        , save_directory_provider_
+            ? QDir {root_dir_.absoluteFilePath (samples_dir_name)}.absoluteFilePath (contents_file_name)
+            : QString {}}
 {
+  Q_ASSERT (save_directory_provider_);
   dir_icon_.addPixmap (style ()->standardPixmap (QStyle::SP_DirClosedIcon), QIcon::Normal, QIcon::Off);
   dir_icon_.addPixmap (style ()->standardPixmap (QStyle::SP_DirOpenIcon), QIcon::Normal, QIcon::On);
   file_icon_.addPixmap (style ()->standardPixmap (QStyle::SP_FileIcon));
@@ -98,8 +103,9 @@ bool Directory::refresh ()
 {
   abort ();
   clear ();
+  if (!save_directory_provider_) return false;
   // update locations
-  root_dir_ = configuration_->save_directory ();
+  root_dir_ = save_directory_provider_ ();
   QDir contents_dir {root_dir_.absoluteFilePath (samples_dir_name)};
   contents_.local_file_path (contents_dir.absoluteFilePath (contents_file_name));
   auto const relative_path = QDir {samples_dir_name}.filePath (contents_file_name);

@@ -34,6 +34,7 @@ endif ()
 set_tests_properties (test_streaming_consumers PROPERTIES
   LABELS "streaming;runtime"
   TIMEOUT 360
+  COST 45
   FIXTURES_REQUIRED "${streaming_consumer_fixtures}"
   ENVIRONMENT "${streaming_consumers_environment}"
 )
@@ -83,6 +84,7 @@ set_tests_properties (test_streaming_configure_ranges PROPERTIES
   LABELS "streaming;runtime"
   ENVIRONMENT "${streaming_range_environment}"
   FIXTURES_REQUIRED "${streaming_consumer_fixtures}"
+  COST 45
   TIMEOUT ${streaming_range_timeout})
 
 # A producer's writes while a multithreaded decode runs.
@@ -102,6 +104,7 @@ set_tests_properties (test_streaming_reads_while_decoding PROPERTIES
   ENVIRONMENT "${streaming_read_environment}"
   FIXTURES_REQUIRED "${streaming_consumer_fixtures}"
   PROCESSORS 2
+  COST 50
   TIMEOUT ${streaming_read_timeout})
 
 find_package (Threads REQUIRED)
@@ -211,6 +214,7 @@ endif ()
 # drop for the other modes, and no refusal for MSK144.
 add_executable (test_streaming_backlog test_streaming_backlog.cpp
   ${CMAKE_SOURCE_DIR}/Ft8MtdDecodeScheduler.cpp)
+wsjt_enable_qt_automoc (test_streaming_backlog)
 target_include_directories (test_streaming_backlog PRIVATE ${CMAKE_SOURCE_DIR})
 add_dependencies (test_streaming_backlog wsjt-codec test_decoder_engine)
 target_link_libraries (test_streaming_backlog ${WSJT_QT_PACKAGE}::Test)
@@ -254,9 +258,11 @@ if (EXISTS "${CMAKE_SOURCE_DIR}/samples/FT8/210703_133430.wav"
       ENVIRONMENT "${streaming_backlog_environment}"
       FIXTURES_REQUIRED ft8_engine_wav
       TIMEOUT ${streaming_backlog_timeout})
-    # The multithreaded decoder runs two threads.
+    # The multithreaded decoder runs two threads; give it higher COST so
+    # 3-worker CTest runs pair it with single-slot tests from the start instead
+    # of serializing PROCESSORS 2 tests after single-slot work drains.
     if (row MATCHES "^mtd")
-      set_tests_properties (test_streaming_backlog_${row} PROPERTIES PROCESSORS 2)
+      set_tests_properties (test_streaming_backlog_${row} PROPERTIES PROCESSORS 2 COST 80)
     endif ()
   endforeach ()
 endif ()
@@ -280,7 +286,7 @@ if (WSJT_BUILD_UTILS)
   wsjt_link_common_fortran (ft8_worker_model)
   # The decoder's stack, as jt9's.
   if (WIN32)
-    set_property (TARGET ft8_worker_model APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--stack,16777216")
+    target_link_options (ft8_worker_model PRIVATE "LINKER:--stack,16777216")
   endif ()
   add_dependencies (test_streaming_render ft8_worker_model)
   target_compile_definitions (test_streaming_render PRIVATE
@@ -689,6 +695,9 @@ function (wsjt_add_decode_thread_test name function)
   endif ()
   if (row_PROCESSORS)
     set_tests_properties (test_streaming_decode_thread_${name} PROPERTIES PROCESSORS ${row_PROCESSORS})
+    if (NOT row_SERIAL)
+      set_tests_properties (test_streaming_decode_thread_${name} PROPERTIES COST 60)
+    endif ()
   endif ()
   # A row with a longer budget raises QtTest's limit with ctest's.
   if (row_TIMEOUT)
@@ -870,7 +879,7 @@ if (NOT WSJT_ENABLE_TSAN AND NOT WSJT_ENABLE_ASAN_UBSAN)
         FIXTURES_REQUIRED ft8_engine_wav
         TIMEOUT ${streaming_backlog_timeout})
       if (row MATCHES "^mtd")
-        set_tests_properties (test_streaming_decode_thread_inline_${row} PROPERTIES PROCESSORS 2)
+        set_tests_properties (test_streaming_decode_thread_inline_${row} PROPERTIES PROCESSORS 2 COST 60)
       endif ()
     endif ()
   endforeach ()
@@ -913,9 +922,10 @@ target_include_directories (spectrum_gui_model PRIVATE ${CMAKE_SOURCE_DIR} ${CMA
 target_link_libraries (spectrum_gui_model PRIVATE ${WSJT_QT_PACKAGE}::Core)
 wsjt_link_common_fortran (spectrum_gui_model)
 if (WIN32)
-  set_property (TARGET spectrum_gui_model APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--stack,16777216")
+  target_link_options (spectrum_gui_model PRIVATE "LINKER:--stack,16777216")
 endif ()
 add_executable (test_streaming_spectrum test_streaming_spectrum.cpp)
+wsjt_enable_qt_automoc (test_streaming_spectrum)
 add_dependencies (test_streaming_spectrum wsjt-codec spectrum_gui_model test_decoder_engine test_decoder_engine_q65
   test_decoder_engine_fst4 test_decoder_engine_jt4)
 target_link_libraries (test_streaming_spectrum ${WSJT_QT_PACKAGE}::Test)
@@ -977,6 +987,9 @@ function (wsjt_add_spectrum_test name function)
   endif ()
   if (row_PROCESSORS)
     set_tests_properties (test_streaming_spectrum_${name} PROPERTIES PROCESSORS ${row_PROCESSORS})
+    if (NOT row_SERIAL)
+      set_tests_properties (test_streaming_spectrum_${name} PROPERTIES COST 50)
+    endif ()
   endif ()
 endfunction ()
 # Source archives omit samples/: the rows need every recording they read.
@@ -1304,7 +1317,7 @@ target_include_directories (fox_gui_model PRIVATE ${CMAKE_SOURCE_DIR}/lib)
 wsjt_link_common_fortran (fox_gui_model)
 # The decoder's stack, as jt9's.
 if (WIN32)
-  set_property (TARGET fox_gui_model APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--stack,16777216")
+  target_link_options (fox_gui_model PRIVATE "LINKER:--stack,16777216")
 endif ()
 add_executable (test_streaming_side test_streaming_side.cpp)
 add_dependencies (test_streaming_side jt9 wsjt-codec side_gui_model fox_gui_model)
@@ -1414,7 +1427,7 @@ if (WSJT_BUILD_UTILS)
     wsjt_add_side_test (fox_${name} "foxCallersClearRoundTrip:${row}" side_sim_wavs)
   endforeach ()
   if (TEST test_streaming_side_equal_jt9_fox_mtd)
-    set_tests_properties (test_streaming_side_equal_jt9_fox_mtd PROPERTIES PROCESSORS 2)
+    set_tests_properties (test_streaming_side_equal_jt9_fox_mtd PROPERTIES PROCESSORS 2 COST 50)
   endif ()
 endif ()
 

@@ -44,6 +44,34 @@ NOTE: A special value of *USB* is available for custom USB devices
       interfaces, for those use the COM or serial port name that
       refers to them.
 
+** _Network login_: Appears under *Network Server* only for network
+   radios whose Hamlib driver accepts a username and password (such as
+   supported Icom LAN network models). Enter the *Network Server*
+   address before supplying credentials.
+
++
+
+image::radio-network-login.png[align="center",alt="Network Server and Network login fields under CAT Control"]
+
++
+
+   Enter the radio's *Username* and *Password*. Changing either *Rig* or
+   *Network Server* clears the login fields so credentials are not sent
+   to another destination. By default, *Password* is kept only for the
+   current _WSJT-X_ session and must be entered again after a restart.
+
++
+
+   Check *Remember password (unencrypted)* to save the password when you
+   click *OK*. Unchecking it and clicking *OK* removes the saved
+   password.
+
++
+
+CAUTION: When *Remember password (unencrypted)* is checked, _WSJT-X_
+stores the password in plain text in its settings file. Anyone who can
+read that file can read the password.
+
 ** _Serial Port Parameters_: Set values for *Baud Rate*, *Data Bits*,
   *Stop Bits*, and *Handshake* method.  Consult your radio's user
   guide for the proper parameter values.

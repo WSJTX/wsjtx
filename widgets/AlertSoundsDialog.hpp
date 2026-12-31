@@ -14,7 +14,7 @@ class AlertSoundsDialog final : public QDialog
 {
   Q_OBJECT
 public:
-  AlertSoundsDialog (AlertSoundSets const&, int index, QWidget * parent);
+  AlertSoundsDialog (AlertSoundSets const&, int index, QWidget * parent, bool direct_apply = false);
   AlertSoundSets const& library () const { return library_; }
   int selection () const;
 
@@ -29,6 +29,7 @@ private:
   QString request_name (QString const& title, QString const& proposed, int renaming = -1);
 
   AlertSoundSets library_;
+  bool direct_apply_ {false};
   QComboBox * sets_;
   QTableWidget * table_;
   QLabel * hint_;

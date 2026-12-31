@@ -51,11 +51,18 @@ target_include_directories (test_settings_backup PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_settings_backup ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_settings_backup test_settings_backup)
 
-add_executable (test_frequency_list
-  test_frequency_list.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-)
-target_link_libraries (test_frequency_list wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test)
+add_executable (test_station_identity_and_logging
+  test_station_identity_and_logging.cpp
+  ${CMAKE_SOURCE_DIR}/StationIdentity.cpp
+  ${CMAKE_SOURCE_DIR}/LoggingPreferences.cpp
+  ${CMAKE_SOURCE_DIR}/models/IARURegions.cpp)
+target_include_directories (test_station_identity_and_logging PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_station_identity_and_logging PRIVATE
+  ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_station_identity_and_logging test_station_identity_and_logging)
+
+add_executable (test_frequency_list test_frequency_list.cpp)
+target_link_libraries (test_frequency_list wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_frequency_list test_frequency_list)
 
 add_executable (test_settings_interchange test_settings_interchange.cpp)
@@ -73,11 +80,11 @@ add_executable (test_qt_helpers
 )
 wsjt_link_system_appearance (test_qt_helpers)
 target_include_directories (test_qt_helpers PRIVATE ${CMAKE_BINARY_DIR})
-target_link_libraries (test_qt_helpers ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Widgets)
+target_link_libraries (test_qt_helpers PRIVATE ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network ${WSJT_QT_PACKAGE}::Widgets)
 if (WIN32)
-  target_link_libraries (test_qt_helpers dwmapi)
+  target_link_libraries (test_qt_helpers PRIVATE dwmapi)
 elseif (APPLE)
-  target_link_libraries (test_qt_helpers wsjt_macos_appearance)
+  target_link_libraries (test_qt_helpers PRIVATE wsjt_macos_appearance)
 endif ()
 wsjt_add_qt_test (test_qt_helpers test_qt_helpers)
 
@@ -122,6 +129,7 @@ set_tests_properties (test_configuration_history_sources_scaled PROPERTIES
 add_executable (test_direct_hamlib_recovery test_direct_hamlib_recovery.cpp)
 target_link_libraries (test_direct_hamlib_recovery ${WSJT_QT_PACKAGE}::Core ${WSJT_QT_PACKAGE}::Test)
 add_test (NAME test_direct_hamlib_recovery COMMAND test_direct_hamlib_recovery)
+wsjt_enable_qt_automoc (test_direct_hamlib_recovery)
 
 add_executable (test_callsign_validator
   test_callsign_validator.cpp
@@ -169,12 +177,10 @@ target_link_libraries (test_central_layout wsjt_qt wsjt_fort_common ${WSJT_QT_PA
 wsjt_add_qt_test (test_central_layout test_central_layout)
 set_tests_properties (test_central_layout PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-add_executable (test_multi_settings_permissions
-  test_multi_settings_permissions.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-)
-target_link_libraries (test_multi_settings_permissions wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test)
+add_executable (test_multi_settings_permissions test_multi_settings_permissions.cpp)
+target_link_libraries (test_multi_settings_permissions wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test)
 add_test (NAME test_multi_settings_permissions COMMAND test_multi_settings_permissions)
+wsjt_enable_qt_automoc (test_multi_settings_permissions)
 
 add_executable (test_fox_operator_actions
   test_fox_operator_actions.cpp
@@ -222,6 +228,7 @@ wsjt_add_qt_test (test_http_user_agent test_http_user_agent)
 add_executable (test_hamlib_library_files test_hamlib_library_files.cpp)
 target_link_libraries (test_hamlib_library_files wsjt_qt ${WSJT_QT_PACKAGE}::Test)
 add_test (NAME test_hamlib_library_files COMMAND test_hamlib_library_files)
+wsjt_enable_qt_automoc (test_hamlib_library_files)
 
 add_executable (test_fox_guard_bands
   test_fox_guard_bands.cpp
@@ -294,12 +301,9 @@ target_link_libraries (test_round_robin_selection ${WSJT_QT_PACKAGE}::Test ${WSJ
 wsjt_add_qt_test (test_round_robin_selection test_round_robin_selection)
 set_tests_properties (test_round_robin_selection PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-add_executable (test_log_window_deletion
-  test_log_window_deletion.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-)
+add_executable (test_log_window_deletion test_log_window_deletion.cpp)
 target_link_libraries (test_log_window_deletion wsjt_qt wsjt_cxx wsjt_fort_common
-  Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Sql)
+  wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Sql)
 wsjt_add_qt_test (test_log_window_deletion test_log_window_deletion)
 set_tests_properties (test_log_window_deletion PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
@@ -415,18 +419,12 @@ add_executable (test_active_station_list
 target_link_libraries (test_active_station_list ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_active_station_list test_active_station_list)
 
-add_executable (test_frequency_editors
-  test_frequency_editors.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-)
-target_link_libraries (test_frequency_editors wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Sql)
+add_executable (test_frequency_editors test_frequency_editors.cpp)
+target_link_libraries (test_frequency_editors wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Sql)
 wsjt_add_qt_test (test_frequency_editors test_frequency_editors)
 
-add_executable (test_frequency_suggestions
-  test_frequency_suggestions.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
-)
-target_link_libraries (test_frequency_suggestions wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+add_executable (test_frequency_suggestions test_frequency_suggestions.cpp)
+target_link_libraries (test_frequency_suggestions wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_frequency_suggestions test_frequency_suggestions)
 set_tests_properties (test_frequency_suggestions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -486,6 +484,18 @@ add_executable (test_qsy_message_parser
 target_link_libraries (test_qsy_message_parser ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_qsy_message_parser test_qsy_message_parser)
 
+wsjt_qt_wrap_ui (test_qsy_message_creator_UIS ${CMAKE_SOURCE_DIR}/widgets/QSYMessageCreator.ui)
+add_executable (test_qsy_message_creator
+  test_qsy_message_creator.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/QSYMessageCreator.cpp
+  ${CMAKE_SOURCE_DIR}/widgets/QSYMessageParser.cpp
+  ${test_qsy_message_creator_UIS}
+)
+target_include_directories (test_qsy_message_creator PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries (test_qsy_message_creator PRIVATE wsjt_qt ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+wsjt_add_qt_test (test_qsy_message_creator test_qsy_message_creator)
+set_tests_properties (test_qsy_message_creator PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
 add_executable (test_spec_op_label
   test_spec_op_label.cpp
   ${CMAKE_SOURCE_DIR}/widgets/SpecOpLabel.cpp
@@ -533,11 +543,10 @@ add_executable (test_message_windows
   ${CMAKE_SOURCE_DIR}/widgets/messageaveraging.cpp
   ${CMAKE_SOURCE_DIR}/widgets/qsymonitor.cpp
   ${CMAKE_SOURCE_DIR}/widgets/QSYMessageParser.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
   ${test_message_windows_UIS})
 target_include_directories (test_message_windows PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries (test_message_windows wsjt_qt wsjt_cxx wsjt_fort_common
-  Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
+  wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets)
 wsjt_add_qt_test (test_message_windows test_message_windows)
 set_tests_properties (test_message_windows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -647,11 +656,10 @@ wsjt_qt_add_resources (test_l10n_RCC ${CMAKE_CURRENT_BINARY_DIR}/test_l10n.qrc)
 add_executable (test_l10n_loader
   test_l10n_loader.cpp
   ${CMAKE_SOURCE_DIR}/L10nLoader.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
   ${test_l10n_QM_FILES}
   ${test_l10n_RCC}
 )
-target_link_libraries (test_l10n_loader Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Network)
+target_link_libraries (test_l10n_loader wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Widgets ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_l10n_loader test_l10n_loader)
 set_tests_properties (test_l10n_loader PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 

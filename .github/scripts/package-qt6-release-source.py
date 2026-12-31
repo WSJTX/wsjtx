@@ -43,9 +43,11 @@ RECIPES = (
     ".github/images/linux-ci/Dockerfile.armhf-cross-trixie",
     ".github/images/linux-ci/Dockerfile.armhf-runtime",
     ".github/images/linux-ci/install-armhf-runtime-packages.sh",
+    ".github/images/linux-ci/install-armhf-base-sysroot.sh",
     ".github/images/linux-ci/install-armhf-sysroot.sh",
     ".github/images/linux-ci/Dockerfile.bookworm",
     ".github/images/linux-ci/Dockerfile.jammy",
+    ".github/scripts/jammy-cmake-config.sh",
     ".github/images/linux-ci/install-packages.sh",
     ".github/images/linux-ci/qt6-sdk-packages.sh",
 )

@@ -28,8 +28,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: candidate-tagging
-    outputs:
-      candidate_tag: ${{ steps.validate.outputs.candidate_tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -81,7 +79,6 @@ jobs:
           {
             echo "branch=$BRANCH"
             echo "ci_run_id=$CI_ID"
-            echo "candidate_tag=build/v$VERSION"
           } >> "$GITHUB_OUTPUT"
 
       - name: Verify candidate tag is create-only
@@ -127,5 +124,5 @@ jobs:
       packages: read
     uses: ./.github/workflows/release.yml
     with:
-      candidate_tag: ${{ needs.prepare.outputs.candidate_tag }}
+      version: ${{ inputs.version }}
       expected_sha: ${{ inputs.expected_sha }}

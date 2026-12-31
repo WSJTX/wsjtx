@@ -16,9 +16,10 @@
 #include "models/DecodeHighlightingModel.hpp"
 #include "widgets/MessageBox.hpp"
 
-AlertSoundsDialog::AlertSoundsDialog (AlertSoundSets const& library, int index, QWidget * parent)
+AlertSoundsDialog::AlertSoundsDialog (AlertSoundSets const& library, int index, QWidget * parent, bool direct_apply)
   : QDialog {parent}
   , library_ {library}
+  , direct_apply_ {direct_apply}
 {
   setWindowTitle (tr ("Alert Sounds"));
   setObjectName ("alert_sounds_dialog");
@@ -195,7 +196,9 @@ void AlertSoundsDialog::refresh (int index)
       item->setToolTip (name + "\n" + path);
     }
   if (has_draft)
-    hint_->setText (tr ("Click Preview to hear the sound. Click OK here and in Settings to save."));
+    hint_->setText (direct_apply_
+      ? tr ("Click Preview to hear the sound. Click OK here and Apply to save.")
+      : tr ("Click Preview to hear the sound. Click OK here and in Settings to save."));
   else if (installed)
     hint_->setText (tr ("Select an alert and click Choose WAV… to make a personal copy of this set."));
   else

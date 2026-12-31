@@ -235,7 +235,7 @@ void TestConfigurationDialogLayout::pagesRetainIdentityAndScrollingPolicy ()
   QCOMPARE (ui.configuration_tabs->tabText (ui.configuration_tabs->indexOf (ui.colors_tab)),
             QStringLiteral ("Logbook"));
   QCOMPARE (ui.configuration_tabs->tabText (ui.configuration_tabs->indexOf (ui.decode_rules_tab)),
-            QStringLiteral ("Colors && Alerts"));
+            QStringLiteral ("Colors, Alerts && Filters"));
   QVERIFY (ui.colors_tab->isAncestorOf (ui.logging_group_box));
   QVERIFY (ui.colors_tab->isAncestorOf (ui.LotW_CSV_fetch_push_button));
   QVERIFY (ui.advanced_tab->isAncestorOf (ui.reference_databases_group_box));

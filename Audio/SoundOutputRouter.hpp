@@ -73,12 +73,14 @@ public:
   Q_SLOT void suspend () override;
   Q_SLOT void resume () override;
   Q_SLOT void reset () override;
+  Q_SLOT void abortTransmit () override;
   Q_SLOT void stop () override;
   Q_SLOT void setAttenuation (qreal) override;
   Q_SLOT void resetAttenuation () override;
 
 private:
   void adopt (AudioOutputSink * child);
+  void reset (bool abortingTx);
   // The sink a call about the running transmission should reach: the one
   // restart () went to while it runs, otherwise the selected one.
   AudioOutputSink * running () const;

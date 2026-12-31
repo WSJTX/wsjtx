@@ -1,6 +1,9 @@
 #ifndef SAMPLE_DOWNLOADER_HPP__
 #define SAMPLE_DOWNLOADER_HPP__
 
+#include <functional>
+
+#include <QDir>
 #include <QObject>
 #include <QSettings>
 #include <QString>
@@ -9,7 +12,6 @@
 
 class QWidget;
 class QNetworkAccessManager;
-class Configuration;
 
 //
 // SampleDownloader - A Dialog to maintain sample files
@@ -20,10 +22,9 @@ class Configuration;
 // machine by un-ticking the check boxes.
 //
 // The class requires a pointer to an open QSettings instance where it
-// will save its persistent state, a pointer to a WSJT-X Configuration
-// instance that is used to  obtain configuration information like the
-// current    file   save    location    and,   a    pointer   to    a
-// QNetworkAccessManager instance which is used for network requests.
+// will save its persistent state, a callback providing the current
+// sample save directory, and a pointer to a QNetworkAccessManager
+// instance which is used for network requests.
 //
 // An instance  of SampleDownloader need  not be destroyed  after use,
 // just  call  SampleDownloader::show()  to make  the  dialog  visible
@@ -35,8 +36,10 @@ class SampleDownloader final
   Q_OBJECT;
 
 public:
+  using SaveDirectoryProvider = std::function<QDir ()>;
+
   SampleDownloader (QSettings * settings
-                    , Configuration const *
+                    , SaveDirectoryProvider save_directory_provider
                     , QNetworkAccessManager *
                     , QWidget * parent = nullptr);
   ~SampleDownloader ();

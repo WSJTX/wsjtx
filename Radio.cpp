@@ -224,4 +224,92 @@ namespace Radio
       }
     return prefix;
   }
+
+  QString normalize_callsign (QStringView callsign)
+  {
+    auto trimmed = callsign.trimmed ();
+    if (trimmed.size () >= 2 && trimmed.startsWith (QLatin1Char ('<')) && trimmed.endsWith (QLatin1Char ('>')))
+      trimmed = trimmed.mid (1, trimmed.size () - 2).trimmed ();
+    return trimmed.toString ().toUpper ();
+  }
+
+  bool callsign_matches_station (QStringView sender, QStringView target, bool include_portable)
+  {
+    auto const normalized_sender = normalize_callsign (sender);
+    auto const normalized_target = normalize_callsign (target);
+    if (normalized_sender.isEmpty () || normalized_target.isEmpty ()) return false;
+    if (normalized_sender == normalized_target) return true;
+    if (!include_portable) return false;
+    auto const sender_parts = normalized_sender.split (QLatin1Char ('/'), Qt::SkipEmptyParts);
+    for (auto const& part : sender_parts)
+      if (part == normalized_target) return true;
+    if (normalized_target.contains (QLatin1Char ('/')))
+      {
+        auto const target_base = suggested_portable_base (normalized_target);
+        if (!target_base.isEmpty () && target_base != normalized_target)
+          {
+            for (auto const& part : sender_parts)
+              if (part == target_base) return true;
+          }
+      }
+    return false;
+  }
+
+  QString suggested_portable_base (QString const& callsign,
+                                   std::function<bool (QString const&)> const& is_known_prefix)
+  {
+    auto stripped = callsign_without_operating_suffixes (normalize_callsign (callsign));
+    if (stripped.isEmpty ()) return {};
+    static QRegularExpression const ascii_part {QStringLiteral (R"(\A[A-Z0-9]+\z)")};
+    static QRegularExpression const full_call_shape {QStringLiteral (R"(\A[A-Z0-9]*[A-Z][0-9]+[A-Z]+\z)")};
+    auto const is_valid_part = [&] (QString const& part) {
+      return !part.isEmpty () && part.size () <= 32
+        && ascii_part.match (part).hasMatch () && is_callsign (part);
+    };
+    auto const slash_pos = stripped.indexOf (QLatin1Char ('/'));
+    if (slash_pos < 0) return is_valid_part (stripped) ? stripped : QString {};
+
+    auto const parts = stripped.split (QLatin1Char ('/'), Qt::SkipEmptyParts);
+    if (parts.size () == 2)
+      {
+        auto const& left = parts.at (0);
+        auto const& right = parts.at (1);
+        bool const left_valid = is_valid_part (left);
+        bool const right_valid = is_valid_part (right);
+        if (left_valid != right_valid) return left_valid ? left : right;
+        if (!left_valid) return {};
+        if (is_known_prefix)
+          {
+            bool const left_prefix = is_known_prefix (left);
+            bool const right_prefix = is_known_prefix (right);
+            if (left_prefix != right_prefix) return left_prefix ? right : left;
+          }
+        bool const left_full = full_call_shape.match (left).hasMatch ();
+        bool const right_full = full_call_shape.match (right).hasMatch ();
+        if (left_full != right_full) return left_full ? left : right;
+        auto const base = base_callsign (stripped);
+        return is_valid_part (base) ? base : QString {};
+      }
+
+    QStringList valid_parts;
+    for (auto const& part : parts)
+      if (is_valid_part (part) && !valid_parts.contains (part)) valid_parts << part;
+    if (valid_parts.isEmpty ()) return {};
+    if (valid_parts.size () == 1) return valid_parts.first ();
+
+    if (is_known_prefix)
+      {
+        QStringList non_prefixes;
+        for (auto const& part : valid_parts)
+          if (!is_known_prefix (part)) non_prefixes << part;
+        if (non_prefixes.size () == 1) return non_prefixes.first ();
+        if (!non_prefixes.isEmpty ()) valid_parts = std::move (non_prefixes);
+      }
+
+    QStringList full_calls;
+    for (auto const& part : valid_parts)
+      if (full_call_shape.match (part).hasMatch ()) full_calls << part;
+    if (full_calls.size () == 1) return full_calls.first ();
+    return {};
+  }
 }

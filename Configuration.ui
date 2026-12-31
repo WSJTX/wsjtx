@@ -2243,7 +2243,7 @@ transmitting periods.</string>
                 </sizepolicy>
                </property>
                <property name="toolTip">
-                <string>Open Colors &amp; Alerts to choose a different alert output device.</string>
+                <string>Open Colors, Alerts &amp; Filters to choose a different alert output device.</string>
                </property>
                <property name="text">
                 <string>Alert Output…</string>
@@ -4034,7 +4034,7 @@ comments field.</string>
      </widget>
      <widget class="QWidget" name="decode_rules_tab">
       <attribute name="title">
-       <string>Colors &amp;&amp; Alerts</string>
+       <string>Colors, Alerts &amp;&amp; Filters</string>
       </attribute>
       <layout class="QVBoxLayout" name="decode_rules_layout">
        <property name="spacing">

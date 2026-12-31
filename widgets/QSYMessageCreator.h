@@ -1,14 +1,17 @@
 // -*- Mode: C++ -*-
 #ifndef QSYMESSAGECREATOR_H
 #define QSYMESSAGECREATOR_H
+#include <functional>
+
 #include <QWidget>
 #include <QObject>
 #include <QCloseEvent>
 #include <QTabWidget>
 #include <QMap>
 
+#include "models/IARURegions.hpp"
+
 class QSettings;
-class Configuration;
 namespace Ui {
   class QSYMessageCreator;
 }
@@ -28,7 +31,9 @@ class QSYMessageCreator
   Q_PROPERTY(QChar modeEME READ getmodeEME WRITE setmodeEME)
 
 public:
-  explicit QSYMessageCreator(QSettings * settings, Configuration const *, QWidget * parent = 0);
+  using RegionProvider = std::function<IARURegions::Region ()>;
+
+  explicit QSYMessageCreator(QSettings * settings, RegionProvider region_provider = {}, QWidget * parent = 0);
   ~QSYMessageCreator();
   QString WriteMessage(QString call, QString band, QChar mode);
   QString bandVHF;
@@ -75,6 +80,7 @@ public:
   QTabWidget tabWidget;
 
   Q_SLOT void getDxBase(QString value);
+  Q_SLOT void refresh_for_region ();
 
   void write_settings ();
 
@@ -90,11 +96,14 @@ signals:
   void sendQSYMessageCreatorStatus(const bool &value);
 
 private:
+  IARURegions::Region current_region () const {return region_provider_ ? region_provider_ () : IARURegions::ALL;}
+
   QSettings * settings_;
-  Configuration const * configuration_;
+  RegionProvider region_provider_;
   Ui::QSYMessageCreator *ui;
   QString getBand();
   void setBand(QString band);
+  void configure_fm_spin_box (QString const& band, bool preserve_current);
   void setup();
 
   int m_kHzVHF = 123;

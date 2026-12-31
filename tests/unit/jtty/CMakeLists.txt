@@ -202,12 +202,11 @@ set_tests_properties (test_jtty_get_updates PROPERTIES
 
 add_executable (test_jtty_txstream
   test_jtty_txstream.cpp
-  ${CMAKE_SOURCE_DIR}/Logger.cpp
   ${CMAKE_SOURCE_DIR}/Modulator/JttyPcmFifo.cpp
   ${CMAKE_SOURCE_DIR}/Audio/TxAudioQueue.cpp
   ${CMAKE_SOURCE_DIR}/Modulator/JttyTxStream.cpp
   ${CMAKE_SOURCE_DIR}/Audio/AudioOutputSink.hpp)
-target_link_libraries (test_jtty_txstream wsjt_qt Boost::log_setup ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
+target_link_libraries (test_jtty_txstream wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Multimedia)
 wsjt_add_qt_test (test_jtty_txstream test_jtty_txstream)
 if (WSJT_ENABLE_TSAN)
   set_tests_properties (test_jtty_txstream PROPERTIES
@@ -315,6 +314,7 @@ wsjt_add_qt_test (test_jtty_waterfall_calls test_jtty_waterfall_calls)
 add_executable (test_waterfall_calls_ft8 test_waterfall_calls_ft8.cpp)
 target_link_libraries (test_waterfall_calls_ft8 wsjt_qt wsjt_fort_common ${WSJT_QT_PACKAGE}::Test)
 add_test (NAME test_waterfall_calls_ft8 COMMAND test_waterfall_calls_ft8)
+wsjt_enable_qt_automoc (test_waterfall_calls_ft8)
 
 add_executable (test_jtty_n1mm test_jtty_n1mm.cpp)
 target_link_libraries (test_jtty_n1mm PRIVATE ${WSJT_QT_PACKAGE}::Test)

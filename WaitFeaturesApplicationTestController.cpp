@@ -3,6 +3,7 @@
 #include "GuiTestTrace.hpp"
 
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <limits>
 
@@ -18,10 +19,12 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QScopedValueRollback>
 #include <QPushButton>
 #include <QSettings>
 #include <QScopeGuard>
+#include <QToolButton>
 
 #include "BestSPApplicationTestController.hpp"
 #include "DecodeRuleSettings.hpp"
@@ -43,7 +46,6 @@ extern bool m_txing;
 extern bool pounce;
 extern bool wait_and_call;
 extern bool no_wait_and_call;
-extern QString ignoreList;
 extern QSet<QString> earlyDecodeKeys;
 extern bool programStart;
 extern bool m_muted;
@@ -166,11 +168,13 @@ bool WaitFeaturesApplicationTestController::startReception (
   g_iptt = 0;
   m_txing = false;
   earlyDecodeKeys.clear ();
-  ignoreList.clear ();
+  window_->m_config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+  window_->m_config.set_decode_rule_menu_switch ("ShowHiddenCallers", false);
+  window_->m_hiddenCallers.clear ();
+  window_->m_recentHiddenDecodes.clear ();
+  window_->updateFilterStatusButton ();
   window_->ui->DX_Call_Button->setChecked (false);
   window_->ui->tuneButton->setChecked (false);
-  window_->ui->actionIgnoreIgnored->setChecked (false);
-  window_->ui->actionHideIgnored->setChecked (false);
   window_->ui->cbBypass->setChecked (false);
   window_->ui->cbAutoSeq->setChecked (true);
   window_->ui->respondComboBox->setCurrentIndex (
@@ -448,32 +452,48 @@ bool WaitFeaturesApplicationTestController::run ()
                 && !window_->m_waitReplyAttempt,
                 "A final 73 restarted transmission or armed a retry deadline.")) return false;
 
-  if (!startReception ("FT8", "Ignore List blocks Wait and Reply")) return false;
-  window_->ui->actionIgnoreIgnored->setChecked (true);
-  ignoreList = "W1AW,";
+  if (!startReception ("FT8", "Hidden station blocks Wait and Reply")) return false;
+  window_->m_config.mutate_hidden_stations ([] (auto& list) {
+    list = {DecodeRules::HiddenStationEntry {QStringLiteral ("W1AW"), false, true}};
+  });
   window_->ui->cbBypass->setChecked (true);
   record ("K1ABC W1AW -10");
   if (!require (enableTxIs (false) && !window_->stopWRTimer.isActive ()
                 && !window_->m_waitReplyAttempt,
-                "An ignored station enabled transmission or started a retry deadline.")) return false;
+                "A hidden station enabled transmission or started a retry deadline.")) return false;
   auto const samples = window_->decodeRuleSamples ();
-  if (!require (!samples.isEmpty () && samples.first ().context.legacy_sender_ == "W1AW", "Expected the ignored reply in preview samples.")) return false;
-  auto draft = window_->m_config.builtin_decode_rules ();
-  draft.options.insert ("IgnoreIgnored", true);
-  auto const preview = window_->previewBuiltinDecodeRules (draft, samples.first ());
+  if (!require (!samples.isEmpty () && samples.first ().context.legacy_sender_ == "W1AW", "Expected the hidden reply in preview samples.")) return false;
+  auto const preview = window_->previewBuiltinDecodeRules (window_->m_config.builtin_decode_rules (), samples.first ());
   if (!require (preview.filters_automatic_selection && !preview.hides_band_activity,
-                "The preview did not distinguish Wait's Ignore List veto from display filters with BP on.")) return false;
-  window_->ui->actionIgnoreIgnored->setChecked (false);
+                "The preview did not distinguish Wait's hidden-station veto from BP visual reveal.")) return false;
+  window_->m_config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+  window_->ui->cbBypass->setChecked (false);
   if (!nextReception ()) return false;
   record ("K1ABC W1AW -10");
-  if (!require (enableTxIs (true), "Removing Ignore List filtering did not restore the reply.")) return false;
+  if (!require (enableTxIs (true), "Removing the hidden station did not restore the reply.")) return false;
 
-  if (!startReception ("FT8", "Hide Ignored remains a display-only filter")) return false;
-  window_->ui->actionHideIgnored->setChecked (true);
-  ignoreList = "W1AW,";
+  if (!startReception ("FT8", "Paused hidden station does not block Wait and Reply")) return false;
+  window_->m_config.mutate_hidden_stations ([] (auto& list) {
+    list = {DecodeRules::HiddenStationEntry {QStringLiteral ("W1AW"), false, false}};
+  });
   record ("K1ABC W1AW -10");
   if (!require (enableTxIs (true) && window_->stopWRTimer.isActive (),
-                "A display-only Hide Ignored filter blocked the directed reply.")) return false;
+                "A paused hidden-station entry blocked the directed reply.")) return false;
+
+  if (!startReception ("FT8", "A migrated skip-only entry keeps the directed reply visible")) return false;
+  if (!require (window_->m_config.mutate_hidden_stations ([] (auto& list) {
+    list = {DecodeRules::HiddenStationEntry {QStringLiteral ("W1AW"), false, true, true}};
+  }), "Could not save a skip-only entry.")) return false;
+  window_->bandActivityDisplay ()->clear ();
+  record ("K1ABC W1AW -10");
+  if (!require (enableTxIs (false) && !window_->stopWRTimer.isActive ()
+                && window_->bandActivityDisplay ()->toPlainText ().contains ("K1ABC W1AW -10"),
+                "A skip-only entry hid the directed reply or let it arm transmission.")) return false;
+  if (!require (window_->m_config.mutate_hidden_stations ([] (auto& list) { list.clear (); }),
+                "Could not remove the skip-only entry.")) return false;
+  if (!nextReception ()) return false;
+  record ("K1ABC W1AW -10");
+  if (!require (enableTxIs (true), "Removing the skip-only entry did not restore Wait and Reply.")) return false;
 
   if (!startReception ("FT8", "WAV input cannot arm Wait and Reply")) return false;
   completeScriptedTestDecode (backend_);
@@ -894,13 +914,14 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
   };
   for (auto const policy : {AutoRespondPolicy::First, AutoRespondPolicy::MaxDistance,
                            AutoRespondPolicy::MaxSignal, AutoRespondPolicy::MinSignal}) {
-    if (!startReception ("FT8", "Ignore List excludes a Pounce candidate without consuming its score")) return false;
+    if (!startReception ("FT8", "Hidden station excludes a Pounce candidate without consuming its score")) return false;
     selectPolicy (policy);
     pounce = true;
     window_->m_autoRespondScores.reset ();
-    window_->ui->actionIgnoreIgnored->setChecked (true);
+    window_->m_config.mutate_hidden_stations ([] (auto& list) {
+      list = {DecodeRules::HiddenStationEntry {QStringLiteral ("JA1ABC"), false, true}};
+    });
     window_->ui->cbBypass->setChecked (true);
-    ignoreList = "JA1ABC,";
     auto const call = window_->ui->dxCallEntry->text ();
     auto const grid = window_->ui->dxGridEntry->text ();
     auto const frequency = window_->ui->RxFreqSpinBox->value ();
@@ -912,15 +933,13 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
                   && window_->ui->tx1->text () == tx1 && window_->ui->tx3->text () == tx3
                   && !window_->m_autoRespondSelectionLatch.isSelected ()
                   && !window_->m_waitCallAttempt && !window_->stopWCTimer.isActive (),
-                  "An excluded Pounce candidate changed the contact or consumed its selection.")) return false;
+                  "A hidden Pounce candidate changed the contact or consumed its selection.")) return false;
     auto const samples = window_->decodeRuleSamples ();
     if (!require (!samples.isEmpty () && samples.first ().context.legacy_sender_ == "JA1ABC",
-                  "The excluded Pounce candidate did not reach the live decoder.")) return false;
-    auto draft = window_->m_config.builtin_decode_rules ();
-    draft.options.insert ("IgnoreIgnored", true);
-    auto const preview = window_->previewBuiltinDecodeRules (draft, samples.first ());
+                  "The hidden Pounce candidate did not reach the live decoder.")) return false;
+    auto const preview = window_->previewBuiltinDecodeRules (window_->m_config.builtin_decode_rules (), samples.first ());
     if (!require (preview.filters_automatic_selection && !preview.hides_band_activity,
-                  "The preview did not distinguish a Pounce exclusion from a hidden row.")) return false;
+                  "The preview did not distinguish a Pounce exclusion from a BP-revealed hidden row.")) return false;
     record ("CQ JA2ABC PM95", 1900);
     if (!require (window_->m_auto && window_->m_hisCall == "JA2ABC" && window_->m_waitCallAttempt,
                   "An eligible caller with the same score was blocked after the excluded decode.")) return false;
@@ -938,13 +957,36 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
     auto const period = window_->m_activeJt9Decode.context.sequenceStart;
     if (!require (window_->m_autoRespondPeriodState.observePeriod (period, true, true, AutoRespondPolicy::First),
                   "The receive period did not arm for automatic replies.")) return false;
-    window_->ui->actionIgnoreIgnored->setChecked (true);
-    ignoreList = "JA1ABC,";
+    window_->m_config.mutate_hidden_stations ([] (auto& list) {
+      list = {DecodeRules::HiddenStationEntry {QStringLiteral ("JA1ABC"), false, true}};
+    });
+    window_->rxFrequencyDisplay ()->clear ();
+    window_->m_hiddenCallers.clear ();
+    window_->m_recentHiddenDecodes.clear ();
+    window_->updateFilterStatusButton ();
     auto const suffix = averaged ? QStringLiteral (" q23") : QString {};
     record ("K1ABC JA1ABC -10", 1500, suffix);
     auto const samples = window_->decodeRuleSamples ();
     if (!require (!samples.isEmpty () && samples.first ().context.legacy_sender_ == "JA1ABC"
                   && samples.first ().averaged == averaged, "The excluded CQ reply did not take the intended decode route.")) return false;
+    if (!require (!window_->rxFrequencyDisplay ()->toPlainText ().contains ("JA1ABC")
+                  && window_->m_hiddenCallers.size () == 1
+                  && window_->m_hiddenCallers.first ().callsign == QLatin1String ("JA1ABC")
+                  && window_->m_recentHiddenDecodes.size () == 1
+                  && window_->m_recentHiddenDecodes.first ().sender == QLatin1String ("JA1ABC")
+                  && window_->m_recentHiddenDecodes.first ().fromHiddenStation
+                  && window_->m_filterStatusButton
+                  && window_->m_filterStatusButton->text ().contains (QLatin1String ("1 hidden caller")),
+                  "A hidden caller (single-period or averaged) was not suppressed and recorded in status notices.")) return false;
+    if (averaged)
+      {
+        record ("CQ JA1ABC PM95", 1500, suffix);
+        if (!require (!window_->rxFrequencyDisplay ()->toPlainText ().contains ("JA1ABC")
+                      && window_->m_hiddenCallers.size () == 1
+                      && window_->m_recentHiddenDecodes.size () == 2
+                      && window_->m_recentHiddenDecodes.first ().sender == QLatin1String ("JA1ABC"),
+                      "An averaged non-caller decode from a hidden station was not recorded in recent hidden decodes.")) return false;
+      }
     if (!require (window_->m_autoRespondPeriodState.canClaimFirst (period)
                   && !window_->m_bAutoReply && window_->m_hisCall != "JA1ABC",
                   "An excluded CQ reply consumed the receive period's First claim.")) return false;
@@ -956,29 +998,33 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
   }
 
   if (!setOption ("enable_VHF_features_check_box", false)
-      || !startReception ("FT8", "Ignore List preserves an established exchange")) return false;
+      || !startReception ("FT8", "Hidden station preserves an established exchange")) return false;
   window_->auto_tx_mode (true);
-  window_->ui->actionIgnoreIgnored->setChecked (true);
-  ignoreList = "W1AW,";
+  window_->m_config.mutate_hidden_stations ([] (auto& list) {
+    list = {DecodeRules::HiddenStationEntry {QStringLiteral ("W1AW"), false, true}};
+  });
+  window_->bandActivityDisplay ()->clear ();
   record ("K1ABC W1AW R-10");
-  if (!require (window_->m_auto && window_->m_ntx == 4,
-                "Automatic station exclusions prevented an established QSO from advancing.")) return false;
+  if (!require (window_->m_auto && window_->m_ntx == 4
+                && window_->bandActivityDisplay ()->toPlainText ().contains ("W1AW R-10"),
+                "Hiding an active QSO partner hid the exchange or prevented AutoSeq from advancing.")) return false;
 
   {
-    if (!startReception ("FT8", "FT8 alert muting honors Ignore List and Ignore filters")) return false;
+    if (!startReception ("FT8", "FT8 hiding and alert muting honor Hidden stations and Skip worked filters")) return false;
     auto& config = window_->m_config;
     auto const had_cq = config.builtin_decode_rules ().enabled ("alert_CQ");
     auto const had_my_call = config.builtin_decode_rules ().enabled ("alert_MyCall");
-    auto const had_hide_ignored = config.builtin_decode_rules ().enabled ("HideIgnored");
-    auto const had_ignore_ignored = config.builtin_decode_rules ().enabled ("IgnoreIgnored");
     auto const had_ignore_today = config.builtin_decode_rules ().enabled ("IgnoreToday");
     auto const had_ignore_b4 = config.builtin_decode_rules ().enabled ("IgnoreB4");
     auto const tx_log_path = QDir {config.writeable_data_dir ()}.filePath ("wsjtx.log");
     auto restore = qScopeGuard ([&] {
+      config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+      window_->m_hiddenCallers.clear ();
+      window_->m_recentHiddenDecodes.clear ();
+      window_->updateFilterStatusButton ();
+      config.set_decode_rule_menu_switch ("ShowHiddenCallers", false);
       config.set_decode_rule_menu_switch ("alert_CQ", had_cq);
       config.set_decode_rule_menu_switch ("alert_MyCall", had_my_call);
-      config.set_decode_rule_menu_switch ("HideIgnored", had_hide_ignored);
-      config.set_decode_rule_menu_switch ("IgnoreIgnored", had_ignore_ignored);
       config.set_decode_rule_menu_switch ("IgnoreToday", had_ignore_today);
       config.set_decode_rule_menu_switch ("IgnoreB4", had_ignore_b4);
       QFile::remove (tx_log_path);
@@ -991,44 +1037,314 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
                   "Could not enable CQ and My Call alerts for FT8 muting test.")) return false;
     auto const check_ft8_mute = [&] (QString const& payload, bool expected_muted,
                                      bool expect_cq, bool expect_my_call, bool expect_wanted,
-                                     QString const& label) {
+                                     bool expect_visible, QString const& label) {
       play_CQ = false;
       play_MyCall = false;
       m_muted = false;
+      window_->bandActivityDisplay ()->clear ();
+      window_->rxFrequencyDisplay ()->clear ();
       record (payload);
       auto const samples = window_->decodeRuleSamples ();
       if (!require (!samples.isEmpty (), label + ": missing decode sample.")) return false;
       auto const preview = window_->previewBuiltinDecodeRules (config.builtin_decode_rules (), samples.first ());
       auto const cq_name = DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::CQ);
       auto const my_name = DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::MyCall);
+      auto const visible_left = window_->bandActivityDisplay ()->toPlainText ().contains (payload);
       return require (m_muted == expected_muted
+                      && visible_left == expect_visible
                       && play_CQ == expect_cq
                       && play_MyCall == expect_my_call
+                      && preview.hides_band_activity != expect_visible
                       && preview.queued_alerts.contains (cq_name) == expect_cq
                       && preview.queued_alerts.contains (my_name) == expect_my_call
                       && (preview.immediate_alert == "Wanted") == expect_wanted,
-                      label + QString {" (muted=%1 cq=%2 my=%3 preview_q=%4 preview_imm=%5)"}
-                        .arg (m_muted).arg (play_CQ).arg (play_MyCall)
+                      label + QString {" (muted=%1 vis=%2 cq=%3 my=%4 preview_hide=%5 preview_q=%6 preview_imm=%7)"}
+                        .arg (m_muted).arg (visible_left).arg (play_CQ).arg (play_MyCall)
+                        .arg (preview.hides_band_activity)
                         .arg (preview.queued_alerts.join (',')).arg (preview.immediate_alert));
     };
 
-    // Ignore List mutes FT8 CQ and Wanted alerts unless bypassed; HideIgnored keeps them muted.
-    ignoreList = "K8WNT,";
-    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 Ignore List mute")) return false;
-    if (!require (config.set_decode_rule_menu_switch ("HideIgnored", true), "Could not enable HideIgnored.")) return false;
-    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 HideIgnored mute")) return false;
-    if (!require (config.set_decode_rule_menu_switch ("HideIgnored", false), "Could not disable HideIgnored.")) return false;
+    // Exact hidden station suppresses display and all alerts including MyCall, while ALL.TXT/UDP stay unfiltered.
+    config.mutate_hidden_stations ([] (auto& list) {
+      list = {DecodeRules::HiddenStationEntry {QStringLiteral ("K8WNT"), false, true}};
+    });
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, false, "FT8 Hidden station hides & mutes CQ")) return false;
+    if (!check_ft8_mute ("K1ABC K8WNT -10", true, false, false, false, false, "FT8 Hidden station hides & mutes MyCall")) return false;
+    if (!require (!window_->rxFrequencyDisplay ()->toPlainText ().contains ("K8WNT"),
+                  "Hidden station appeared in Rx Frequency pane.")) return false;
+    if (!require (window_->m_filterStatusButton && !window_->m_filterStatusButton->isHidden ()
+                  && window_->m_filterStatusButton->text ().contains ("Filters On")
+                  && window_->m_filterStatusButton->text ().contains ("1 hidden caller")
+                  && !window_->m_hiddenCallers.isEmpty ()
+                  && !window_->m_recentHiddenDecodes.isEmpty (),
+                  QString {"Filter status button mismatch (hidden=%1 text='%2' callers=%3 recent=%4)."}
+                    .arg (window_->m_filterStatusButton ? window_->m_filterStatusButton->isHidden () : true)
+                    .arg (window_->m_filterStatusButton ? window_->m_filterStatusButton->text () : QString {})
+                    .arg (window_->m_hiddenCallers.size ())
+                    .arg (window_->m_recentHiddenDecodes.size ()))) return false;
+    if (!check_ft8_mute ("CQ PJ2/K8WNT FN42", false, true, false, false, true, "Exact hidden station does not hide portable")) return false;
+
+    // Portable-inclusive hidden station matches stroke on either side.
+    config.mutate_hidden_stations ([] (auto& list) {
+      list = {DecodeRules::HiddenStationEntry {QStringLiteral ("K8WNT"), true, true}};
+    });
+    if (!check_ft8_mute ("CQ PJ2/K8WNT FN42", true, false, false, false, false, "Portable-inclusive hides prefix stroke")) return false;
+    if (!check_ft8_mute ("CQ K8WNT/PJ2 FN42", true, false, false, false, false, "Portable-inclusive hides suffix stroke")) return false;
+
+    // BP reveals hidden stations visually while keeping ALL alerts (including MyCall) muted.
     window_->ui->cbBypass->setChecked (true);
-    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, "FT8 BP unmutes Ignore List")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, true, "FT8 BP shows hidden CQ visually but stays muted")) return false;
+    if (!check_ft8_mute ("K1ABC K8WNT -10", true, false, false, false, true, "FT8 BP shows hidden caller visually but mutes MyCall")) return false;
 
-    // IgnoreIgnored mutes FT8 even with BP on, while My Call remains audible per DisplayText policy.
-    if (!require (config.set_decode_rule_menu_switch ("IgnoreIgnored", true), "Could not enable IgnoreIgnored.")) return false;
-    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 IgnoreIgnored with BP")) return false;
-    if (!check_ft8_mute ("K1ABC K8WNT -10", true, false, true, false, "FT8 IgnoreIgnored keeps MyCall")) return false;
-    if (!require (config.set_decode_rule_menu_switch ("IgnoreIgnored", false), "Could not disable IgnoreIgnored.")) return false;
-    ignoreList.clear ();
+    // BP + CQ-only keeps ordinary non-CQ reports from hidden stations out of Band Activity,
+    // while still revealing hidden CQs and honoring explicit KeepCallersVisible (muted).
+    {
+      auto const had_keep_callers = config.builtin_decode_rules ().enabled ("KeepCallersVisible");
+      auto restore_cq_only = qScopeGuard ([&] {
+        window_->ui->cbCQonly->setChecked (false);
+        config.set_decode_rule_menu_switch ("KeepCallersVisible", had_keep_callers);
+      });
+      window_->ui->cbCQonly->setChecked (true);
 
-    // IgnoreToday mutes FT8 even with BP on.
+      auto const record_visible = [&] (QString const& payload) {
+        play_CQ = false;
+        play_MyCall = false;
+        m_muted = false;
+        window_->bandActivityDisplay ()->clear ();
+        window_->rxFrequencyDisplay ()->clear ();
+        record (payload);
+        return window_->bandActivityDisplay ()->toPlainText ().contains (payload);
+      };
+
+      if (!require (!record_visible ("K9XYZ W1AW -10"),
+                    "BP + CQ-only showed an unhidden non-CQ report in Band Activity.")) return false;
+      if (!require (!record_visible ("K9XYZ K8WNT -10") && m_muted && !play_CQ && !play_MyCall,
+                    "BP + CQ-only leaked a hidden station's non-CQ report into Band Activity.")) return false;
+      if (!require (record_visible ("CQ K8WNT FN42") && m_muted && !play_CQ,
+                    "BP + CQ-only did not reveal a hidden station's CQ (muted).")) return false;
+      if (!require (config.set_decode_rule_menu_switch ("KeepCallersVisible", true),
+                    "Could not enable KeepCallersVisible.")) return false;
+      if (!require (!record_visible ("K9XYZ K8WNT -10") && m_muted && !play_CQ && !play_MyCall,
+                    "BP + CQ-only + KeepCallersVisible leaked a non-caller report from a hidden station.")) return false;
+      if (!require (record_visible ("K1ABC K8WNT -10") && m_muted && !play_MyCall,
+                    "BP + CQ-only did not preserve Keep callers visible for a hidden caller (muted).")) return false;
+    }
+    window_->ui->cbBypass->setChecked (false);
+
+    // ShowHiddenCallers reveals hidden callers visually while keeping MyCall muted.
+    if (!require (config.set_decode_rule_menu_switch ("ShowHiddenCallers", true), "Could not enable ShowHiddenCallers.")) return false;
+    if (!check_ft8_mute ("K1ABC K8WNT -10", true, false, false, false, true, "ShowHiddenCallers shows caller visually but mutes MyCall")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, false, "ShowHiddenCallers keeps non-caller CQ hidden")) return false;
+    {
+      auto const had_keep_callers = config.builtin_decode_rules ().enabled ("KeepCallersVisible");
+      auto restore_cq_only = qScopeGuard ([&] {
+        window_->ui->cbCQonly->setChecked (false);
+        config.set_decode_rule_menu_switch ("KeepCallersVisible", had_keep_callers);
+      });
+      if (!require (config.set_decode_rule_menu_switch ("KeepCallersVisible", false),
+                    "Could not turn off KeepCallersVisible for ShowHiddenCallers check.")) return false;
+      window_->ui->cbCQonly->setChecked (true);
+      play_MyCall = false;
+      m_muted = false;
+      window_->bandActivityDisplay ()->clear ();
+      record ("K1ABC K8WNT -10");
+      if (!require (window_->bandActivityDisplay ()->toPlainText ().contains ("K1ABC K8WNT -10")
+                    && m_muted && !play_MyCall,
+                    "ShowHiddenCallers did not independently reveal the hidden CQ-only caller (muted).")) return false;
+    }
+    if (!require (config.set_decode_rule_menu_switch ("ShowHiddenCallers", false), "Could not disable ShowHiddenCallers.")) return false;
+
+    // Inline Undo removes only the station it hid without reverting unrelated edits made meanwhile.
+    auto record_caller = [&] (QString const& call) {
+      window_->recordHiddenDecode (DecodedText {QStringLiteral ("073000 -10  0.3 1500 ~  K1ABC %1 -10").arg (call)},
+                                   QStringLiteral ("20m"), QStringLiteral ("FT8"),
+                                   QStringLiteral ("Hidden station"), true, true);
+    };
+    record_caller (QStringLiteral ("PJ2/K8WNT"));
+    record_caller (QStringLiteral ("K8WNT/PJ2"));
+    window_->hideStation (QStringLiteral ("K9XYZ"), false);
+    record_caller (QStringLiteral ("K9XYZ"));
+    {
+      if (!require (config.set_decode_rule_menu_switch ("HideB4", true),
+                    "Could not enable HideB4 for save-failure warning check.")) return false;
+      auto const profile_key = QStringLiteral ("Configuration/UnifiedDecodeRules");
+      auto const stored = window_->m_settings->value (profile_key);
+      auto const notices_before = window_->m_hiddenCallers.size ();
+      if (!require (stored.isValid (), "The isolated decode-rule profile is missing.")) return false;
+      auto restore_profile = qScopeGuard ([&] {
+        window_->m_settings->setValue (profile_key, stored);
+        window_->m_settings->sync ();
+        config.set_decode_rule_menu_switch ("HideB4", false);
+      });
+      window_->m_settings->setValue (profile_key, QVariantMap {{QStringLiteral ("version"), 999}});
+      window_->m_settings->sync ();
+      auto expect_save_warning = [&] (QString const& expected_text, auto&& trigger) {
+        QObject lifetime;
+        bool saw_warning {false};
+        QTimer::singleShot (0, &lifetime, [&] {
+          if (auto * box = qobject_cast<QMessageBox *> (QApplication::activeModalWidget ()))
+            {
+              saw_warning = box->text ().contains (expected_text);
+              box->accept ();
+            }
+        });
+        trigger ();
+        return saw_warning;
+      };
+      if (!require (expect_save_warning (QStringLiteral ("Could not save Hidden Stations"),
+                                         [&] { window_->unhideStation (QStringLiteral ("PJ2/K8WNT")); }),
+                    "A rejected Unhide operation did not warn the operator.")) return false;
+      if (!require (window_->isStationHidden (QStringLiteral ("PJ2/K8WNT"))
+                    && window_->m_hiddenCallers.size () == notices_before,
+                    "A rejected Unhide operation changed the hidden station or its caller notices.")) return false;
+      if (!require (expect_save_warning (QStringLiteral ("Could not save Hidden Stations"),
+                                         [&] { window_->hideStation (QStringLiteral ("W6BAD"), false); })
+                    && !window_->isStationHidden (QStringLiteral ("W6BAD")),
+                    "A rejected Hide operation did not warn or unexpectedly mutated state.")) return false;
+      auto const snap = window_->buildFilterStatusSnapshot (false);
+      auto const hide_b4_it = std::find_if (snap.activeFilters.begin (), snap.activeFilters.end (),
+        [] (auto const& f) { return f.id == QLatin1String ("HideB4"); });
+      if (!require (hide_b4_it != snap.activeFilters.end () && static_cast<bool> (hide_b4_it->onAction)
+                    && expect_save_warning (QStringLiteral ("Could not save filter setting"),
+                                            [&] { hide_b4_it->onAction (); })
+                    && window_->ui->actionHideB4->isChecked (),
+                    "A rejected Filter Status popup Off action did not warn or unexpectedly cleared the filter.")) return false;
+    }
+    window_->unhideStation (QStringLiteral ("PJ2/K8WNT"));
+    if (!require (window_->m_hiddenCallers.size () == 1
+                  && window_->m_hiddenCallers.first ().callsign == QLatin1String ("K9XYZ"),
+                  "Unhide did not clear both portable variants while keeping the other caller.")) return false;
+    auto * undo_btn = window_->bandActivityDisplay ()->findChild<QToolButton *> ("hideConfirmationUndoButton");
+    auto * confirm_label = window_->bandActivityDisplay ()->findChild<QLabel *> ("hideConfirmationLabel");
+    if (!require (undo_btn && !undo_btn->isHidden ()
+                  && confirm_label && confirm_label->text ().contains (QLatin1String ("portable")),
+                  "Unhide of a portable-covered station did not show a portable-scope confirmation with Undo.")) return false;
+    undo_btn->click ();
+    if (!require (window_->isStationHidden (QStringLiteral ("PJ2/K8WNT"))
+                  && window_->isStationHidden (QStringLiteral ("K9XYZ")),
+                  "Unhide Undo did not restore the removed portable hide rule.")) return false;
+    window_->unhideStation (QStringLiteral ("PJ2/K8WNT"));
+    window_->unhideStation (QStringLiteral ("K9XYZ"));
+
+    window_->hideStation (QStringLiteral ("K9XYZ"), false);
+    if (!require (config.mutate_hidden_stations ([] (auto& list) {
+      list.append ({QStringLiteral ("W6KEEP"), false, true});
+    }), "Could not apply an unrelated edit after Hide.")) return false;
+    undo_btn->click ();
+    if (!require (!window_->isStationHidden (QStringLiteral ("K9XYZ"))
+                  && window_->isStationHidden (QStringLiteral ("W6KEEP")),
+                  "Undo reverted an unrelated hidden-station edit.")) return false;
+    window_->unhideStation (QStringLiteral ("W6KEEP"));
+
+    window_->hideStation (QStringLiteral ("K9XYZ"), false);
+    if (!require (config.mutate_hidden_stations ([] (auto& list) {
+      for (auto& entry : list)
+        if (entry.callsign_ == QLatin1String ("K9XYZ")) entry.include_portable_ = true;
+    }), "Could not update the entry after Hide.")) return false;
+    undo_btn->click ();
+    if (!require (window_->isStationHidden (QStringLiteral ("K9XYZ/P")),
+                  "An older Undo overwrote a newer portable hide edit.")) return false;
+    window_->unhideStation (QStringLiteral ("K9XYZ"));
+
+    // Blacklist and Whitelist rejections appear in recent hidden decodes and preserve coincident hidden-caller notices.
+    {
+      auto const set_keyword_list = [&] (QString const& button_name, QString const& entries_text, bool enable) {
+        QObject lifetime;
+        bool ok {false};
+        QTimer::singleShot (0, &lifetime, [&] {
+          auto * direct = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+          if (!direct) return;
+          auto close = qScopeGuard ([direct] { if (direct->isVisible ()) direct->reject (); });
+          auto * edit_btn = direct->findChild<QPushButton *> (button_name);
+          if (!edit_btn) return;
+          QTimer::singleShot (0, direct, [&] {
+            auto * sub = qobject_cast<QDialog *> (QApplication::activeModalWidget ());
+            if (!sub || sub == direct) return;
+            auto close_sub = qScopeGuard ([sub] { if (sub->isVisible ()) sub->reject (); });
+            auto * en = sub->findChild<QCheckBox *> ("keyword_dialog_enable_check");
+            auto * edit = sub->findChild<QPlainTextEdit *> ("keyword_dialog_entries_edit");
+            if (!en || !edit) return;
+            edit->setPlainText (entries_text);
+            en->setChecked (enable);
+            ok = true;
+            sub->accept ();
+          });
+          edit_btn->click ();
+          direct->accept ();
+        });
+        config.edit_decode_rules (window_);
+        return ok;
+      };
+      auto restore_lists = qScopeGuard ([&] {
+        config.set_decode_rule_menu_switch ("Blacklisted", false);
+        config.set_decode_rule_menu_switch ("Whitelisted", false);
+        config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+      });
+      if (!require (set_keyword_list (QStringLiteral ("simple_edit_blacklist_button"), QStringLiteral ("K8WNT"), true),
+                    "Could not configure Blacklist via decode rules dialog.")) return false;
+      config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+      window_->m_recentHiddenDecodes.clear ();
+      window_->m_hiddenCallers.clear ();
+      record ("CQ K8WNT FN42");
+      if (!require (!window_->m_recentHiddenDecodes.isEmpty ()
+                    && window_->m_recentHiddenDecodes.first ().reason == QStringLiteral ("Blacklist matched"),
+                    "Blacklist rejection was not recorded in recent hidden decodes.")) return false;
+
+      // Coincident hidden station + Blacklist preserves the hidden-caller notice.
+      config.mutate_hidden_stations ([] (auto& list) {
+        list = {DecodeRules::HiddenStationEntry {QStringLiteral ("K8WNT"), false, true}};
+      });
+      window_->m_recentHiddenDecodes.clear ();
+      window_->m_hiddenCallers.clear ();
+      record ("K1ABC K8WNT -10");
+      if (!require (!window_->m_recentHiddenDecodes.isEmpty ()
+                    && !window_->m_hiddenCallers.isEmpty ()
+                    && window_->m_hiddenCallers.first ().callsign == QStringLiteral ("K8WNT"),
+                    "Coincident Blacklist rejection dropped the hidden-caller notification.")) return false;
+
+      // Whitelist rejection is recorded in recent hidden decodes.
+      config.set_decode_rule_menu_switch ("Blacklisted", false);
+      config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+      if (!require (set_keyword_list (QStringLiteral ("simple_edit_whitelist_button"), QStringLiteral ("ONLYTHIS"), true),
+                    "Could not configure Whitelist via decode rules dialog.")) return false;
+      window_->m_recentHiddenDecodes.clear ();
+      record ("CQ K9XYZ FN42");
+      if (!require (!window_->m_recentHiddenDecodes.isEmpty ()
+                    && window_->m_recentHiddenDecodes.first ().reason == QStringLiteral ("Not in Whitelist"),
+                    "Whitelist rejection was not recorded in recent hidden decodes.")) return false;
+    }
+
+    // Fast JT9 fast_decode_done enforces hidden-station hiding, alert muting, and caller recording.
+    {
+      auto const saved_mode = window_->m_mode;
+      config.mutate_hidden_stations ([] (auto& list) {
+        list = {DecodeRules::HiddenStationEntry {QStringLiteral ("K8WNT"), false, true}};
+      });
+      window_->m_mode = QStringLiteral ("JT9");
+      window_->m_fastDecodePending = false;
+      window_->m_bFastDone = false;
+      window_->bandActivityDisplay ()->clear ();
+      window_->m_hiddenCallers.clear ();
+      window_->m_recentHiddenDecodes.clear ();
+      play_MyCall = false;
+      m_muted = false;
+      QByteArray const fast_line = "120000 -10  0.3 1500 @  K1ABC K8WNT -10";
+      std::memset (window_->m_msg[0], ' ', sizeof (window_->m_msg[0]));
+      std::memcpy (window_->m_msg[0], fast_line.constData (),
+                   std::min<size_t> (static_cast<size_t> (fast_line.size ()), sizeof (window_->m_msg[0])));
+      window_->m_msg[1][0] = 0;
+      window_->fast_decode_done ();
+      window_->m_mode = saved_mode;
+      if (!require (!window_->bandActivityDisplay ()->toPlainText ().contains ("K8WNT")
+                    && !play_MyCall
+                    && !window_->m_hiddenCallers.isEmpty ()
+                    && window_->m_hiddenCallers.first ().callsign == QStringLiteral ("K8WNT"),
+                    "Fast JT9 fast_decode_done did not hide/mute a hidden station or record its caller notice.")) return false;
+    }
+
+    config.mutate_hidden_stations ([] (auto& list) { list.clear (); });
+
+    // IgnoreToday mutes FT8 even with BP on (while keeping MyCall audible).
     {
       QFile log_file {tx_log_path};
       if (!require (log_file.open (QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate),
@@ -1037,8 +1353,10 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
       log_file.write ((today + ",00:00:01,K8WNT,FN42,\n").toUtf8 ());
     }
     window_->read_txLog ();
+    window_->ui->cbBypass->setChecked (true);
     if (!require (config.set_decode_rule_menu_switch ("IgnoreToday", true), "Could not enable IgnoreToday.")) return false;
-    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 IgnoreToday with BP")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, true, "FT8 IgnoreToday with BP")) return false;
+    if (!check_ft8_mute ("K1ABC K8WNT -10", true, false, true, false, true, "FT8 IgnoreToday keeps MyCall audible")) return false;
     if (!require (config.set_decode_rule_menu_switch ("IgnoreToday", false), "Could not disable IgnoreToday.")) return false;
     QFile::remove (tx_log_path);
     window_->read_txLog ();
@@ -1050,11 +1368,11 @@ bool WaitFeaturesApplicationTestController::correctionScenarios ()
     if (!require (config.set_decode_rule_menu_switch ("IgnoreB4", true), "Could not enable IgnoreB4.")) return false;
     window_->ui->cbBypass->setChecked (false);
     pounce = false;
-    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, "FT8 IgnoreB4 idle")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, true, "FT8 IgnoreB4 idle")) return false;
     pounce = true;
-    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, "FT8 IgnoreB4 pounce")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", true, false, false, false, true, "FT8 IgnoreB4 pounce")) return false;
     window_->ui->cbBypass->setChecked (true);
-    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, "FT8 IgnoreB4 bypassed")) return false;
+    if (!check_ft8_mute ("CQ K8WNT FN42", false, true, false, true, true, "FT8 IgnoreB4 bypassed")) return false;
     pounce = false;
     window_->ui->cbBypass->setChecked (false);
   }

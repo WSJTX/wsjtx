@@ -8,6 +8,7 @@
 struct NetworkAudioTxTiming
 {
   using Clock = std::chrono::steady_clock;
+  static constexpr int finish_timeout_ms = 3000;
   static bool validLead (int ms) {return ms == 0 || ms == 100 || ms == 200;}
   static std::chrono::nanoseconds duration (std::int64_t frames, int rate)
   {

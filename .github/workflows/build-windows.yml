@@ -27,6 +27,11 @@ on:
         required: false
         type: boolean
         default: false
+      build_packages:
+        description: "Build, validate, and upload Windows installer, tarballs, and executable artifacts"
+        required: false
+        type: boolean
+        default: true
       artifact_retention_days:
         description: "Days to keep the package and binary artifacts; 0 keeps the repository default"
         required: false
@@ -70,6 +75,11 @@ on:
         default: false
       save_ccache:
         description: "Persist compiler objects when dispatching on develop"
+        required: false
+        type: boolean
+        default: true
+      build_packages:
+        description: "Build, validate, and upload Windows installer, tarballs, and executable artifacts"
         required: false
         type: boolean
         default: true
@@ -362,6 +372,7 @@ jobs:
       # so the launch check below must run against the staged install, not the
       # build tree — otherwise it would fail for binaries that ship fine.
       - name: Stage install (runs bundle_fixup)
+        if: inputs.build_packages
         run: |
           set -euo pipefail
           WORKSPACE=$(cygpath "${GITHUB_WORKSPACE}")
@@ -373,6 +384,7 @@ jobs:
           ls -la "${WORKSPACE}/stage-main/bin"
 
       - name: Audit staged runtime DLL imports
+        if: inputs.build_packages
         run: |
           set -euo pipefail
           shopt -s globstar nullglob
@@ -383,6 +395,7 @@ jobs:
 
       - name: Smoke-launch staged WSJT-X (clean PATH)
         id: wsjtx_smoke
+        if: inputs.build_packages
         run: |
           WORKSPACE=$(cygpath "${GITHUB_WORKSPACE}")
           .github/scripts/smoke-launch-windows.sh \
@@ -390,7 +403,7 @@ jobs:
             --startup-smoke-test --rig-name CI-STARTUP
 
       - name: Upload WSJT-X startup diagnostics
-        if: failure() && steps.wsjtx_smoke.outcome == 'failure'
+        if: inputs.build_packages && failure() && steps.wsjtx_smoke.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
           name: wsjtx-startup-smoke-windows
@@ -399,11 +412,13 @@ jobs:
           retention-days: 7
 
       - name: Smoke-launch staged jt9 (clean PATH)
+        if: inputs.build_packages
         run: |
           WORKSPACE=$(cygpath "${GITHUB_WORKSPACE}")
           .github/scripts/smoke-launch-windows.sh "${WORKSPACE}/stage-main/bin/jt9.exe" --help
 
       - name: Package release tarballs
+        if: inputs.build_packages
         run: |
           WORKSPACE=$(cygpath "${GITHUB_WORKSPACE}")
           .github/scripts/package-cli-tools.sh \
@@ -419,6 +434,7 @@ jobs:
             --out "${WORKSPACE}/release-tarballs"
 
       - name: Smoke-launch release tarballs (clean PATH)
+        if: inputs.build_packages
         run: |
           WORKSPACE=$(cygpath "${GITHUB_WORKSPACE}")
           .github/scripts/smoke-release-tarballs.sh \
@@ -429,6 +445,7 @@ jobs:
             --dir "${WORKSPACE}/release-tarballs"
 
       - name: Audit release tarball runtime imports
+        if: inputs.build_packages
         run: |
           set -euo pipefail
           audit_dir=$(mktemp -d)
@@ -448,6 +465,7 @@ jobs:
       # CPACK_MONOLITHIC_INSTALL=1 packages every install() target.
       - name: Package NSIS installer
         id: package_installer
+        if: inputs.build_packages
         run: |
           cd wsjtx-build
           # Override CPACK_PACKAGE_VERSION and
@@ -484,7 +502,7 @@ jobs:
           fi
 
       - name: Upload NSIS failure diagnostics
-        if: ${{ failure() && steps.package_installer.outcome == 'failure' }}
+        if: ${{ inputs.build_packages && failure() && steps.package_installer.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
           name: nsis-diagnostics-windows
@@ -494,6 +512,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Verify installer has no Authenticode signature
+        if: inputs.build_packages
         shell: pwsh
         run: |
           $installer = Get-Item "wsjtx-build/wsjtx-${{ inputs.version }}-win64.exe"
@@ -504,12 +523,14 @@ jobs:
 
       - name: Install the unsigned release package
         id: install_package
+        if: inputs.build_packages
         shell: pwsh
         run: |
           & "./.github/scripts/install-windows-release-package.ps1" -Installer "wsjtx-build/wsjtx-${env:VERSION}-win64.exe"
 
       - name: Validate the installed release package
         id: installed_smoke
+        if: inputs.build_packages
         env:
           INSTALL_DESTINATION: ${{ steps.install_package.outputs.destination }}
           QT_PREFIX: ${{ steps.windows-deps.outputs.qt_prefix }}
@@ -541,7 +562,7 @@ jobs:
           bash .github/scripts/smoke-windows-release-install.sh "$INSTALL_DESTINATION"
 
       - name: Upload installed WSJT-X startup diagnostics
-        if: failure() && steps.installed_smoke.outcome == 'failure'
+        if: inputs.build_packages && failure() && steps.installed_smoke.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
           name: wsjtx-installer-startup-smoke-windows
@@ -551,6 +572,7 @@ jobs:
 
       - name: Upload installer artifact
         id: upload_installer
+        if: inputs.build_packages
         uses: actions/upload-artifact@v7
         with:
           name: wsjtx-${{ inputs.version }}-windows-x86_64-installer
@@ -558,6 +580,7 @@ jobs:
           retention-days: ${{ inputs.artifact_retention_days }}
 
       - name: Upload build artifacts
+        if: inputs.build_packages
         uses: actions/upload-artifact@v7
         with:
           name: wsjtx-${{ inputs.version }}-windows-x86_64
@@ -568,6 +591,7 @@ jobs:
           retention-days: ${{ inputs.artifact_retention_days }}
 
       - name: Upload release tarballs
+        if: inputs.build_packages
         uses: ./.github/actions/upload-release-tarballs
         with:
           version: ${{ inputs.version }}

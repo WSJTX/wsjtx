@@ -4,6 +4,9 @@
 #include <QObject>
 #include <QLocale>
 #include <QList>
+#include <QStringView>
+
+#include <functional>
 
 #include "udp_export.h"
 
@@ -62,6 +65,10 @@ namespace Radio
   bool is_77bit_nonstandard_callsign (QString const&);
   QString UDP_EXPORT base_callsign (QString);
   QString UDP_EXPORT effective_prefix (QString);
+  QString UDP_EXPORT normalize_callsign (QStringView);
+  bool UDP_EXPORT callsign_matches_station (QStringView sender, QStringView target, bool include_portable);
+  QString UDP_EXPORT suggested_portable_base (QString const& callsign,
+                                              std::function<bool (QString const&)> const& is_known_prefix = {});
 }
 
 Q_DECLARE_METATYPE (Radio::Frequency);

@@ -244,7 +244,7 @@ message (STATUS "Radio IQ over Hamlib: ${HAVE_HAMLIB_IQ_API}")
 find_package (Usb REQUIRED)
 
 if (WSJT_FOX_OTP)
-  add_definitions (-DFOX_OTP)
+  add_compile_definitions (FOX_OTP)
 endif ()
 
 #
@@ -301,7 +301,7 @@ endif ()
 
 if (WIN32)
   if (WSJTX_QT_MAJOR STREQUAL "5")
-    add_definitions (-DQT_NEEDS_QTMAIN)
+    add_compile_definitions (QT_NEEDS_QTMAIN)
   endif ()
   find_package (${WSJT_QT_PACKAGE} COMPONENTS AxContainer REQUIRED)
 endif (WIN32)

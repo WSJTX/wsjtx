@@ -18,6 +18,13 @@ RUN chmod +x /usr/local/bin/run-apt-get /usr/local/bin/install-armhf-runtime-pac
     && test -n "$IMAGE_REFRESH_EPOCH" \
     && /usr/local/bin/install-armhf-runtime-packages
 
+COPY --from=cross_builder /opt/wsjtx/armhf-qt6-runtime /opt/wsjtx/qt6
+COPY --from=cross_builder /opt/wsjtx/armhf-runtime /opt/wsjtx/armhf-runtime
+COPY --from=cross_builder /opt/wsjtx-ci/toolchain-smoke /opt/wsjtx-ci/toolchain-smoke
+COPY --from=cross_builder /usr/local/bin/qemu-arm-static /usr/local/bin/qemu-arm-static
+COPY --from=cross_builder /opt/wsjtx-ci/image.env \
+     /usr/local/share/wsjtx-ci/cross-builder.env
+
 COPY .github/scripts/linux-ci-image-config.sh \
      .github/scripts/fftw-version.sh \
      .github/scripts/build-fftw.sh \
@@ -28,12 +35,6 @@ COPY .github/scripts/linux-ci-image-config.sh \
      .github/scripts/verify-armhf-ci-image.sh \
      /usr/local/share/wsjtx-ci/
 COPY tests/dependencies/test_fftw_runtime.c /usr/local/share/wsjtx-ci/
-COPY --from=cross_builder /opt/wsjtx/armhf-runtime /opt/wsjtx/armhf-runtime
-COPY --from=cross_builder /opt/wsjtx/armhf-qt6-runtime /opt/wsjtx/qt6
-COPY --from=cross_builder /opt/wsjtx-ci/toolchain-smoke /opt/wsjtx-ci/toolchain-smoke
-COPY --from=cross_builder /opt/wsjtx-ci/image.env \
-     /usr/local/share/wsjtx-ci/cross-builder.env
-COPY --from=cross_builder /usr/local/bin/qemu-arm-static /usr/local/bin/qemu-arm-static
 
 ARG IMAGE_CREATED
 ARG IMAGE_GENERATION=local

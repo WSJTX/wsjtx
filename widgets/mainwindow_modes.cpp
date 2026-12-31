@@ -92,6 +92,7 @@ void MainWindow::requestModeChange (ModeEntry::Request request, std::function<vo
       m_modeSetupMode.clear ();
       bool const retuned = configured && completeModeFrequencyChange (*operation);
       if (receive_changed && !retuned) m_config.send_receive_mode ();
+      if (configured) updateFilterStatusButton ();
       m_modeEntries.finish (operation->identity);
     }
   resumeModeRetune ();
@@ -429,7 +430,7 @@ void MainWindow::setupFT8()
                       ModeUiControl::RxAll, ModeUiControl::FoxQueueTab});
     ui->cbRxAll->setText(tr("Show Already Worked"));
     ui->labDXped->setText(specOpLabel());
-    on_fox_log_action_triggered();
+    setCompanionOpen (m_foxLogDock, true, false);
     if (m_ActiveStationsWidget) m_ActiveStationsWidget->setClickOK(true); // allow clicks
   }
   if(SpecOp::HOUND == m_specOp) {
@@ -486,7 +487,7 @@ void MainWindow::setupFT8()
       ui->labDXped->setVisible(true);
       ui->labDXped->setText(t0);
     }
-    if(m_specOp!=SpecOp::Q65_PILEUP) on_contest_log_action_triggered();
+    if(m_specOp!=SpecOp::Q65_PILEUP) setCompanionOpen (m_contestLogDock, true, false);
   }
 
   if((SpecOp::FOX==m_specOp or SpecOp::HOUND==m_specOp) and !m_config.superFox() and !m_config.split_mode()
@@ -800,7 +801,7 @@ void MainWindow::setupQ65()
       ui->labDXped->setText(t0);
     }
     if(m_specOp!=SpecOp::Q65_PILEUP) {
-        on_contest_log_action_triggered();
+        setCompanionOpen (m_contestLogDock, true, false);
     } else {
         if(ui->txrb1->isChecked()) on_txb2_clicked();
         ui->tx1->setEnabled(true);
@@ -1005,7 +1006,7 @@ bool MainWindow::setupMSK144()
   } else {
     ui->labDXped->setVisible(true);
     ui->labDXped->setText(t0);
-    on_contest_log_action_triggered();
+    setCompanionOpen (m_contestLogDock, true, false);
   }
   return true;
 }

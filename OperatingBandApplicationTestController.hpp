@@ -35,6 +35,7 @@ private:
   void sampleTransverterStartup ();
   void pollTransverterStartup ();
   void finishTransverterStartup ();
+  bool refusedStationOffset ();
   bool rxOffsetTransitions ();
   bool callRosterReception ();
   bool filtering ();

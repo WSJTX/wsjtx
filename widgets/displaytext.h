@@ -20,6 +20,8 @@
 #include "DecodeRules.hpp"
 
 class QAction;
+class QFrame;
+class QLabel;
 class QResizeEvent;
 class QToolButton;
 class Configuration;
@@ -85,7 +87,8 @@ public:
                                                   DecodedText const& decodedText,
                                                   DecodeClassification const& classification,
                                                   std::initializer_list<FormattedDecodeRow const *> panes,
-                                                  bool displayDXCCEntity, bool muted);
+                                                  bool displayDXCCEntity, bool muted,
+                                                  bool muteMyCall = false);
 
   bool displayDecodedText(DecodedText const& decodedText, QString const& myCall, QString const& mode,
                           bool displayDXCCEntity, LogBook const& logBook,
@@ -94,7 +97,7 @@ public:
                           int points=-99, QString distance = "", bool alertsMuted=false,
                           DecodeClassification const * classification = nullptr, bool showRow = true,
                           StateColors const& customRowColors = {}, bool queueAlerts = true,
-                          std::function<void()> const& beforeRow = {});
+                          std::function<void()> const& beforeRow = {}, bool muteMyCall = false);
   void displayTransmittedText(QString text, QString modeTx, qint32 txFreq, bool bFastMode,
                               double TRperiod, bool bSuperfox);
   void displayQSY(QString text);
@@ -106,7 +109,21 @@ public:
 
   Q_SIGNAL void selectCallsign (QString const& line, QString const& word,
                                 Qt::KeyboardModifiers, QString const& clicked_token);
+  Q_SIGNAL void selectStationWithoutTx (QString const& call, QString const& grid, QString const& mode,
+                                        int frequency, int snr, unsigned timeSeconds);
   Q_SIGNAL void erased ();
+  Q_SIGNAL void hideStationRequested (QString const& callsign, bool includePortable);
+  Q_SIGNAL void unhideStationRequested (QString const& callsign);
+  Q_SIGNAL void manageFiltersRequested ();
+
+  void setHiddenStationQuery (std::function<bool (QString const&)> query);
+  void setHiddenPortableQuery (std::function<bool (QString const&)> query);
+  void setKnownPrefixResolver (std::function<bool (QString const&)> resolver);
+  void showHideConfirmation (QString const& text,
+                             QString const& secondaryLabel = {},
+                             std::function<void ()> onSecondary = {},
+                             std::function<void ()> onUndo = {});
+  void dismissHideConfirmation ();
 
   Q_SLOT void insertText (QString const& text, QColor bg = QColor {}, QColor fg = QColor {}
                           , QString const& call1 = QString {}, QString const& call2 = QString {}, QTextCursor::MoveOperation location=QTextCursor::End);
@@ -114,6 +131,7 @@ public:
                          QTextCursor::MoveOperation = QTextCursor::End);
   void highlight_callsign (QString const&, StateColors const&, bool last_period_only);
   void highlight_callsign (QString const&, Theme::Text, bool last_period_only);
+  void highlight_displayed_callsign (QString const&, Theme::Text);
   void highlight_decoded_sender (QString const& message, int start, int length,
                                  QColor const& background, QColor const& foreground = {});
   void refreshThemeColors ();
@@ -133,7 +151,10 @@ private:
   void captureClick (QMouseEvent const *);
   void mousePressEvent (QMouseEvent *) override;
   void mouseDoubleClickEvent (QMouseEvent *) override;
+  void contextMenuEvent (QContextMenuEvent *) override;
+  void showContextMenu (QPoint const&);
   void resizeEvent (QResizeEvent *) override;
+  bool eventFilter (QObject * watched, QEvent * event) override;
 
   bool decodesFromTop () const;
   bool stickyScrollEnabled () const;
@@ -141,6 +162,7 @@ private:
   void scrollRangeChanged (int minimum, int maximum);
   void userScrolledTo (int position);
   void updateReturnToLiveButton ();
+  void updateHideConfirmationStrip ();
 
   Configuration const * m_config;
   bool m_bPrincipalPrefix;
@@ -158,13 +180,8 @@ private:
   Qt::MouseButton pressed_button_;
   ClickState click_state_;
 
-  struct DecodedPayloadSpan
-  {
-    int start {0};
-    int end {0};
-  };
-
-  void insertRow (QString const&, Theme::TextStyle const&, std::optional<DecodedPayloadSpan>,
+  struct DecodedRowData;
+  void insertRow (QString const&, Theme::TextStyle const&, DecodedRowData const *,
                   QString const& call1 = {}, QString const& call2 = {},
                   QTextCursor::MoveOperation = QTextCursor::End);
   void highlightDisplayedText (QString const&, Theme::TextStyle const&, bool last_period_only);
@@ -180,6 +197,17 @@ private:
   QMetaObject::Connection configuration_connection_;
   long long modified_vertical_scrollbar_max_;
   QToolButton * return_to_live_button_;
+  QFrame * hide_confirmation_strip_;
+  QLabel * hide_confirmation_label_;
+  QToolButton * hide_confirmation_secondary_;
+  QToolButton * hide_confirmation_undo_;
+  QToolButton * hide_confirmation_close_;
+  QTimer hide_confirmation_timer_;
+  std::function<void ()> hide_confirmation_on_secondary_;
+  std::function<void ()> hide_confirmation_on_undo_;
+  std::function<bool (QString const&)> hidden_station_query_;
+  std::function<bool (QString const&)> hidden_portable_query_;
+  std::function<bool (QString const&)> known_prefix_resolver_;
   int live_scroll_position_;
   QTextCursor last_decoded_cursor_;
 };

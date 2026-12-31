@@ -286,6 +286,22 @@ void IqWaterfall::clearCalls ()
   update ();
 }
 
+void IqWaterfall::removeCallLabels (std::function<bool (QString const&, WaterfallCalls::Kind)> const& remove)
+{
+  auto const previous_count = markers_.size ();
+  for (auto it = markers_.begin (); it != markers_.end ();)
+    it = remove (it.key (), it->kind) ? markers_.erase (it) : std::next (it);
+  if (markers_.size () != previous_count) update ();
+}
+
+void IqWaterfall::removeCallLabelsWhere (std::function<bool (QString const&, WaterfallCalls::Kind, QString const&)> const& remove)
+{
+  auto const previous_count = markers_.size ();
+  for (auto it = markers_.begin (); it != markers_.end ();)
+    it = remove (it.key (), it->kind, it->line) ? markers_.erase (it) : std::next (it);
+  if (markers_.size () != previous_count) update ();
+}
+
 void IqWaterfall::clearCallsWhere (std::function<bool (QString const& line)> const& drop)
 {
   for (auto it = markers_.begin (); it != markers_.end ();)
@@ -653,7 +669,7 @@ void IqWaterfall::mouseMoveEvent (QMouseEvent * event)
 IqWaterfall::LabelBox const * IqWaterfall::label_at (QPoint const& pos) const
 {
   for (auto const& l : label_boxes_)
-    if (l.box.contains (pos)) return &l;
+    if (l.box.contains (pos) && markers_.contains (l.call)) return &l;
   return nullptr;
 }
 
@@ -1020,7 +1036,7 @@ void IqWaterfall::paintEvent (QPaintEvent *)
           QRect const box {static_cast<int> (std::lround (pl.xCentre)) - tw / 2, plot.top () + 2 + pl.row * (box_h + 2), tw, box_h};
           int const sx = static_cast<int> (std::lround (pl.xCentre));
           auto const marker = markers_.value (l.call);
-          label_boxes_.append ({box, marker.rf_hz, marker.line});
+          label_boxes_.append ({box, marker.rf_hz, marker.line, l.call});
           p.setPen (QPen (colour, 1));
           p.drawLine (sx, box.bottom (), sx, box.bottom () + 6);
           p.fillRect (box, QColor (0, 0, 0, 170));

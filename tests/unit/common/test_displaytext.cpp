@@ -1,10 +1,12 @@
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLayout>
 #include <QMouseEvent>
@@ -26,6 +28,7 @@
 #include <QTextCursor>
 #include <QToolButton>
 #include <QTranslator>
+#include <QVBoxLayout>
 
 #include <memory>
 
@@ -39,6 +42,7 @@
 #include "Decoder/decodedtext.h"
 #include "logbook/logbook.h"
 #include "models/DecodeHighlightingModel.hpp"
+#include "tests/ContextMenuTestSupport.hpp"
 #include "widgets/JttyMessages.hpp"
 #include "widgets/DecodeHighlightingListView.hpp"
 #include "widgets/DecodePane.hpp"
@@ -55,6 +59,8 @@ namespace
 dec_data_t& dec_data = test_dec_data;
 int volatile itone[tone_buffer_size] {};
 int volatile icw[tone_buffer_size] {};
+
+extern bool play_MyCall;
 
 float gran ()
 {
@@ -180,7 +186,7 @@ private:
         settings_->setValue ("Configuration/DecodeHighlighting", QVariant::fromValue (highlights));
       }
     settings_->sync ();
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
   }
 
   bool enableDecodesFromTopInSettings ()
@@ -350,7 +356,7 @@ private slots:
         QVERIFY (!line.contains ('?') && !line.contains ("a3"));
       }
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     QVERIFY (display.displayDecodedText (decoded.withDisplayString (line), "W9XYZ", mode,
@@ -384,7 +390,7 @@ private slots:
   void decodeSpanHighlightRejectsMismatchedPayload ()
   {
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     auto const formatAt = [&] (QTextBlock const& block, int offset) {
@@ -416,6 +422,117 @@ private slots:
       QCOMPARE (formatAt (bracketBlock, bracketCallStart + i).background (), QBrush {Qt::cyan});
   }
 
+  void decodeMenuUsesClickedSenderAndCleanPayload ()
+  {
+    createConfiguration (false);
+    LogBook logbook {&configuration_->history_settings ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    display.resize (800, 300);
+    display.show ();
+    display.insertText ("selected text");
+    auto const standard = ContextMenuTest::open (display, positionWithin (display, "selected"));
+    QVERIFY (standard.contains ("&Erase"));
+    QVERIFY (standard.join (' ').remove ('&').contains ("Copy"));
+    QVERIFY (standard.join (' ').remove ('&').contains ("Select All"));
+
+    DecodedText const cq {"060515 -10  0.3  815 ~  CQ K1ABC FN42"};
+    DecodedText const directed {"060530 -12  0.1 1420 ~  W9XYZ G3BBB -05"};
+    auto const facts = classifyDecode (cq, "FT8", "20m", logbook);
+    QVERIFY (display.displayDecodedText (cq, "W1AAA", "FT8", true, logbook, "20m", false, false,
+                                         false, 0, false, -99, "123 km", false, &facts));
+    QVERIFY (display.displayDecodedText (directed, "W1AAA", "FT8", false, logbook));
+    display.setTextCursor (display.document ()->find ("selected text"));
+    auto const point = positionWithin (display, "CQ");
+    QStringList const actions {"Select K1ABC (no Tx)", "", "Copy Callsign", "Copy Grid", "Copy Message", "",
+                                "Hide K1ABC", "Manage Filters…", ""};
+    QCOMPARE (ContextMenuTest::open (display, point), actions + standard);
+    auto * clipboard = QApplication::clipboard ();
+    QVERIFY (clipboard);
+    ContextMenuTest::open (display, point, "Copy Callsign");
+    QCOMPARE (clipboard->text (), QString {"K1ABC"});
+    ContextMenuTest::open (display, point, "Copy Grid");
+    QCOMPARE (clipboard->text (), QString {"FN42"});
+    ContextMenuTest::open (display, point, "Copy Message");
+    QCOMPARE (clipboard->text (), QString {"CQ K1ABC FN42"});
+    QCOMPARE (display.textCursor ().selectedText (), QString {"selected text"});
+
+    auto const destination = positionWithin (display, "W9XYZ");
+    QStringList const noGrid {"Select G3BBB (no Tx)", "", "Copy Callsign", "Copy Message", "",
+                                "Hide G3BBB", "Manage Filters…", ""};
+    QCOMPARE (ContextMenuTest::open (display, destination, "Copy Callsign"), noGrid + standard);
+    QCOMPARE (clipboard->text (), QString {"G3BBB"});
+    display.setTextCursor (display.document ()->find ("K1ABC"));
+    QCOMPARE (ContextMenuTest::open (display, destination, {}, {}, QContextMenuEvent::Keyboard), actions + standard);
+  }
+
+  void decodeMenuSurvivesRowReplacement ()
+  {
+    createConfiguration (false);
+    LogBook logbook {&configuration_->history_settings ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    display.resize (800, 300);
+    display.show ();
+    QSignalSpy selections {&display, &DisplayText::selectStationWithoutTx};
+    DecodedText const original {"060515 -10  0.3  815 ~  W9XYZ K1ABC FN42"};
+    DecodedText const replacement {"060530 -12  0.1 1420 ~  CQ G3BBB IO91"};
+    QVERIFY (display.displayDecodedText (original, "W1AAA", "FT8", false, logbook));
+    display.insertText ("earlier\n", {}, {}, {}, {}, QTextCursor::Start);
+    ContextMenuTest::open (display, positionWithin (display, "W9XYZ"), "Select K1ABC (no Tx)", [&] {
+      display.clear ();
+      QVERIFY (display.displayDecodedText (replacement, "W1AAA", "FT8", false, logbook));
+    });
+    QCOMPARE (selections.count (), 1);
+    QCOMPARE (selections.first (), QVariantList ({"K1ABC", "FN42", "FT8", 815, -10, original.timeInSeconds ()}));
+    display.document ()->setMaximumBlockCount (1);
+    ContextMenuTest::open (display, positionWithin (display, "G3BBB"), "Copy Message", [&] {
+      QVERIFY (display.displayDecodedText (original, "W1AAA", "FT8", false, logbook));
+    });
+    QCOMPARE (display.toPlainText (), original.string ());
+    QCOMPARE (QApplication::clipboard ()->text (), QString {"CQ G3BBB IO91"});
+    QCOMPARE (selections.count (), 1);
+
+    auto * transient = new DisplayText;
+    transient->set_configuration (configuration_.get ());
+    transient->resize (800, 300);
+    transient->show ();
+    QVERIFY (transient->displayDecodedText (original, "W1AAA", "FT8", false, logbook));
+    auto const labels = ContextMenuTest::open (*transient, positionWithin (*transient, "K1ABC"), {}, [&] {
+      delete transient;
+      transient = nullptr;
+    });
+    QVERIFY (labels.contains ("Select K1ABC (no Tx)"));
+  }
+
+  void decodeMenuOmitsStationActionsOutsideReceivedRows ()
+  {
+    createConfiguration (false);
+    LogBook logbook {&configuration_->history_settings ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+    display.resize (800, 400);
+    display.show ();
+    auto const standard = ContextMenuTest::open (display, {20, 20});
+    QVERIFY (standard.contains ("&Erase"));
+    DecodedText const decoded {"060515 -10  0.3  815 ~  CQ K1ABC FN42"};
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook));
+    display.insertText ("prefix ", {}, {}, {}, {}, QTextCursor::Start);
+    display.insertText (decoded.string ());
+    display.insertLineSpacer ("----- 20m -----");
+    display.displayTransmittedText ("CQ W1AAA FN31", "FT8", 1500, false, 15, false);
+    for (auto const * line : {".", "999999 -10  0.3  815 ~  CQ K1ABC FN42",
+                             "060515  Tx      815 ~  CQ K1ABC FN42", "060515 -10  0.3  815 ~  CQ ... FN42"})
+      QVERIFY (display.displayDecodedText (DecodedText {line}, "W1AAA", "FT8", false, logbook));
+    QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook));
+    for (auto block = display.document ()->begin (); block != display.document ()->lastBlock (); block = block.next ())
+      QCOMPARE (ContextMenuTest::open (display, display.cursorRect (QTextCursor {block}).center ()), standard);
+    auto const last = display.cursorRect (QTextCursor {display.document ()->lastBlock ()}).center ();
+    QVERIFY (ContextMenuTest::open (display, last).contains ("Copy Callsign"));
+    QCOMPARE (ContextMenuTest::open (display, {last.x (), display.viewport ()->height () - 2}), standard);
+    QCOMPARE (ContextMenuTest::open (display, {display.viewport ()->width () - 2, last.y ()}), standard);
+  }
+
   void decodeSpanHighlightSurvivesPrependAndPreservesRowColors ()
   {
     Theme theme {*qApp};
@@ -427,7 +544,7 @@ private slots:
     });
     theme.apply (Theme::Id::Light, font);
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
 
@@ -478,7 +595,7 @@ private slots:
   void formatDecodedRowClampsNonHeaderPayloadBounds ()
   {
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DecodedText const placeholder {"."};
     auto const classification = classifyDecode (placeholder, "FT8", "20m", logbook);
     DisplayText::FormatDecodeRowOptions options;
@@ -493,7 +610,7 @@ private slots:
   void decodeSpanHighlightCoexistsWithJttyReceiveLine ()
   {
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
 
@@ -502,6 +619,9 @@ private slots:
       0, 1, QDateTime {}, 0.0, 1500, "CQ TEST DE W1AW", -10, false, {}, {}, {}};
     QVERIFY (!jtty.render (*display.document (), presentation, {}, display.contentFont ()).isNull ());
     QVERIFY (display.toPlainText ().contains ("CQ TEST DE W1AW"));
+    auto const menu = ContextMenuTest::open (display, positionWithin (display, "W1AW"));
+    QVERIFY (menu.contains ("&Erase"));
+    QVERIFY (!menu.contains ("Copy Callsign"));
 
     DecodedText const decoded {"060522 -10  0.3  815 ~  CQ K1ABC FN42"};
     QVERIFY (display.displayDecodedText (decoded, "W1AAA", "FT8", false, logbook, "20m"));
@@ -528,7 +648,7 @@ private slots:
     });
 
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     DecodedText const earlier {"073000 -12  0.3 1500 ~  CQ K1ABC FN42"};
@@ -610,7 +730,7 @@ private slots:
     });
     theme.apply (Theme::Id::Light, font);
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     QColor const bg {"#ffe190"}, fg {"#284967"};
@@ -655,7 +775,7 @@ private slots:
     QScopedValueRollback<bool> const restore_pending {play_CQ, false};
 
     createConfiguration (false, false, false, true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     display.insertText ("Earlier decode");
@@ -674,7 +794,7 @@ private slots:
     QScopedValueRollback<bool> const restore_pending {play_CQ, false};
 
     createConfiguration (false, false, false, true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     DisplayText::FormatDecodeRowOptions options;
@@ -752,7 +872,7 @@ private slots:
   {
     QFETCH (bool, fromTop);
     createConfiguration (fromTop);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get (), true);
     display.new_period ();
@@ -792,7 +912,7 @@ private slots:
   void highVolumePeriodTrimsDecodeSpanWithItsBlock ()
   {
     createConfiguration (true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get (), true);
     DecodedText const older {"060522 -10  0.3  815 ~  CQ K1ABC FN42"};
@@ -830,7 +950,7 @@ private slots:
     });
 
     createConfiguration (true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get (), true);
     QString const message {"CQ K1ABC FN42"};
@@ -877,7 +997,7 @@ private slots:
   {
     QFETCH (QString, reset);
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     display.document ()->setMaximumBlockCount (2);
@@ -918,8 +1038,8 @@ private slots:
     createConfiguration (false, includeWae);
     configuration_.reset ();
     settings_->setValue ("Configuration/HighlightByMode", byMode);
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
-    LogBook logbook {configuration_.get ()};
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
+    LogBook logbook {&configuration_->history_settings ()};
     QSignalSpy loaded {&logbook, &LogBook::finished_loading};
     QTRY_VERIFY (!loaded.isEmpty ());
     QVERIFY (logbook.add ("TA2ABC", "KN40", "20m", "FT8", QByteArray {}));
@@ -937,7 +1057,7 @@ private slots:
   void japaneseCatalogPreservesDecodeFacts ()
   {
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     QSignalSpy loaded {&logbook, &LogBook::finished_loading};
     QTRY_VERIFY (!loaded.isEmpty ());
     DecodedText cq {"060522 -10  0.3  815 ~ CQ TA2ABC KN40"};
@@ -973,7 +1093,7 @@ private slots:
       }
     } translator;
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     DecodedText cq {"060522 -10  0.3  815 ~ CQ TA2ABC KN40"};
@@ -1019,8 +1139,8 @@ private slots:
       highlight.enabled_ = highlight.type_ == DecodeHighlightingModel::Highlight::DXCC
         || highlight.type_ == DecodeHighlightingModel::Highlight::CQ;
     settings_->setValue ("Configuration/DecodeHighlighting", QVariant::fromValue (highlights));
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
-    LogBook logbook {configuration_.get ()};
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
+    LogBook logbook {&configuration_->history_settings ()};
     QSignalSpy loaded {&logbook, &LogBook::finished_loading};
     QTRY_VERIFY (!loaded.isEmpty ());
     DisplayText display;
@@ -1072,7 +1192,7 @@ private slots:
   void cqOnlyAcceptsDirectionalQrz ()
   {
     createConfiguration (false);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     DecodedText const qrz {"060522 -10  0.3  815 ~  QRZ DX K1ABC"};
@@ -1112,7 +1232,7 @@ private slots:
     QFETCH (QString, call);
     QFETCH (QString, expected);
     createConfiguration (false, include_wae, true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DecodedText decoded {QString {"060522 -10  0.3  815 ~ %1 %2 %3"}
       .arg (cq ? "CQ" : "W1AAA").arg (call).arg (cq ? "KN40" : "-10")};
     QString sender;
@@ -1865,7 +1985,7 @@ private slots:
   void highlightDecodePhraseAcrossPeriods ()
   {
     createConfiguration (false, false, true);
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
     QString const phrase {"CQ TA2ABC KN40"};
@@ -1997,8 +2117,8 @@ private slots:
       if (item.type_ == DecodeHighlightingModel::Highlight::LotW) item.enabled_ = true;
     settings_->setValue ("Configuration/DecodeHighlighting", QVariant::fromValue (items));
     settings_->sync ();
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
-    LogBook logbook {configuration_.get ()};
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
 
@@ -2130,7 +2250,7 @@ private slots:
     settings_->setValue ("Configuration/GridMap", true);
     settings_->setValue ("Configuration/Align", true);
     settings_->sync ();
-    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get (), nullptr});
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
     auto const grid_path = configuration_->writeable_data_dir ().filePath ("grid.dat");
     bool const had_grid_file = QFile::exists (grid_path);
     QByteArray original_grid;
@@ -2156,7 +2276,7 @@ private slots:
       QVERIFY (grid_file.open (QIODevice::WriteOnly | QIODevice::Truncate));
       grid_file.write ("DM<\n\t78:CO>\n");
     }
-    LogBook logbook {configuration_.get ()};
+    LogBook logbook {&configuration_->history_settings ()};
     DisplayText display;
     display.set_configuration (configuration_.get ());
 
@@ -2189,6 +2309,157 @@ private slots:
     QVERIFY (!formatted.text.contains ("Alaska"));
     QVERIFY (formatted.text.contains ("CO"));
     QVERIFY (formatted.text.contains ("[1234 km]"));
+  }
+
+  void hiddenStationMutesMyCallAlerts ()
+  {
+    configuration_.reset ();
+    settings_.reset (new QSettings {directory_.filePath ("settings.ini"), QSettings::IniFormat});
+    settings_->clear ();
+    settings_->setValue ("Configuration/alert_Enabled", true);
+    settings_->setValue ("Configuration/alert_MyCall", true);
+    settings_->setValue ("Configuration/alert_CQ", true);
+    settings_->sync ();
+    configuration_.reset (new Configuration {&network_, QDir {directory_.path ()}, settings_.get ()});
+    LogBook logbook {&configuration_->history_settings ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get ());
+
+    DecodedText const caller {"073000 -10  0.3 1500 ~  K1ABC K8WNT -10"};
+    DecodeClassification facts;
+    facts.sender = "K8WNT";
+    facts.addHighlights (false);
+    DisplayText::FormatDecodeRowOptions opts;
+    opts.my_call = "K1ABC";
+    opts.mode = "FT8";
+    auto const formatted = DisplayText::formatDecodedRow (configuration_.get (), caller, facts, logbook, opts);
+
+    auto const my_name = DecodeHighlightingModel::highlight_name (DecodeHighlightingModel::Highlight::MyCall);
+    // Ordinary runtime mute (e.g. worked-today skip) keeps My Call audible.
+    auto const ordinary_preview = DisplayText::previewDecodeAlerts (
+      configuration_->builtin_decode_rules (), caller, facts, {&formatted}, false, true, false);
+    QVERIFY (ordinary_preview.queued.contains (my_name));
+    play_MyCall = false;
+    QVERIFY (display.displayDecodedText (caller, "K1ABC", "FT8", false, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, {}, true,
+                                         &facts, true, {}, true, {}, false));
+    QVERIFY (play_MyCall);
+
+    // Hidden station mutes all alerts including My Call.
+    auto const hidden_preview = DisplayText::previewDecodeAlerts (
+      configuration_->builtin_decode_rules (), caller, facts, {&formatted}, false, true, true);
+    QVERIFY (!hidden_preview.queued.contains (my_name));
+    play_MyCall = false;
+    QVERIFY (display.displayDecodedText (caller, "K1ABC", "FT8", false, logbook, "20m",
+                                         false, false, false, 0.0f, false, -99, {}, true,
+                                         &facts, true, {}, true, {}, true));
+    QVERIFY (!play_MyCall);
+  }
+
+  void contextMenuHideAndUndoStrip ()
+  {
+    createConfiguration (false);
+    LogBook logbook {&configuration_->history_settings ()};
+    DisplayText display;
+    display.set_configuration (configuration_.get (), true);
+    display.resize (480, 200);
+    display.setFrameStyle (QFrame::Box | QFrame::Plain);
+    display.setLineWidth (10);
+    display.show ();
+
+    DecodedText const previous {"072945 -11  0.4 1400 ~  CQ K9XYZ EN51"};
+    QVERIFY (display.displayDecodedText (previous, "K1ABC", "FT8", false, logbook, "20m"));
+    DecodedText const compound {"073000 -10  0.3 1500 ~  CQ W1AW/4KY FN31"};
+    QVERIFY (display.displayDecodedText (compound, "K1ABC", "FT8", false, logbook, "20m"));
+    auto cursor = display.document ()->find ("W1AW/4KY");
+    QVERIFY (!cursor.isNull ());
+    cursor.clearSelection ();
+    auto const rect = display.cursorRect (cursor);
+    QPoint const pos {rect.x (), rect.top () + 1};
+
+    bool hidden_state {false};
+    display.setHiddenStationQuery ([&hidden_state] (QString const&) { return hidden_state; });
+
+    QSignalSpy hide_spy (&display, &DisplayText::hideStationRequested);
+    QSignalSpy unhide_spy (&display, &DisplayText::unhideStationRequested);
+    QSignalSpy manage_spy (&display, &DisplayText::manageFiltersRequested);
+
+    auto const labels = ContextMenuTest::open (display, pos, "Hide W1AW/4KY");
+    QVERIFY (labels.contains ("Copy Callsign"));
+    QVERIFY (labels.contains ("Copy Grid"));
+    ContextMenuTest::open (display, pos, "Hide all W1AW (incl. portable)");
+    ContextMenuTest::open (display, pos, "Manage Filters…");
+    QCOMPARE (hide_spy.count (), 2);
+    QCOMPARE (hide_spy.at (0).at (0).toString (), QStringLiteral ("W1AW/4KY"));
+    QCOMPARE (hide_spy.at (0).at (1).toBool (), false);
+    QCOMPARE (hide_spy.at (1).at (0).toString (), QStringLiteral ("W1AW"));
+    QCOMPARE (hide_spy.at (1).at (1).toBool (), true);
+    QCOMPARE (manage_spy.count (), 1);
+
+    hidden_state = true;
+    bool portable_hidden_state {false};
+    display.setHiddenPortableQuery ([&portable_hidden_state] (QString const&) { return portable_hidden_state; });
+    auto const hidden_labels = ContextMenuTest::open (display, pos, "Unhide W1AW/4KY");
+    QVERIFY (hidden_labels.contains ("Hide all W1AW (incl. portable)"));
+    QCOMPARE (unhide_spy.count (), 1);
+    QCOMPARE (unhide_spy.at (0).at (0).toString (), QStringLiteral ("W1AW/4KY"));
+    portable_hidden_state = true;
+    auto const portable_labels = ContextMenuTest::open (display, pos, "Unhide W1AW/4KY");
+    QVERIFY (!portable_labels.contains ("Hide all W1AW (incl. portable)"));
+
+    // Transient Undo strip shows without stealing focus, runs callbacks, and lets Escape reach the parent.
+    struct EscapeCatcher final : QWidget
+    {
+      int escape_count {0};
+      void keyPressEvent (QKeyEvent * event) override
+      {
+        if (event->key () == Qt::Key_Escape) { ++escape_count; event->accept (); return; }
+        QWidget::keyPressEvent (event);
+      }
+    };
+    EscapeCatcher host;
+    auto * host_layout = new QVBoxLayout {&host};
+    host_layout->addWidget (&display);
+    host.resize (520, 260);
+    host.show ();
+
+    bool secondary_ran {false};
+    bool undo_ran {false};
+    display.setFocus ();
+    display.showHideConfirmation ("W1AW/4KY hidden", "Hide all W1AW portable",
+                                  [&] { secondary_ran = true; }, [&] { undo_ran = true; });
+    auto * strip = display.findChild<QWidget *> ("hideConfirmationStrip");
+    auto * undo_btn = display.findChild<QToolButton *> ("hideConfirmationUndoButton");
+    auto * secondary_btn = display.findChild<QToolButton *> ("hideConfirmationSecondaryButton");
+    QVERIFY (strip && strip->isVisible ());
+    QVERIFY (undo_btn && undo_btn->isVisible () && secondary_btn && secondary_btn->isVisible ());
+    QVERIFY (!strip->isAncestorOf (QApplication::focusWidget ()));
+    secondary_btn->click ();
+    QVERIFY (secondary_ran);
+    QVERIFY (!strip->isVisible ());
+
+    display.showHideConfirmation ("W1AW hidden", {}, {}, [&] { undo_ran = true; });
+    QVERIFY (strip->isVisible ());
+    undo_btn->setFocus (Qt::TabFocusReason);
+    QTest::keyClick (undo_btn, Qt::Key_Escape);
+    QVERIFY (!strip->isVisible ());
+    QCOMPARE (host.escape_count, 1);
+
+    display.showHideConfirmation ("W1AW hidden", {}, {}, [&] { undo_ran = true; });
+    QVERIFY (strip->isVisible ());
+    undo_btn->click ();
+    QVERIFY (undo_ran);
+    QVERIFY (!strip->isVisible ());
+
+    // Ephemeral displayed callsign highlighting must not pollute persistent highlighted_calls_.
+    display.setHighlightedHoundText ("K1ABC        FN31  -10\nW1AW         FN31  -12\n");
+    display.highlight_displayed_callsign ("K1ABC", Theme::Text::Blocked);
+    display.clear ();
+    display.insertText ("K1ABC FN31", QColor {}, QColor {}, "K1ABC");
+    auto check_cursor = display.document ()->find ("K1ABC");
+    QVERIFY (!check_cursor.isNull ());
+    QCOMPARE (check_cursor.charFormat ().background ().style (), Qt::NoBrush);
+    display.setParent (nullptr);
   }
 };
 

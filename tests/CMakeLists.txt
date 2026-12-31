@@ -8,7 +8,9 @@ if (WSJT_CAPTURE_QTTEST_REPORTS)
   file (MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/qttest-reports")
 endif ()
 
+# Targets with only conditional test registrations must enable AUTOMOC at creation.
 function (wsjt_add_qt_test name executable)
+  wsjt_enable_qt_automoc (${executable})
   set (report_options "")
   if (WSJT_CAPTURE_QTTEST_REPORTS)
     # Some CTest entries match QtTest's console output to confirm a data row ran.
@@ -97,18 +99,25 @@ foreach (package_tool dpkg rpm)
     SKIP_REGULAR_EXPRESSION "Skipped: ${package_tool} is not installed")
 endforeach ()
 
-add_compile_options ("$<$<COMPILE_LANGUAGE:Fortran>:-Wall;-Wno-conversion;-fno-second-underscore;-fno-f2c>")
-add_compile_options ("$<$<AND:$<COMPILE_LANGUAGE:Fortran>,$<CONFIG:Debug>>:-fbounds-check>")
-add_compile_options ("$<$<AND:$<COMPILE_LANGUAGE:Fortran>,$<NOT:$<CONFIG:Debug>>>:-funroll-all-loops>")
-add_compile_options ("$<$<AND:$<OR:$<COMPILE_LANGUAGE:C>,$<COMPILE_LANGUAGE:CXX>>,$<OR:$<C_COMPILER_ID:GNU>,$<C_COMPILER_ID:Clang>,$<C_COMPILER_ID:AppleClang>>>:-Wall;-Wextra>")
-add_compile_options ("$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU>>:-Wno-pragmas>")
-add_compile_options ("$<$<AND:$<OR:$<C_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:GNU>>,$<NOT:$<CONFIG:Debug>>>:-fdata-sections;-ffunction-sections>")
-if (WSJT_BUILD_FORTRAN_OPENMP)
-  add_compile_options ("$<$<AND:$<OR:$<COMPILE_LANGUAGE:C>,$<COMPILE_LANGUAGE:CXX>>,$<C_COMPILER_ID:GNU>>:${OpenMP_C_FLAGS}>")
+add_compile_options (
+  "$<$<AND:$<COMPILE_LANG_AND_ID:Fortran,GNU>,$<NOT:$<CONFIG:Release,Debug>>>:-Wall;-Wno-conversion;-fno-second-underscore;-fno-f2c>"
+  "$<$<AND:$<COMPILE_LANG_AND_ID:Fortran,GNU>,$<NOT:$<CONFIG:Debug>>>:-funroll-all-loops>"
+  )
+if (CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  add_compile_options (
+    "$<$<AND:$<COMPILE_LANGUAGE:C,CXX,Fortran>,$<NOT:$<CONFIG:Debug>>>:-fdata-sections;-ffunction-sections>"
+    )
 endif ()
 
-set (CMAKE_AUTOMOC ON)
 include_directories (${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_SOURCE_DIR})
+
+add_library (wsjt_test_logger OBJECT ${CMAKE_SOURCE_DIR}/Logger.cpp)
+set_target_properties (wsjt_test_logger PROPERTIES AUTOMOC OFF)
+target_link_libraries (wsjt_test_logger PUBLIC Boost::log_setup)
+
+add_library (wsjt_test_decoder_ipc OBJECT ${CMAKE_SOURCE_DIR}/DecoderIpc.cpp)
+set_target_properties (wsjt_test_decoder_ipc PROPERTIES AUTOMOC OFF)
+target_link_libraries (wsjt_test_decoder_ipc PUBLIC wsjt_cxx PRIVATE ${WSJT_QT_PACKAGE}::Core)
 
 add_subdirectory (unit/audio)
 add_subdirectory (unit/band_hopping)

@@ -145,6 +145,7 @@ namespace DecodeRules
   struct EditorRuleEffects final
   {
     bool hide {false};
+    QString hide_rule_name;
     QColor row_background;
     QColor row_foreground;
     QColor sender_background;

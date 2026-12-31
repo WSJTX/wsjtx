@@ -10,8 +10,10 @@ image::main-ui-controls.png[align="center",width=650,alt="Main UI Controls"]
 
 * When *CQ only* is checked, only messages from stations calling CQ are displayed in the left text panel.
 
-* When *BP* is checked, active filtering options are bypassed and all
-decoded messages will be displayed.
+* When *BP* is checked, display filters are bypassed temporarily so
+filtered messages appear in *Band Activity*. Hidden stations also appear
+visually (marked `Blocked`) while remaining muted and excluded from
+automatic calling.
 
 * *Log QSO* raises a dialog window pre-filled with known information
 about a QSO you have nearly completed.  You can edit or add to this

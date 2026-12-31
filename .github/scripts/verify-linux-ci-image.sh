@@ -30,6 +30,7 @@ if [ ! -f "$manifest" ]; then
   exit 1
 fi
 
+unset ccache_compatibility_id compiler_signature_sha256
 # shellcheck disable=SC1090
 . "$manifest"
 
@@ -221,17 +222,35 @@ require_sha256 compiler_sha256 "${compiler_sha256:-}"
 require_sha256 package_sha256 "${package_sha256:-}"
 require_sha256 recipe_sha256 "${recipe_sha256:-}"
 
+compiler_major=${compiler_version%%.*}
+expected_ccache_compatibility_id="gcc${compiler_major}-v2"
+verify_ccache_signature=false
 if [ "$recipe_match" = true ]; then
-  compiler_major=${compiler_version%%.*}
   require_equal ccache_compatibility_id \
-    "gcc${compiler_major}-v2" "${ccache_compatibility_id:-}"
+    "$expected_ccache_compatibility_id" "${ccache_compatibility_id:-}"
   require_key_component ccache_compatibility_id "$ccache_compatibility_id"
   require_sha256 compiler_signature_sha256 "${compiler_signature_sha256:-}"
   verified_ccache_compatibility_id=$ccache_compatibility_id
   verified_ccache_compiler_check="string:$compiler_signature_sha256"
-else
+  verify_ccache_signature=true
+elif [ -z "${ccache_compatibility_id+x}" ] &&
+     [ -z "${compiler_signature_sha256+x}" ]; then
   verified_ccache_compatibility_id=$toolchain_id
   verified_ccache_compiler_check=mtime
+elif [ "${ccache_compatibility_id:-}" = "$expected_ccache_compatibility_id" ]; then
+  require_key_component ccache_compatibility_id "$ccache_compatibility_id"
+  require_sha256 compiler_signature_sha256 "${compiler_signature_sha256:-}"
+  verified_ccache_compatibility_id=$ccache_compatibility_id
+  verified_ccache_compiler_check="string:$compiler_signature_sha256"
+  verify_ccache_signature=true
+elif [[ "${ccache_compatibility_id:-}" =~ ^gcc${compiler_major}-v[1-9][0-9]*$ ]] &&
+     [[ "${compiler_signature_sha256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+  verified_ccache_compatibility_id=$toolchain_id
+  verified_ccache_compiler_check=mtime
+else
+  require_equal ccache_compatibility_id \
+    "$expected_ccache_compatibility_id" "${ccache_compatibility_id:-}"
+  require_sha256 compiler_signature_sha256 "${compiler_signature_sha256:-}"
 fi
 
 if [ "${WSJTX_CI_IMAGE_SKIP_RUNTIME_CHECKS:-false}" != true ]; then
@@ -248,16 +267,17 @@ if [ "${WSJTX_CI_IMAGE_SKIP_RUNTIME_CHECKS:-false}" != true ]; then
   toolchain_sha256="$(printf '%s' "$toolchain_identity" | sha256sum | awk '{print $1}')"
   require_equal toolchain_id "$toolchain_id" "gcc${compiler_version}-${expected_arch}-${toolchain_sha256:0:20}"
 
-  if [ "$recipe_match" = true ]; then
+  if [ "$verify_ccache_signature" = true ]; then
     signature_helper="$config_dir/linux-ccache-compiler-signature.sh"
     if [ ! -x "$signature_helper" ]; then
       echo "Linux ccache compiler signature helper not found: $signature_helper" >&2
       exit 1
     fi
+    signature_output="$("$signature_helper" "$compiler")"
     IFS=$'\t' read -r actual_compiler_version actual_compiler_target \
       actual_compiler_sha256 actual_ccache_compatibility_id \
       actual_compiler_signature_sha256 \
-      < <("$signature_helper" "$compiler")
+      <<< "$signature_output"
     require_equal compiler_version "$compiler_version" "$actual_compiler_version"
     require_equal compiler_target "$compiler_target" "$actual_compiler_target"
     require_equal compiler_sha256 "$compiler_sha256" "$actual_compiler_sha256"

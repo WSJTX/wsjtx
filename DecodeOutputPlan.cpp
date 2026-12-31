@@ -349,7 +349,7 @@ namespace DecodeOutputPlan
   {
     if (sender.isEmpty ()) return {};
     return {
-      context.ignoreListed && ignoreListContains (context.ignoreList, sender),
+      context.hiddenStation || (context.ignoreListed && ignoreListContains (context.ignoreList, sender)),
       context.ignoreWorkedOnBand && !context.bypass && workedOnBand,
       context.ignoreWorkedToday && context.ignoreWorkedToday (sender)
     };
@@ -381,10 +381,10 @@ namespace DecodeOutputPlan
       auto const territory4 = context.hideTerritory4 && !context.territory4.isEmpty();
       if (territory1 || territory2 || territory3 || territory4) {
         auto const country = context.countryName(deCall);
-      if (territory1 && country.contains(context.territory1)) decision.ruleKey = QStringLiteral ("HideTerritory1");
-      else if (territory2 && country.contains(context.territory2)) decision.ruleKey = QStringLiteral ("HideTerritory2");
-      else if (territory3 && country.contains(context.territory3)) decision.ruleKey = QStringLiteral ("HideTerritory3");
-      else if (territory4 && country.contains(context.territory4)) decision.ruleKey = QStringLiteral ("HideTerritory4");
+      if (territory1 && country.contains(context.territory1, Qt::CaseInsensitive)) decision.ruleKey = QStringLiteral ("HideTerritory1");
+      else if (territory2 && country.contains(context.territory2, Qt::CaseInsensitive)) decision.ruleKey = QStringLiteral ("HideTerritory2");
+      else if (territory3 && country.contains(context.territory3, Qt::CaseInsensitive)) decision.ruleKey = QStringLiteral ("HideTerritory3");
+      else if (territory4 && country.contains(context.territory4, Qt::CaseInsensitive)) decision.ruleKey = QStringLiteral ("HideTerritory4");
       if (!decision.ruleKey.isEmpty ()) {
         decision.filtered = true;
         decision.reason = geography_reason;

@@ -356,8 +356,7 @@ void HamlibAudioOutput::pumpBlock ()
   if (pending_.isEmpty () && stop_requested_)
     {
       state_ = State::Draining;
-      // Leave room for already-queued host blocks so HamlibStreamSession's 2 s drain timeout reports first.
-      deadline_ms_ = now + 2000 + (lead_ms_ ? lead_ms_ + block_ms : queue_ms) + 100;
+      deadline_ms_ = now + NetworkAudioTxTiming::finish_timeout_ms - tailMs ();
       if (!session_->drainAudioTx (generation_))
         fail (tr ("Hamlib TX could not start its drain."));
     }
@@ -372,11 +371,12 @@ void HamlibAudioOutput::drained (quint64 generation)
   publish ();
 }
 
-void HamlibAudioOutput::finish (State terminal)
+void HamlibAudioOutput::finish (State terminal, bool preferUnkey)
 {
   if (state_ == State::Closing)
     {
       if (terminal == State::Failed) close_terminal_ = terminal;
+      if (preferUnkey) session_->requestAudioTxClose (generation_, true);
       return;
     }
   close_terminal_ = terminal;
@@ -387,7 +387,7 @@ void HamlibAudioOutput::finish (State terminal)
   if (session_ && generation_)
     {
       state_ = State::Closing;
-      session_->requestAudioTxClose (generation_);
+      session_->requestAudioTxClose (generation_, preferUnkey);
       publish ();
       return;
     }
@@ -491,11 +491,15 @@ void HamlibAudioOutput::completeClose ()
   if (changeSession) setSession (std::move (session));
 }
 
-void HamlibAudioOutput::reset ()
+void HamlibAudioOutput::reset () {reset (false);}
+
+void HamlibAudioOutput::abortTransmit () {reset (true);}
+
+void HamlibAudioOutput::reset (bool preferUnkey)
 {
   ++operation_;
   pending_start_.reset ();
-  finish (state_ == State::Failed ? State::Failed : State::Stopped);
+  finish (state_ == State::Failed ? State::Failed : State::Stopped, preferUnkey);
 }
 
 void HamlibAudioOutput::stop ()

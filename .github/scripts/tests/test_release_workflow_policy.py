@@ -4,6 +4,7 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+CANDIDATE = (ROOT / ".github/workflows/release.yml").read_text()
 PUBLIC = (ROOT / ".github/workflows/public-release.yml").read_text()
 SIGN = (ROOT / ".github/workflows/sign-windows-release.yml").read_text()
 PREPARE = (ROOT / ".github/workflows/prepare-release-dependencies.yml").read_text()
@@ -22,9 +23,54 @@ def job(workflow: str, name: str) -> str:
 
 
 class ReleaseWorkflowPolicyTests(unittest.TestCase):
+    def test_the_tag_helper_passes_version_and_commit_and_qualification_reports_the_verified_tag(self):
+        helper = (ROOT / ".github/workflows/release-tag-helper.yml").read_text()
+        candidate = job(helper, "candidate")
+        self.assertIn("needs: prepare", candidate)
+        self.assertIn("uses: ./.github/workflows/release.yml", candidate)
+        self.assertIn("version: ${{ inputs.version }}", candidate)
+        self.assertIn("expected_sha: ${{ inputs.expected_sha }}", candidate)
+
+        prepare = job(CANDIDATE, "prepare")
+        self.assertNotIn("ref:", prepare)
+        self.assertIn("candidate_tag: ${{ steps.tag.outputs.candidate_tag }}", prepare)
+        tag = "${{ needs.prepare.outputs.candidate_tag }}"
+        self.assertIn(f'--tag "{tag}"', step(CANDIDATE, "Verify candidate packaging reports"))
+        self.assertIn(f"CANDIDATE_TAG: {tag}", step(CANDIDATE, "Record candidate provenance"))
+
+    def test_rehearsals_are_manual_private_and_separate_from_promotion(self):
+        rehearsal = (ROOT / ".github/workflows/rehearse-release.yml").read_text()
+        triggers = rehearsal.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch"])
+        self.assertIn("github.repository == 'WSJTX/wsjtx-internal'", job(rehearsal, "rehearse"))
+        self.assertIn("uses: ./.github/workflows/release.yml", rehearsal)
+        self.assertIn("version: ${{ inputs.version }}", rehearsal)
+        self.assertIn("expected_sha: ${{ inputs.expected_sha }}", rehearsal)
+        self.assertIn("rehearsal: true", rehearsal)
+        self.assertNotIn(": write", rehearsal)
+        self.assertNotIn("secrets:", rehearsal)
+        self.assertNotIn("environment:", rehearsal)
+
+        promotion = (ROOT / ".github/workflows/promote-release.yml").read_text()
+        self.assertIn('!= ".github/workflows/release-tag-helper.yml"', job(promotion, "validate"))
+        continuation = (ROOT / ".github/workflows/beta-continue.yml").read_text()
+        name = re.search(r"^name: (.+)$", rehearsal, re.M).group(1)
+        self.assertNotIn(name, continuation)
+
+    def test_rehearsals_skip_only_the_tag_and_promotion_bundle(self):
+        self.assertIn("default: false", CANDIDATE.split("      rehearsal:", 1)[1].split("permissions:", 1)[0])
+        self.assertIn("inputs.rehearsal", CANDIDATE.split("concurrency:", 1)[1].split("jobs:", 1)[0])
+        source = step(CANDIDATE, "Verify release source")
+        self.assertIn("REHEARSAL: ${{ inputs.rehearsal }}", source)
+        self.assertIn('if [ "$REHEARSAL" = true ] && [ "$GITHUB_REF" != "refs/heads/$BRANCH" ]', source)
+        for name in ("Verify immutable candidate tag", "Record candidate provenance", "Upload complete candidate"):
+            self.assertIn("if: ${{ !inputs.rehearsal }}", step(CANDIDATE, name))
+        for name in ("Verify release source", "Validate prepared Linux images",
+                     "Verify all candidate artifacts", "Verify candidate packaging reports"):
+            self.assertNotIn("        if:", step(CANDIDATE, name))
+
     def test_both_macos_jobs_are_required_before_candidate_and_public_assembly(self):
-        release = (ROOT / ".github/workflows/release.yml").read_text()
-        for workflow, gate in ((release, "candidate-ready"), (PUBLIC, "assemble")):
+        for workflow, gate in ((CANDIDATE, "candidate-ready"), (PUBLIC, "assemble")):
             self.assertIn("needs: [prepare, macos, macos-intel, linux, linux-arm, linux-armhf, windows]", job(workflow, gate))
             for name, arch, runner, target in (
                 ("macos", "arm64", "macos-15", "14.4"),
@@ -98,8 +144,27 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         self.assertNotIn("QT_ARTIFACT_SUFFIX", build)
         for name in ("Upload individual binaries", "Upload release tarballs"):
             with self.subTest(step=name):
-                self.assertNotIn("if:", step(build, name))
+                body = step(build, name)
+                self.assertIn("if: ${{ !inputs.build_only }}", body)
+                self.assertNotIn("qt_major", body)
         self.assertIn("if: inputs.signing_mode == 'distribution'", job(build, "sign_distribution"))
+
+    def test_macos_ccache_warmers_use_build_only_and_release_callers_never_do(self):
+        warm = (ROOT / ".github/workflows/warm-dependency-caches.yml").read_text()
+        for name, output in (("warm-macos-arm64-ccache", "macos_arm64"),
+                             ("warm-macos-x86_64-ccache", "macos_x86_64")):
+            with self.subTest(job=name):
+                body = job(warm, name)
+                self.assertIn(
+                    f"if: github.ref == 'refs/heads/develop' && needs.detect.outputs.{output} == 'true'",
+                    body,
+                )
+                self.assertIn("save_ccache: true", body)
+                self.assertIn("build_only: true", body)
+        for filename in ("ci.yml", "release.yml", "public-release.yml", "build-selected-artifacts.yml"):
+            with self.subTest(workflow=filename):
+                text = (ROOT / ".github/workflows" / filename).read_text()
+                self.assertNotIn("build_only", text)
 
     def test_intel_cache_jobs_outputs_and_summary_are_connected(self):
         warm = (ROOT / ".github/workflows/warm-dependency-caches.yml").read_text()
@@ -109,8 +174,9 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
         compiler = job(warm, "warm-macos-x86_64-ccache")
         self.assertIn("needs: detect", deps)
         self.assertIn("needs: [detect, warm-macos-x86_64-deps]", compiler)
+        self.assertIn("if: needs.detect.outputs.macos_x86_64 == 'true'", deps)
+        self.assertIn("if: github.ref == 'refs/heads/develop' && needs.detect.outputs.macos_x86_64 == 'true'", compiler)
         for body in (deps, compiler):
-            self.assertIn("if: needs.detect.outputs.macos_x86_64 == 'true'", body)
             self.assertIn("arch: x86_64", body)
             self.assertIn("runner: macos-15-intel", body)
             self.assertIn('deployment_target: "14.4"', body)
@@ -248,8 +314,7 @@ class ReleaseWorkflowPolicyTests(unittest.TestCase):
                 self.assertIn("linux-armhf", aggregate.split("steps:", 1)[0])
 
     def test_full_artifact_downloads_drop_the_armhf_build_tree(self):
-        release = (ROOT / ".github/workflows/release.yml").read_text()
-        for workflow, job_name, next_step in ((release, "candidate-ready", "Verify all candidate artifacts"), (PUBLIC, "assemble", "Build corresponding source archive")):
+        for workflow, job_name, next_step in ((CANDIDATE, "candidate-ready", "Verify all candidate artifacts"), (PUBLIC, "assemble", "Build corresponding source archive")):
             body = job(workflow, job_name)
             download = body.index("uses: actions/download-artifact@v8\n        with:\n          path: artifacts\n")
             drop = body.index("      - name: Drop the ARMHF build tree\n        run: rm -rf artifacts/armhf-build-tree-bookworm artifacts/armhf-build-tree-trixie\n")

@@ -152,6 +152,7 @@ private:
   bool    m_bAlso30=true;
   bool    m_bDiskDatBusy=false;
   bool    m_bWTransmitting=false;
+  int     m_reportedTxPeriod=0;       //Last read from WSJT-X, 0 = receiving
   bool    m_bDecodeAgain=false;
   
   bool    m_w3szUrl = true; //liveCQ

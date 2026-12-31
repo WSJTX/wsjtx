@@ -4,17 +4,25 @@ Decoded activity supplies facts; compiled predicates produce matches; policies
 resolve independent effects. Evaluation performs no UI, audio, network, or
 settings writes.
 
-The editor uses one profile document containing built-in and custom rules.
-From Settings, editor changes are staged until Settings is accepted. The
-Filters menu opens the same editor with a direct Apply Rules button.
-Quick toggles in the Filters menu save directly to the active profile.
+The UI uses one profile document containing built-in settings,
+structured hidden-station entries, and custom rules. Built-in settings are configured on the simple Colors, Alerts & Filters
+page (hosted in Settings with staged edits and in the standalone
+Filters > Edit Filters, Colors & Alerts dialog with Apply and full audio
+controls), while Advanced Rules (DecodeRulesDialog) holds only custom
+PolicyRules and the live Band Activity preview. Quick toggles in the
+Filters menu and Hidden Stations actions save directly to the active
+profile.
 A valid document is authoritative. The first load imports the previous
-Configuration and Common keys, retains the older custom rules in their
-saved order, and leaves all source keys available for recovery. An
-unreadable document leaves the source settings and Filters menu available
-for operation. Recovery-mode switches are saved to the legacy Common keys.
-An explicit rebuild saves a copy of the unreadable document in the profile
-before recreating it from the legacy settings. A document in a newer format
+Configuration and Common keys and imports ignore.list into profile-scoped
+hidden stations. Skip-only profiles keep those stations visible while
+excluding them from automatic calling. The import keeps the older custom
+rule order and retains the source keys and ignore.list for recovery.
+A failed list read or profile write leaves migration pending so a later
+load can retry. An unreadable document leaves
+the source settings and Filters menu available for operation.
+Recovery-mode switches are saved to the legacy Common keys. An explicit
+rebuild saves a copy of the unreadable document in the profile before
+recreating it from the legacy settings. A document in a newer format
 requires a version that supports it.
 
 Built-in definitions cover event-specific policies such as transmitted

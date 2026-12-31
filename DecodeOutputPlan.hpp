@@ -174,6 +174,7 @@ namespace DecodeOutputPlan
 
   struct SelectionFilterContext
   {
+    bool hiddenStation {false};
     bool ignoreListed {false};
     bool ignoreWorkedOnBand {false};
     bool bypass {false};

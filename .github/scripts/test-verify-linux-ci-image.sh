@@ -115,10 +115,83 @@ if ! run_verify true >/dev/null 2>&1; then
   exit 1
 fi
 output="$fixture/stale-output"
+ccache_compatibility_id=leaked-id \
+  compiler_signature_sha256="$compiler_signature_sha256" \
+  GITHUB_OUTPUT="$output" run_verify true >/dev/null 2>&1
+grep -qx 'recipe_match=false' "$output"
+grep -qx "ccache_compatibility_id=$toolchain_id" "$output"
+grep -qx 'ccache_compiler_check=mtime' "$output"
+
+write_manifest "$LINUX_HAMLIB_COMMIT" 0000000000000000000000000000000000000000000000000000000000000000 true
+output="$fixture/stale-v2-output"
+GITHUB_OUTPUT="$output" run_verify true >/dev/null 2>&1
+grep -qx 'recipe_match=false' "$output"
+grep -qx "ccache_compatibility_id=$ccache_compatibility_id" "$output"
+grep -qx "ccache_compiler_check=string:$compiler_signature_sha256" "$output"
+
+write_manifest "$LINUX_HAMLIB_COMMIT" 0000000000000000000000000000000000000000000000000000000000000000 false
+printf 'ccache_compatibility_id=\ncompiler_signature_sha256=\n' >> "$manifest"
+if run_verify true >/dev/null 2>&1; then
+  echo "Expected stale image with explicitly empty ccache identity fields to fail" >&2
+  exit 1
+fi
+
+write_manifest "$LINUX_HAMLIB_COMMIT" 0000000000000000000000000000000000000000000000000000000000000000 false
+printf 'ccache_compatibility_id=\n' >> "$manifest"
+if run_verify true >/dev/null 2>&1; then
+  echo "Expected stale image with explicitly empty ccache_compatibility_id to fail" >&2
+  exit 1
+fi
+
+write_manifest "$LINUX_HAMLIB_COMMIT" 0000000000000000000000000000000000000000000000000000000000000000 false
+printf 'compiler_signature_sha256=\n' >> "$manifest"
+if run_verify true >/dev/null 2>&1; then
+  echo "Expected stale image with explicitly empty compiler_signature_sha256 to fail" >&2
+  exit 1
+fi
+
+write_manifest "$LINUX_HAMLIB_COMMIT" 0000000000000000000000000000000000000000000000000000000000000000 false
+printf 'ccache_compatibility_id=%s\n' "$ccache_compatibility_id" >> "$manifest"
+if run_verify true >/dev/null 2>&1; then
+  echo "Expected stale image with ccache_compatibility_id but missing compiler signature to fail" >&2
+  exit 1
+fi
+
+write_manifest "$LINUX_HAMLIB_COMMIT" 0000000000000000000000000000000000000000000000000000000000000000 true
+printf 'compiler_signature_sha256=invalid\n' >> "$manifest"
+if run_verify true >/dev/null 2>&1; then
+  echo "Expected stale image with invalid compiler signature to fail" >&2
+  exit 1
+fi
+
+write_manifest "$LINUX_HAMLIB_COMMIT" 0000000000000000000000000000000000000000000000000000000000000000 false
+printf 'compiler_signature_sha256=%s\n' "$compiler_signature_sha256" >> "$manifest"
+if run_verify true >/dev/null 2>&1; then
+  echo "Expected stale image with compiler signature but missing ccache_compatibility_id to fail" >&2
+  exit 1
+fi
+
+write_manifest "$LINUX_HAMLIB_COMMIT" 0000000000000000000000000000000000000000000000000000000000000000 true
+printf 'ccache_compatibility_id=gcc999-v2\n' >> "$manifest"
+if run_verify true >/dev/null 2>&1; then
+  echo "Expected stale image with mismatched compiler major in ccache_compatibility_id to fail" >&2
+  exit 1
+fi
+
+write_manifest "$LINUX_HAMLIB_COMMIT" 0000000000000000000000000000000000000000000000000000000000000000 true
+printf 'ccache_compatibility_id=gcc%s-v3\n' "$compiler_major" >> "$manifest"
+output="$fixture/stale-future-version-output"
 GITHUB_OUTPUT="$output" run_verify true >/dev/null 2>&1
 grep -qx 'recipe_match=false' "$output"
 grep -qx "ccache_compatibility_id=$toolchain_id" "$output"
 grep -qx 'ccache_compiler_check=mtime' "$output"
+
+write_manifest
+printf 'ccache_compatibility_id=gcc%s-v3\n' "$compiler_major" >> "$manifest"
+if run_verify >/dev/null 2>&1; then
+  echo "Expected a current image with an unsupported ccache compatibility version to fail" >&2
+  exit 1
+fi
 
 (
   recipe="$(.github/scripts/linux-ci-image-fingerprint.sh normal-bookworm)"
@@ -232,6 +305,7 @@ cp .github/scripts/verify-linux-ci-image.sh \
   .github/scripts/linux-ci-image-config.sh \
   .github/scripts/fftw-version.sh \
   .github/scripts/boost-version.sh \
+  .github/scripts/tsan-toolchain-config.sh \
   .github/scripts/tsan-linux-deps-config.sh \
   .github/scripts/qt5-source-config.sh \
   "$tsan_config_dir/"
@@ -276,5 +350,155 @@ if ! WSJTX_CI_IMAGE_MANIFEST="$tsan_manifest" \
   echo "Expected TSan image verification to load its dependency configuration" >&2
   exit 1
 fi
+
+(
+  runtime_bin="$fixture/runtime-bin"
+  mkdir -p "$runtime_bin" "$fixture/prefix/fftw/lib" "$fixture/prefix/tsan/qt/plugins"
+  touch "$fixture/prefix/tsan/qt/plugins/libqxcb.so"
+  printf 'fftw3f\n' > "$fixture/prefix/fftw/lib/libfftw3f.so.3"
+  printf 'fftw3f_threads\n' > "$fixture/prefix/fftw/lib/libfftw3f_threads.so.3"
+
+  cat > "$runtime_bin/gcc-13" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  -dumpfullversion) echo "$TSAN_GCC_VERSION" ;;
+  -dumpmachine) echo "x86_64-linux-gnu" ;;
+  *) exit 2 ;;
+esac
+EOF
+  cat > "$runtime_bin/dpkg" <<'EOF'
+#!/usr/bin/env bash
+echo amd64
+EOF
+  cat > "$runtime_bin/dpkg-query" <<'EOF'
+#!/usr/bin/env bash
+echo "base-files=1"
+EOF
+  cat > "$runtime_bin/cmake" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat > "$runtime_bin/nproc" <<'EOF'
+#!/usr/bin/env bash
+echo 1
+EOF
+  chmod +x "$runtime_bin/gcc-13" "$runtime_bin/dpkg" "$runtime_bin/dpkg-query" \
+    "$runtime_bin/cmake" "$runtime_bin/nproc"
+
+  cat > "$tsan_config_dir/build-fftw-smoke-linux.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cat > "$1" <<'INNER'
+#!/bin/sh
+exit 0
+INNER
+chmod +x "$1"
+EOF
+  cat > "$tsan_config_dir/linux-boost-validation.sh" <<'EOF'
+validate_linux_boost_selection() { :; }
+EOF
+  chmod +x "$tsan_config_dir/build-fftw-smoke-linux.sh"
+
+  runtime_compiler_path="$(readlink -f "$runtime_bin/gcc-13")"
+  runtime_compiler_sha="$(sha256sum "$runtime_compiler_path" | awk '{print $1}')"
+  runtime_pkg_sha="$(printf 'base-files=1\n' | sha256sum | awk '{print $1}')"
+  runtime_fftw_sha="$(sha256sum "$fixture/prefix/fftw/lib/libfftw3f.so.3" "$fixture/prefix/fftw/lib/libfftw3f_threads.so.3" | sha256sum | awk '{print $1}')"
+  stale_recipe=0000000000000000000000000000000000000000000000000000000000000000
+  runtime_tc_sha="$(printf '%s' "$stale_recipe:x86_64-linux-gnu:$runtime_compiler_sha:$runtime_pkg_sha:$runtime_fftw_sha" | sha256sum | awk '{print $1}')"
+  runtime_toolchain_id="gcc${TSAN_GCC_VERSION}-x86_64-${runtime_tc_sha:0:20}"
+  runtime_compat_id="gcc${TSAN_GCC_VERSION%%.*}-v2"
+  runtime_sig_sha=3333333333333333333333333333333333333333333333333333333333333333
+
+  write_runtime_signature_helper() {
+    local sig=$1
+    cat > "$tsan_config_dir/linux-ccache-compiler-signature.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\t%s\t%s\t%s\t%s\n' \
+  "$TSAN_GCC_VERSION" "x86_64-linux-gnu" "$runtime_compiler_sha" \
+  "$runtime_compat_id" "$sig"
+EOF
+    chmod +x "$tsan_config_dir/linux-ccache-compiler-signature.sh"
+  }
+
+  write_runtime_manifest() {
+    local include_v2=$1
+    cat > "$tsan_manifest" <<EOF
+schema=1
+flavor=tsan
+architecture=x86_64
+generation=build-20260818-1-1
+compiler=gcc-13
+compiler_version=$TSAN_GCC_VERSION
+compiler_sha256=$runtime_compiler_sha
+compiler_target=x86_64-linux-gnu
+dpkg_arch=amd64
+package_sha256=$runtime_pkg_sha
+fftw_version=$FFTW_VERSION
+fftw_source_sha256=$FFTW_SHA256
+fftw_sha256=$runtime_fftw_sha
+toolchain_id=$runtime_toolchain_id
+hamlib_ref=$TSAN_HAMLIB_REF
+hamlib_commit=$TSAN_HAMLIB_COMMIT
+hamlib_patch_commit=$TSAN_HAMLIB_PATCH_COMMIT
+qt_version=$TSAN_QT_VERSION
+boost_version=$TSAN_BOOST_VERSION
+recipe_sha256=$stale_recipe
+EOF
+    if [ "$include_v2" = true ]; then
+      printf 'ccache_compatibility_id=%s\ncompiler_signature_sha256=%s\n' \
+        "$runtime_compat_id" "$runtime_sig_sha" >> "$tsan_manifest"
+    fi
+  }
+
+  run_runtime_verify() {
+    PATH="$runtime_bin:$PATH" \
+      WSJTX_CI_IMAGE_MANIFEST="$tsan_manifest" \
+      WSJTX_CI_PREFIX_OVERRIDE="$fixture/prefix" \
+      WSJTX_CI_IMAGE_SKIP_RUNTIME_CHECKS=false \
+      WSJTX_CI_IMAGE_ALLOW_RECIPE_MISMATCH=true \
+      IMAGE_RECIPE_SHA256="$tsan_recipe" \
+      "$tsan_config_dir/verify-linux-ci-image.sh" \
+        tsan x86_64 "$TSAN_HAMLIB_REF"
+  }
+
+  write_runtime_manifest true
+  write_runtime_signature_helper "$runtime_sig_sha"
+  runtime_out="$fixture/runtime-stale-v2-output"
+  GITHUB_OUTPUT="$runtime_out" run_runtime_verify >/dev/null 2>&1
+  grep -qx 'recipe_match=false' "$runtime_out"
+  grep -qx "ccache_compatibility_id=$runtime_compat_id" "$runtime_out"
+  grep -qx "ccache_compiler_check=string:$runtime_sig_sha" "$runtime_out"
+
+  write_runtime_signature_helper 4444444444444444444444444444444444444444444444444444444444444444
+  if run_runtime_verify >/dev/null 2>&1; then
+    echo "Expected runtime verification to reject a mismatched compiler signature on a stale v2 image" >&2
+    exit 1
+  fi
+
+  rm -f "$tsan_config_dir/linux-ccache-compiler-signature.sh"
+  if run_runtime_verify >/dev/null 2>&1; then
+    echo "Expected runtime verification to fail closed when signature helper is missing for a stale v2 image" >&2
+    exit 1
+  fi
+
+  write_runtime_manifest false
+  runtime_legacy_out="$fixture/runtime-stale-legacy-output"
+  GITHUB_OUTPUT="$runtime_legacy_out" run_runtime_verify >/dev/null 2>&1
+  grep -qx 'recipe_match=false' "$runtime_legacy_out"
+  grep -qx "ccache_compatibility_id=$runtime_toolchain_id" "$runtime_legacy_out"
+  grep -qx 'ccache_compiler_check=mtime' "$runtime_legacy_out"
+
+  for empty_fields in \
+    $'ccache_compatibility_id=\ncompiler_signature_sha256=' \
+    'ccache_compatibility_id=' \
+    'compiler_signature_sha256='; do
+    write_runtime_manifest false
+    printf '%s\n' "$empty_fields" >> "$tsan_manifest"
+    if run_runtime_verify >/dev/null 2>&1; then
+      echo "Expected runtime verification to reject explicitly empty ccache fields on a stale image" >&2
+      exit 1
+    fi
+  done
+)
 
 echo "verify-linux-ci-image.sh self-test passed"

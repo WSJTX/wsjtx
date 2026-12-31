@@ -1,22 +1,19 @@
 #include "wsjtx_config.h"
 
 #include <QtTest>
-#include <QNetworkAccessManager>
-#include <QSettings>
-#include <QStandardPaths>
+#include <QDir>
+#include <QFile>
 #include <QTemporaryDir>
-#include <memory>
 #include <cmath>
+#include <optional>
 #include <sstream>
+#include <boost/log/trivial.hpp>
 #include <boost/log/utility/setup/console.hpp>
 #include <boost/log/expressions.hpp>
 
-#include "Configuration.cpp"
+#include "DataDirectories.hpp"
+#include "Radio.hpp"
 #include "logbook/AD1CCty.hpp"
-#include "widgets/itoneAndicw.h"
-
-int volatile itone[MAX_NUM_SYMBOLS] {};
-float gran () {return 0;}
 
 class LogCapture
 {
@@ -37,10 +34,8 @@ class TestAD1CCty final : public QObject
 {
   Q_OBJECT
 
-  QTemporaryDir settings_dir_;
-  QNetworkAccessManager network_;
-  std::unique_ptr<QSettings> settings_;
-  std::unique_ptr<Configuration> configuration_;
+  QTemporaryDir data_dir_;
+  DataDirectories data_directories_;
 
 private Q_SLOTS:
   void initTestCase ();
@@ -86,6 +81,7 @@ private Q_SLOTS:
   void requires_two_digit_grid_lookup ();
   void ignores_duplicate_grid_blocks ();
   void accepts_grid_line_separators ();
+  void writable_override_and_installed_fallback ();
 
 private:
   QString data_directory () const;
@@ -94,7 +90,7 @@ private:
 
 QString TestAD1CCty::data_directory () const
 {
-  return QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation);
+  return data_dir_.path ();
 }
 
 bool TestAD1CCty::write_data_file (QString const& name, QByteArray const& contents)
@@ -106,22 +102,12 @@ bool TestAD1CCty::write_data_file (QString const& name, QByteArray const& conten
 
 void TestAD1CCty::initTestCase ()
 {
-  register_types ();
-  QStandardPaths::setTestModeEnabled (true);
-  QCoreApplication::setOrganizationName ("WSJT-X");
-  QCoreApplication::setApplicationName ("test_ad1c_cty");
-  QVERIFY (settings_dir_.isValid ());
-  QVERIFY (QDir {}.mkpath (data_directory ()));
-  settings_.reset (new QSettings {settings_dir_.filePath ("settings.ini"), QSettings::IniFormat});
-  settings_->clear ();
-  configuration_.reset (new Configuration {&network_, QDir {settings_dir_.path ()}, settings_.get (), nullptr});
+  QVERIFY (data_dir_.isValid ());
+  data_directories_ = {QDir {data_dir_.path ()}, QDir {data_dir_.path ()}};
 }
 
 void TestAD1CCty::cleanupTestCase ()
 {
-  configuration_.reset ();
-  settings_.reset ();
-  QDir {data_directory ()}.removeRecursively ();
 }
 
 void TestAD1CCty::init ()
@@ -144,7 +130,7 @@ void TestAD1CCty::recovers_at_next_entity_header ()
     "Invalid:5:999:NA:37:-96:-5:B\n=BAD;\n"
     "Good:14:28:EU:50:-10:-1:G\n=GOOD1,=GOOD2;\n"}));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QVERIFY (countries.lookup ("INCOMPLETE").wae.name.isEmpty ());
   QVERIFY (countries.lookup ("BAD").wae.name.isEmpty ());
   QCOMPARE (countries.lookup ("GOOD1").wae.name, QString {"Good"});
@@ -159,7 +145,7 @@ void TestAD1CCty::accepts_optional_commas_and_whitespace ()
     "Good:14:28:eu:50:-10:-1:G/a\n"
     "  =FIRST\n\n  =SECOND,\n  =THIRD;  \n"}));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   for (auto const * call : {"FIRST", "SECOND", "THIRD"})
     QCOMPARE (countries.lookup (call).wae.name, QString {"Good"});
   QVERIFY2 (log.text ().isEmpty (), qPrintable (log.text ()));
@@ -178,7 +164,7 @@ void TestAD1CCty::handles_missing_us_entity ()
   QFETCH (QByteArray, us_header);
   QVERIFY (write_data_file ("cty.dat", us_header
     + "Guantanamo:8:11:NA:20:75:5:KG4\nKG4;\n"));
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QVERIFY (countries.lookup ("KG4ABC").wae.name.isEmpty ());
   QVERIFY (countries.lookup ("KG4ABC").dxcc.name.isEmpty ());
   QCOMPARE (countries.lookup ("KG4AA").wae.name, QString {"Guantanamo"});
@@ -189,7 +175,7 @@ void TestAD1CCty::keeps_prefix_with_invalid_override ()
   QVERIFY (write_data_file ("cty.dat", QByteArray {
     "Broad:5:8:NA:37:-96:-5:B\nA;\n"
     "Specific:14:28:EU:50:-10:-1:S\nAB(40)[999]~5.75~;\n"}));
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   auto const record = countries.lookup ("AB1XYZ");
   QCOMPARE (record.wae.name, QString {"Specific"});
   QCOMPARE (record.CQ_zone, 40);
@@ -211,7 +197,7 @@ void TestAD1CCty::separates_exact_calls_and_prefixes ()
   QByteArray const broad {"Prefix:14:37:EU:40:4:-1:P\nEF6;\n"};
   QVERIFY (write_data_file ("cty.dat", exact_first ? exact + broad : broad + exact));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.lookup ("EF6").wae.name, QString {"Exact"});
   QCOMPARE (countries.lookup ("EF6ABC").wae.name, QString {"Prefix"});
   QVERIFY2 (log.text ().isEmpty (), qPrintable (log.text ()));
@@ -231,7 +217,7 @@ void TestAD1CCty::separates_dxcc_and_wae_aliases ()
   QByteArray const wae {"WAE:14:28:EU:50:-10:-1:*D/w\n=TEST[30];\n"};
   QVERIFY (write_data_file ("cty.dat", wae_first ? wae + dxcc : dxcc + wae));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   auto const record = countries.lookup ("TEST");
   QCOMPARE (record.wae.name, QString {"WAE"});
   QCOMPARE (record.dxcc.name, QString {"DXCC"});
@@ -249,7 +235,7 @@ void TestAD1CCty::selects_identity_without_changing_geography ()
     "Asiatic Turkey:20:39:AS:39:-35:-2:TA\nTA;\n"
     "European Turkey:20:39:EU:41:-29:-2:*TA1\nTA1;\n"
     "Asiatic Russia:17:30:AS:56:-84:-7:UA9\nUA9;\n"}));
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   auto const italy = countries.lookup ("IG9ABC");
   QCOMPARE (italy.identity (AD1CCty::EntityView::DXCC).name, QString {"Italy"});
   QCOMPARE (italy.identity (AD1CCty::EntityView::WAE).name, QString {"African Italy"});
@@ -276,7 +262,7 @@ void TestAD1CCty::selects_identity_without_changing_geography ()
 void TestAD1CCty::falls_back_to_wae_identity ()
 {
   QVERIFY (write_data_file ("cty.dat", QByteArray {"Kosovo:15:28:EU:42:-21:-1:*Z6\nZ6;\n"}));
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   auto const record = countries.lookup ("Z61ABC");
   QVERIFY (record.dxcc.name.isEmpty ());
   QVERIFY (record.dxcc.primary_prefix.isEmpty ());
@@ -291,7 +277,7 @@ void TestAD1CCty::resolves_operating_prefix_in_both_views ()
     "Italy:15:28:EU:42:-12:-1:I\nI,=IT9SPECIAL;\n"
     "Sicily:15:28:EU:37:-14:-1:*IT9\nIT9;\n"
     "United States:5:8:NA:37:96:5:K\nK,W;\n"}));
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   for (auto const * call : {"W1A/IT9", "IT9/W1A", "W1A/IT9/P/QRP"})
     {
       auto const record = countries.lookup (call);
@@ -312,7 +298,7 @@ void TestAD1CCty::resolves_wae_event_calls_from_agreed_parent ()
   for (auto const& contents : {dxcc + wae, wae + dxcc})
     {
       QVERIFY (write_data_file ("cty.dat", contents));
-      AD1CCty countries {configuration_.get ()};
+      AD1CCty countries {data_directories_};
       for (auto const * call : {"IT9CHU/J", "IT9CKA/CA", "IT9DTU/N", "IT9CKA/CA/P/QRP"})
         {
           auto const record = countries.lookup (call);
@@ -325,7 +311,7 @@ void TestAD1CCty::resolves_wae_event_calls_from_agreed_parent ()
       QCOMPARE (countries.lookup ("IT9OTHER/CA").dxcc.name, QString {"Chile"});
       QVERIFY (countries.lookup ("IT9CKA/CA/MM").dxcc.name.isEmpty ());
       QVERIFY (write_data_file ("cty.dat", dxcc + "Sicily:15:28:EU:37:-14:-1:*IT9\n=IT9CKA/CA;\n"));
-      countries.reload (configuration_.get ());
+      countries.reload (data_directories_);
       QCOMPARE (countries.lookup ("IT9CKA/CA").dxcc.name, QString {"Chile"});
     }
 }
@@ -345,11 +331,11 @@ void TestAD1CCty::derives_parents_from_shared_exacts_or_majority ()
   for (auto i = cases.cbegin (); i != cases.cend (); ++i)
     {
       QVERIFY (write_data_file ("cty.dat", countries + "WAE:15:28:EU:37:-14:-1:*X\n" + i.key () + ",=IT9GUEST/CA;\n"));
-      AD1CCty cty {configuration_.get ()};
+      AD1CCty cty {data_directories_};
       QVERIFY2 (cty.lookup ("IT9GUEST/CA").dxcc.name == i.value (), i.key ().constData ());
     }
   QVERIFY (write_data_file ("cty.dat", countries + "WAE:15:28:EU:37:-14:-1:*X\n=4U1TEST,=4U1EVENT/CA;\n"));
-  AD1CCty cty {configuration_.get ()};
+  AD1CCty cty {data_directories_};
   QCOMPARE (cty.lookup ("4U1EVENT/CA").dxcc.name, QString {"Italy"});
 }
 
@@ -361,7 +347,7 @@ void TestAD1CCty::derives_historical_shetland_parent ()
   auto const contents = source.readAll ();
   QVERIFY (write_data_file ("cty.dat", contents));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   auto const shetland = QString::fromUtf8 (contents).section ("*GM/s:", 1);
   QRegularExpression const aliases {"=([A-Z0-9/]+)"};
   auto matches = aliases.globalMatch (shetland);
@@ -384,7 +370,7 @@ void TestAD1CCty::resolves_lookup_exceptions ()
   QFile source {QFINDTESTDATA ("data/cty_lookup.dat")};
   QVERIFY (source.open (QIODevice::ReadOnly));
   QVERIFY (write_data_file ("cty.dat", source.readAll ()));
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   for (auto const * call : {"RC4I", "RJ4I", "RM4I", "RU4I", "UA4H", "UC4I", "UG4I", "UI4I"})
     {
       QCOMPARE (countries.lookup (call).ITU_zone, 29);
@@ -564,7 +550,7 @@ void TestAD1CCty::validates_country_file_aliases ()
   QVERIFY (!exact_calls.isEmpty ());
   QVERIFY (!expected_version.isEmpty ());
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.version (), expected_version);
   auto dxcc_exact_identity = [&] (QString key) {
     while (true)
@@ -688,7 +674,7 @@ void TestAD1CCty::ignores_truncated_final_entity ()
     "=INCOMPLETE"};
   QVERIFY (write_data_file ("cty.dat", contents));
 
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.lookup ("GOOD").wae.name, QString {"Good Entity"});
   QVERIFY (countries.lookup ("INCOMPLETE").wae.name.isEmpty ());
 }
@@ -704,7 +690,7 @@ void TestAD1CCty::accepts_boundary_entity_fields ()
     "=FRACTION;\n"};
   QVERIFY (write_data_file ("cty.dat", contents));
 
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   auto minimum = countries.lookup ("MINIMUM");
   QCOMPARE (minimum.CQ_zone, 1);
   QCOMPARE (minimum.ITU_zone, 1);
@@ -734,7 +720,7 @@ void TestAD1CCty::survives_country_file_damage ()
           auto damaged = truncate ? original.left (offset) : original;
           if (!truncate) damaged[offset] = char (damaged[offset] ^ 0x40);
           QVERIFY (write_data_file ("cty.dat", damaged));
-          AD1CCty countries {configuration_.get ()};
+          AD1CCty countries {data_directories_};
           for (auto const * call : {"K1ABC", "KG4ABC", "RC4I", "RA9J", "EF6ABC", "WH7KABC"})
             {
               auto const record = countries.lookup (call);
@@ -752,7 +738,7 @@ void TestAD1CCty::bounds_diagnostic_examples ()
   for (int i = 0; i < 8; ++i) contents += "Bad:5:999:NA:37:-96:-5:B\nB;\n";
   QVERIFY (write_data_file ("cty.dat", contents));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QVERIFY (log.text ().contains ("8 data issues"));
   QVERIFY (log.text ().contains ("line 9: invalid entity ITU zone"));
   QVERIFY (!log.text ().contains ("line 11:"));
@@ -764,7 +750,7 @@ void TestAD1CCty::diagnoses_conflicting_aliases ()
     "First:14:28:EU:50:-10:-1:F\nF,F(14),=CALL[29],=CALL[29],=CALL[30];\n"
     "Second:15:28:EU:40:-12:-1:S\nF,=CALL;\n"}));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.lookup ("F1ABC").dxcc.name, QString {"First"});
   QCOMPARE (countries.lookup ("CALL").ITU_zone, 29);
   QVERIFY2 (log.text ().contains ("4 data issues"), qPrintable (log.text ()));
@@ -781,7 +767,7 @@ void TestAD1CCty::checks_prefix_consistency_without_exact_call_shadowing ()
     "Chile:12:14:SA:-30:71:4:CE\nCE,=IT9;\n"
     "Sicily:15:28:EU:37:-14:-1:*IT9\nIT9,=IT9PARENT;\n"}));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.lookup ("IT9").dxcc.name, QString {"Chile"});
   QCOMPARE (countries.lookup ("IT9ABC").dxcc.name, QString {"Italy"});
   QVERIFY2 (log.text ().isEmpty (), qPrintable (log.text ()));
@@ -825,7 +811,7 @@ void TestAD1CCty::diagnoses_inconsistent_wae_parents ()
   QFETCH (QString, dxcc_name);
   QVERIFY (write_data_file ("cty.dat", source));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QVERIFY2 (log.text ().contains (diagnostic), qPrintable (log.text ()));
   QVERIFY (log.text ().contains ("1 data issues"));
   auto const record = countries.lookup (wae_call);
@@ -867,7 +853,7 @@ void TestAD1CCty::rejects_invalid_entity_fields ()
     "=LAST;\n";
   QVERIFY (write_data_file ("cty.dat", contents));
 
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.lookup ("GOOD").wae.name, QString {"Good Entity"});
   QVERIFY (countries.lookup ("BAD").wae.name.isEmpty ());
   QCOMPARE (countries.lookup ("LAST").wae.name, QString {"Last Entity"});
@@ -880,7 +866,7 @@ void TestAD1CCty::applies_valid_overrides ()
     "=OVERRIDE(40)[90]<90/180>{SA}~14~,=FRACTION~-5.75~;\n"};
   QVERIFY (write_data_file ("cty.dat", contents));
 
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   auto override = countries.lookup ("OVERRIDE");
   QCOMPARE (override.CQ_zone, 40);
   QCOMPARE (override.ITU_zone, 90);
@@ -930,7 +916,7 @@ void TestAD1CCty::handles_invalid_overrides ()
     "=VERSION"} + override + ",=GOOD;\n";
   QVERIFY (write_data_file ("cty.dat", contents));
 
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   auto const record = countries.lookup ("VERSION");
   QCOMPARE (!record.wae.name.isEmpty (), recoverable);
   if (recoverable)
@@ -963,7 +949,7 @@ void TestAD1CCty::bounds_grid_prefixes_and_indices ()
     }
   QVERIFY (write_data_file ("grid.dat", contents));
 
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.findState ("AA00"), QString {"STATE0"});
   QCOMPARE (countries.findState ("AA99"), QString {"**"});
   QCOMPARE (countries.findState ("AAAA"), QString {"**"});
@@ -979,7 +965,7 @@ void TestAD1CCty::loads_bundled_grid_file ()
   QVERIFY (write_data_file ("grid.dat", source.readAll ()));
 
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QVERIFY (source.seek (0));
   QString prefix;
   int blocks = 0;
@@ -1022,7 +1008,7 @@ void TestAD1CCty::recovers_unterminated_grid_blocks ()
   QVERIFY (write_data_file ("grid.dat", contents));
 
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.findState ("AA00"), QString {"KEPT"});
   QCOMPARE (countries.findState ("AA01"), QString {"**"});
   QCOMPARE (countries.findState ("AA02"), QString {"ALSO-KEPT"});
@@ -1040,7 +1026,7 @@ void TestAD1CCty::bounds_recovered_grid_blocks ()
   for (int i = 0; i < 26; ++i)
     contents += QByteArray {"A"} + char ('A' + i) + "<\n00:KEPT\n";
   QVERIFY (write_data_file ("grid.dat", contents));
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.findState ("AY00"), QString {"KEPT"});
   QCOMPARE (countries.findState ("AZ00"), QString {"**"});
 }
@@ -1049,7 +1035,7 @@ void TestAD1CCty::keeps_first_recovered_grid_block ()
 {
   QVERIFY (write_data_file ("grid.dat", QByteArray {"AA<\n00:FIRST,\nAA<\n01:SECOND>\n"}));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   // Recovering the partial first block still reserves its prefix.
   QCOMPARE (countries.findState ("AA00"), QString {"FIRST"});
   QCOMPARE (countries.findState ("AA01"), QString {"**"});
@@ -1062,7 +1048,7 @@ void TestAD1CCty::requires_two_digit_grid_lookup ()
     "FN<\n"
     "03:STATE>\n"}));
 
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.findState ("FN03"), QString {"STATE"});
   QCOMPARE (countries.findState ("FN03AB"), QString {"STATE"});
   QCOMPARE (countries.findState ("FN3"), QString {"**"});
@@ -1078,7 +1064,7 @@ void TestAD1CCty::ignores_duplicate_grid_blocks ()
     contents += QByteArray {"A"} + char ('A' + i) + "<\n00:KEPT>\n";
   QVERIFY (write_data_file ("grid.dat", contents));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.findState ("AA00"), QString {"FIRST"});
   QCOMPARE (countries.findState ("AA01"), QString {"**"});
   QCOMPARE (countries.findState ("AY00"), QString {"KEPT"});
@@ -1089,11 +1075,40 @@ void TestAD1CCty::accepts_grid_line_separators ()
 {
   QVERIFY (write_data_file ("grid.dat", QByteArray {"FN<\n00: CA\n01: NV\n>\n"}));
   LogCapture log;
-  AD1CCty countries {configuration_.get ()};
+  AD1CCty countries {data_directories_};
   QCOMPARE (countries.findState ("FN00"), QString {"CA"});
   QCOMPARE (countries.findState ("FN01"), QString {"NV"});
   QVERIFY2 (log.text ().isEmpty (), qPrintable (log.text ()));
 }
-QTEST_MAIN (TestAD1CCty)
+
+void TestAD1CCty::writable_override_and_installed_fallback ()
+{
+  QTemporaryDir writable;
+  QTemporaryDir installed;
+  QVERIFY (writable.isValid () && installed.isValid ());
+  auto write = [] (QTemporaryDir const& dir, QString const& name, QByteArray const& contents) {
+    QFile file {dir.filePath (name)};
+    return file.open (QIODevice::WriteOnly | QIODevice::Text) && file.write (contents) == contents.size ();
+  };
+  QVERIFY (write (installed, "cty.dat", "Installed Entity:5:8:NA:37:-96:-5:K\nK;\n"));
+  QVERIFY (write (installed, "grid.dat", "FN<\n00: MA>\n"));
+
+  DataDirectories const dirs {QDir {writable.path ()}, QDir {installed.path ()}};
+  {
+    AD1CCty fallback {dirs};
+    QCOMPARE (fallback.lookup ("K1ABC").dxcc.name, QString {"Installed Entity"});
+    QCOMPARE (fallback.findState ("FN00"), QString {"MA"});
+  }
+
+  QVERIFY (write (writable, "cty.dat", "Writable Entity:5:8:NA:37:-96:-5:K\nK;\n"));
+  QVERIFY (write (writable, "grid.dat", "FN<\n00: NH>\n"));
+  {
+    AD1CCty override_cty {dirs};
+    QCOMPARE (override_cty.lookup ("K1ABC").dxcc.name, QString {"Writable Entity"});
+    QCOMPARE (override_cty.findState ("FN00"), QString {"NH"});
+  }
+}
+
+QTEST_GUILESS_MAIN (TestAD1CCty)
 
 #include "test_ad1c_cty.moc"

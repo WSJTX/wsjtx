@@ -233,6 +233,8 @@ void MainWindow::updateCallRosterEntry (CallRosterEntry& entry, DecodedText cons
     }
   if (ui->actionHighlight_Whitelist_entries->isChecked () && matchesHighlightWhitelist (entry.call))
     sender_role = Theme::Text::Whitelist;
+  if (!entry.call.isEmpty () && isStationHidden (entry.call) && !isActiveQsoPartner (entry.call))
+    sender_role = Theme::Text::Blocked;
   entry.senderHighlightStyle = {};
   if (sender_role || effects.sender_background.isValid () || effects.sender_foreground.isValid ())
     entry.senderHighlightStyle = Theme::TextStyle {{effects.sender_background, effects.sender_foreground}, sender_role};
@@ -286,6 +288,12 @@ void MainWindow::callFromRoster (QString const& call, quint64, Qt::KeyboardModif
   if (decoded.fields ().sender != entry->call)
     {
       rejected (tr ("That station is no longer available on the current band/mode."));
+      return;
+    }
+  if (modifiers == Qt::AltModifier)
+    {
+      selectStationWithoutTx (entry->call, entry->grid, entry->reception.mode,
+                              entry->audioFreq, entry->snr, decoded.timeInSeconds ());
       return;
     }
   // Aggregated roster rows only keep the latest decode; rewrite a directed final 73

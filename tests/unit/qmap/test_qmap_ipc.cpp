@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "qmap/qmap_ipc.h"
+#include "qmap/qmap_transmit_policy.h"
 
 class TestQMapIpc final : public QObject
 {
@@ -16,6 +17,9 @@ private slots:
   void decoderPublicationPreservesRequests();
   void reportsMappingCapabilities();
   void clearsOnlyMappedProtocolBytes();
+  void mutesDuringTransmitUnlessReceivingDuplex_data();
+  void mutesDuringTransmitUnlessReceivingDuplex();
+  void removesNoLunarDopplerWhenReceivingDuplex();
 };
 
 void TestQMapIpc::leavesIncompleteBatchPending()
@@ -91,6 +95,36 @@ void TestQMapIpc::clearsOnlyMappedProtocolBytes()
     QCOMPARE (bytes[i], static_cast<unsigned char> (0xA5));
   QCOMPARE (qmapClearLength (0), std::size_t {0});
   QCOMPARE (qmapClearLength (QMapSharedMemorySize + 1), QMapSharedMemorySize);
+}
+
+void TestQMapIpc::mutesDuringTransmitUnlessReceivingDuplex_data()
+{
+  QTest::addColumn<int> ("wsjtxPeriod");
+  QTest::addColumn<bool> ("duplex");
+  QTest::addColumn<int> ("mutingPeriod");
+  QTest::newRow ("receiving") << 0 << false << 0;
+  QTest::newRow ("receiving, duplex") << 0 << true << 0;
+  QTest::newRow ("30 s transmit") << 30 << false << 30;
+  QTest::newRow ("60 s transmit") << 60 << false << 60;
+  QTest::newRow ("30 s transmit, duplex") << 30 << true << 0;
+  QTest::newRow ("60 s transmit, duplex") << 60 << true << 0;
+}
+
+void TestQMapIpc::mutesDuringTransmitUnlessReceivingDuplex()
+{
+  QFETCH (int, wsjtxPeriod);
+  QFETCH (bool, duplex);
+  QFETCH (int, mutingPeriod);
+
+  QCOMPARE (qmapMutingPeriod (wsjtxPeriod, duplex), mutingPeriod);
+}
+
+void TestQMapIpc::removesNoLunarDopplerWhenReceivingDuplex()
+{
+  QCOMPARE (qmapSelfDoppler (13700, false), 13700);
+  QCOMPARE (qmapSelfDoppler (-13700, false), -13700);
+  QCOMPARE (qmapSelfDoppler (13700, true), 0);
+  QCOMPARE (qmapSelfDoppler (-13700, true), 0);
 }
 
 QTEST_GUILESS_MAIN (TestQMapIpc)

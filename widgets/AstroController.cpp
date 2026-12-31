@@ -8,8 +8,6 @@
 #include <QSettings>
 #include <QTextStream>
 
-#include "Configuration.hpp"
-
 #include "moc_AstroController.cpp"
 
 extern "C" {
@@ -43,9 +41,9 @@ namespace
   }
 }
 
-AstroController::AstroController (QSettings * settings, Configuration const * configuration)
+AstroController::AstroController (QSettings * settings, Paths paths)
   : settings_ {settings}
-  , configuration_ {configuration}
+  , paths_ {std::move (paths)}
   , tracking_selected_ {settings_->value ("Astro/DopplerTracking", false).toBool ()}
   , doppler_method_ {settings_->value ("Astro/DopplerMethod", 0).toInt ()}
   , shift_mhz_ {qBound (-30, settings_->value ("Astro/ShiftValue", 0).toInt (), 30)}
@@ -155,12 +153,13 @@ auto AstroController::astroUpdate(QDateTime const& t, QString const& mygrid, QSt
   double sec {t.time().second() + 0.001*t.time().msec()};
   double uth {nhr + nmin/60.0 + sec/3600.0};
   if(freq_moon < 1) freq_moon = 144000000;
-  // (without a configuration, as in the unit tests, there is no azel.dat to write
+  // (without configured paths, as in the unit tests, there is no azel.dat to write
   // and no JPLEPH to find: the analytic ephemeris is used)
-  QString const AzElFileName = configuration_
-    ? QDir::toNativeSeparators (configuration_->azel_directory ().absoluteFilePath ("azel.dat"))
+  QString const AzElFileName = paths_.azel_directory
+    ? QDir::toNativeSeparators (paths_.azel_directory ().absoluteFilePath ("azel.dat"))
     : QString {};
-  QString const jpleph = configuration_ ? configuration_->data_dir ().absoluteFilePath ("JPLEPH") : QString {};
+  QString const jpleph = paths_.data_dir
+    ? paths_.data_dir->absoluteFilePath ("JPLEPH") : QString {};
   bool const extraazel = settings_->value ("Configuration/AzElExtraLines", false).toBool ();
 
   astrosub(nyear, month, nday, uth, static_cast<double> (freq_moon),
@@ -170,7 +169,7 @@ auto AstroController::astroUpdate(QDateTime const& t, QString const& mygrid, QSt
            &azmoondx, &elmoondx, &ntsky, &dop, &dop00, &ramoon, &decmoon,
            &m_dgrd, &poloffset, &xnr, extraazel, &techo, &width1, &width2,
            bTx,
-           configuration_ ? AzElFileName.toLocal8Bit ().constData () : nullptr,
+           paths_.azel_directory ? AzElFileName.toLocal8Bit ().constData () : nullptr,
            jpleph.toLocal8Bit ().constData (), &ephemeris_result);
 
   // keep the Moon figures of this update for others (before techo is reused below)

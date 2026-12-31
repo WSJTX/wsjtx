@@ -271,7 +271,7 @@ jobs:
               echo "candidate_tag=candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
               echo "package_root=ghcr.io/wsjtx/wsjtx"
               echo "normal_cache_from=type=gha,scope=public-release-linux-noble"
-              echo "arm64_cache_from=type=gha,scope=public-release-linux-arm64-bookworm"
+              echo "arm64_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx/linux-arm64-bookworm:buildcache"
               echo "armhf_cross_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx/linux-armhf-cross-bookworm:buildcache"
               echo "armhf_trixie_cross_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx/linux-armhf-cross-trixie:buildcache"
               echo "armhf_trixie_cache_from=type=gha,scope=public-release-linux-armv7-trixie"
@@ -280,8 +280,8 @@ jobs:
               echo "build_tag=build-${date_tag}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
               echo "candidate_tag=candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
               echo "package_root=ghcr.io/wsjtx/wsjtx-internal"
-              echo "normal_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-noble:stable"
-              echo "arm64_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-arm64-bookworm:stable"
+              echo "normal_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-noble:buildcache"
+              echo "arm64_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-arm64-bookworm:buildcache"
               echo "armhf_cross_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-armhf-cross-bookworm:buildcache"
               echo "armhf_trixie_cross_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-armhf-cross-trixie:buildcache"
               echo "armhf_trixie_cache_from=type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-armv7-trixie:stable"
@@ -346,7 +346,7 @@ jobs:
             IMAGE_RECIPE_SHA256=${{ needs.metadata.outputs.normal_noble_recipe }}
             IMAGE_REFRESH_EPOCH=${{ needs.metadata.outputs.refresh_epoch }}
           cache-from: ${{ needs.metadata.outputs.normal_cache_from }}
-          cache-to: type=inline
+          cache-to: type=registry,ref=${{ needs.metadata.outputs.package_root }}/linux-noble:buildcache,mode=max,oci-mediatypes=true,image-manifest=true
 
   build-x64:
     if: >-
@@ -421,8 +421,8 @@ jobs:
             IMAGE_REVISION=${{ github.sha }}
             IMAGE_RECIPE_SHA256=${{ needs.metadata.outputs.tsan_noble_recipe }}
             IMAGE_REFRESH_EPOCH=${{ needs.metadata.outputs.refresh_epoch }}
-          cache-from: type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-tsan-noble:stable
-          cache-to: type=inline
+          cache-from: type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-tsan-noble:buildcache
+          cache-to: type=registry,ref=ghcr.io/wsjtx/wsjtx-internal/linux-tsan-noble:buildcache,mode=max,oci-mediatypes=true,image-manifest=true
 
   build-arm64:
     if: >-
@@ -462,7 +462,7 @@ jobs:
             IMAGE_RECIPE_SHA256=${{ needs.metadata.outputs.normal_bookworm_recipe }}
             IMAGE_REFRESH_EPOCH=${{ needs.metadata.outputs.refresh_epoch }}
           cache-from: ${{ needs.metadata.outputs.arm64_cache_from }}
-          cache-to: type=inline
+          cache-to: type=registry,ref=${{ needs.metadata.outputs.package_root }}/linux-arm64-bookworm:buildcache,mode=max,oci-mediatypes=true,image-manifest=true
 
   build-armhf-cross:
     if: >-

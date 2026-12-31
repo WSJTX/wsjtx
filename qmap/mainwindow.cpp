@@ -23,6 +23,7 @@
 #include "livecq_parser.h"
 #include "shared_memory_key.h"
 #include "qmap_ipc.h"
+#include "qmap_transmit_policy.h"
 #include "qmap_decode_record.h"
 #include "validators/LiveCQCallsign.hpp"
 #include "../Network/LiveCQUpload.hpp"
@@ -153,6 +154,11 @@ MainWindow::MainWindow(QWidget *parent) :
 
 //  fftwf_import_wisdom_from_filename (QDir {m_appDir}.absoluteFilePath ("qmap_wisdom.dat").toLocal8Bit ());
   readSettings();		             //Restore user's setup params
+
+  // Mute or unmute at once, without waiting for the once-a-second check.
+  connect (ui->actionReceive_during_Tx, &QAction::toggled, this, [this] (bool on) {
+      m_bWTransmitting = qmapMutingPeriod (m_reportedTxPeriod, on) > 0;
+    });
 
   m_pbdecoding_style1="QPushButton{background-color: cyan; \
       border-style: outset; border-width: 1px; border-radius: 5px; \
@@ -319,6 +325,7 @@ void MainWindow::writeSettings()
   settings.setValue("SaveAll",ui->actionSave_all->isChecked());
   settings.setValue("SaveDecoded",ui->actionSave_decoded->isChecked());
   settings.setValue("ContinuousWaterfall",ui->continuous_waterfall->isChecked());
+  settings.setValue("ReceiveDuringTx",ui->actionReceive_during_Tx->isChecked());
   settings.setValue("FaddControls",ui->actionFadd_controls->isChecked());
   settings.setValue("NB",m_NB);
   settings.setValue("NBslider",m_NBslider);
@@ -375,6 +382,7 @@ void MainWindow::readSettings()
   ui->actionSave_all->setChecked(settings.value("SaveAll",false).toBool());
   ui->actionSave_decoded->setChecked(settings.value("SaveDecoded",false).toBool());
   ui->continuous_waterfall->setChecked(settings.value("ContinuousWaterfall",false).toBool());
+  ui->actionReceive_during_Tx->setChecked(settings.value("ReceiveDuringTx",false).toBool());
   ui->actionFadd_controls->setChecked(settings.value("FaddControls",false).toBool());
   m_saveAll=ui->actionSave_all->isChecked();
   m_saveDecoded=ui->actionSave_decoded->isChecked();
@@ -927,7 +935,8 @@ void MainWindow::decoderFinished()
     publishQMapDecodeBlock(*ipc_wsjtx, decodes_);
     mem_qmap.unlock ();
   }
-  m_bWTransmitting=decodes_.nWTransmitting>0;
+  m_bWTransmitting=qmapMutingPeriod(decodes_.nWTransmitting,
+                                    ui->actionReceive_during_Tx->isChecked())>0;
   QString t1;
   t1=t1.asprintf(" %.1f s  %d/%d ", 0.15*datcom2_.nhsym, decodes_.ndecodes, decodes_.ncand);
   lab4->setText(t1);
@@ -1111,7 +1120,8 @@ void MainWindow::decode()                                       //decode()
   datcom_.junk1=1234;                                     //Check for these values in m65
   datcom_.junk2=5678;
   datcom_.bAlso30=m_bAlso30;
-  datcom_.ndop00=m_dop00;
+  datcom_.ndop00=qmapSelfDoppler(m_dop00,
+                                 ui->actionReceive_during_Tx->isChecked());
   datcom_.ndop58=m_dop58;
 
   copyDatcomToDatcom2();                //Snapshot the in-use part of the datcom_ common block into datcom2_
@@ -1380,8 +1390,11 @@ void MainWindow::guiUpdate()
       transmitting=ipc_wsjtx->decodes.nWTransmitting;
       mem_qmap.unlock ();
     }
-    if(transmitting>0) {
-      m_WSJTX_TRperiod=transmitting;
+    m_reportedTxPeriod=transmitting;
+    int const muting=qmapMutingPeriod(transmitting,
+                                      ui->actionReceive_during_Tx->isChecked());
+    if(muting>0) {
+      m_WSJTX_TRperiod=muting;
       m_bWTransmitting=true;
       if(m_WSJTX_TRperiod==30 and m_n60<30) m_nTx30a++;
       if(m_WSJTX_TRperiod==30 and m_n60>=30) m_nTx30b++;
@@ -1421,8 +1434,8 @@ void MainWindow::guiUpdate()
         t="Nil";
         lab1->setStyleSheet("QLabel{background-color: #ffc0cb}");
       }
-      lab1->setText("Receiving " + t);
-    } else if(m_bWTransmitting) {
+      lab1->setText((transmitting>0 ? "Duplex Tx ": "Receiving ") + t);
+    } else if(transmitting>0) {
       lab1->setStyleSheet("QLabel{background-color: #ffff00}");  //Yellow
       lab1->setText("WSJT-X Transmitting");
     } else if(!m_diskData) {

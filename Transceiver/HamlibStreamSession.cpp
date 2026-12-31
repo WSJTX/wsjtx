@@ -1,4 +1,5 @@
 #include "Transceiver/HamlibStreamSession.hpp"
+#include "Transceiver/HamlibRigLock.hpp"
 #include "Audio/NetworkAudioTxTiming.hpp"
 
 #include <algorithm>
@@ -23,27 +24,6 @@
 
 namespace
 {
-  class RigApiLock final
-  {
-  public:
-    explicit RigApiLock (RIG * rig)
-      : rig_ {rig}
-    {
-      rig_lock (rig_, 1);
-    }
-
-    ~RigApiLock ()
-    {
-      rig_lock (rig_, 0);
-    }
-
-    RigApiLock (RigApiLock const&) = delete;
-    RigApiLock& operator = (RigApiLock const&) = delete;
-
-  private:
-    RIG * rig_;
-  };
-
   bool contains (int32_t const * values, int count, int value)
   {
     for (int i = 0; i < count && values[i]; ++i)
@@ -89,7 +69,7 @@ namespace
   public:
     QString configureLead (RIG * rig, int leadMs) override
     {
-      RigApiLock lock {rig};
+      HamlibRigLock lock {rig};
       auto const token = rig_token_lookup (rig, "net_tx_lead_ms");
       if (token == RIG_CONF_END)
         return leadMs ? QObject::tr ("The active Hamlib backend does not support TX audio lead.") : QString {};
@@ -103,7 +83,8 @@ namespace
                   int& conversions, QString& summary) override
     {
       rig_ = rig;
-      RigApiLock lock {rig_};
+      end_pending_ = false;
+      HamlibRigLock lock {rig_};
       auto const count = rig_stream_caps_count (rig_);
       bool supported {false};
       for (int i = 0; i < count; ++i)
@@ -147,6 +128,7 @@ namespace
       auto const rc = rig_stream_write (rig_, stream_, pcm.constData () + offset,
         static_cast<size_t> (pcm.size () - offset), &accepted, timeoutMs, nullptr);
       written = static_cast<qint64> (accepted);
+      if (accepted && rig_->caps->rig_model == RIG_MODEL_NETRIGCTL) end_pending_ = true;
       if (rc == RIG_OK || rc == -RIG_ETIMEOUT) return {};
       return QObject::tr ("Hamlib TX audio write failed: %1")
         .arg (QString::fromLocal8Bit (rigerror (rc)));
@@ -154,6 +136,20 @@ namespace
 
     QString drain (int timeoutMs, bool& drained) override
     {
+      // The TCP drain is passive and may overtake UDP audio. End the
+      // burst once on the data path, after all partial writes complete.
+      if (end_pending_)
+        {
+          rig_stream_write_info end {};
+          end.flags = RIG_STREAM_TIME_FLAG_EOB;
+          char const empty {};
+          size_t accepted {0};
+          auto const result = rig_stream_write (rig_, stream_, &empty, 0, &accepted, timeoutMs, &end);
+          if (result != RIG_OK)
+            return QObject::tr ("Hamlib could not end the TX audio burst: %1")
+              .arg (QString::fromLocal8Bit (rigerror (result)));
+          end_pending_ = false;
+        }
       auto const rc = rig_stream_drain (rig_, stream_, timeoutMs);
       drained = rc == RIG_OK;
       if (drained || rc == -RIG_ETIMEOUT) return {};
@@ -164,7 +160,7 @@ namespace
     QString close () override
     {
       if (!stream_) return {};
-      RigApiLock lock {rig_};
+      HamlibRigLock lock {rig_};
       auto * stream = stream_;
       stream_ = nullptr;
       auto const rc = rig_stream_close (rig_, stream);
@@ -176,6 +172,7 @@ namespace
   private:
     RIG * rig_ {nullptr};
     rig_stream_t * stream_ {nullptr};
+    bool end_pending_ {false};
   };
 }
 
@@ -419,6 +416,7 @@ quint64 HamlibStreamSession::requestAudioTx (int sampleRate, int channels,
 #endif
     audio_tx_epoch_ = {};
     audio_tx_drain_requested_ = false;
+    audio_tx_close_prefers_unkey_ = false;
     auto const validFormat = sampleRate >= 8000 && sampleRate <= 192000
       && !(sampleRate % 50) && channels >= 1 && channels <= 2;
     audio_tx_frame_bytes_ = validFormat ? channels * static_cast<int> (sizeof (qint16)) : 0;
@@ -498,12 +496,13 @@ bool HamlibStreamSession::audioTxCloseFailed (quint64 generation) const
     && audio_tx_close_result_.completed && !audio_tx_close_result_.error.isEmpty ();
 }
 
-void HamlibStreamSession::requestAudioTxClose (quint64 generation)
+void HamlibStreamSession::requestAudioTxClose (quint64 generation, bool preferUnkey)
 {
   {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
     if (!generation || generation != active_audio_tx_generation_) return;
     stop_audio_tx_ = true;
+    audio_tx_close_prefers_unkey_ |= preferUnkey;
 #ifdef Q_OS_WIN
     audio_tx_wait_->cancel ();
 #endif
@@ -519,6 +518,7 @@ void HamlibStreamSession::closeAudioTxLocked ()
   {
     std::lock_guard<std::mutex> lock {audio_tx_mutex_};
     stop_audio_tx_ = true;
+    audio_tx_close_prefers_unkey_ = false;
 #ifdef Q_OS_WIN
     audio_tx_wait_->cancel ();
 #endif
@@ -654,10 +654,23 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
       }
       if (drain)
         {
-          auto const deadline = audioTxNow () + Milliseconds {2000};
+          auto deadline = audioTxNow () + Milliseconds {NetworkAudioTxTiming::finish_timeout_ms};
+          bool firstAttempt {true};
           while (!stopped () && !drained && failure.isEmpty ())
             {
-              failure = audio_tx_backend_->drain (20, drained);
+              {
+                HamlibRigLock const lock {rig_};
+                if (stopped ()) break;
+                auto const now = audioTxNow ();
+                if (firstAttempt)
+                  {
+                    deadline = std::min (deadline, now + Milliseconds {2000});
+                    firstAttempt = false;
+                  }
+                auto const remaining = std::chrono::ceil<Milliseconds> (deadline - now).count ();
+                if (remaining > 0)
+                  failure = audio_tx_backend_->drain (static_cast<int> (std::min<qint64> (20, remaining)), drained);
+              }
               if (!drained && failure.isEmpty () && audioTxNow () >= deadline)
                 failure = tr ("Hamlib TX audio drain timed out.");
               if (!drained && failure.isEmpty ())
@@ -754,12 +767,25 @@ void HamlibStreamSession::feedAudioTx (quint64 generation, int sampleRate,
     }
   bool aborted;
   {
-    std::lock_guard<std::mutex> lock {audio_tx_mutex_};
+    std::unique_lock<std::mutex> lock {audio_tx_mutex_};
     aborted = stop_audio_tx_ || !isValid ();
     audio_tx_ready_ = false;
     audio_tx_queue_.clear ();
     audio_tx_pending_bytes_ = 0;
     stop_audio_tx_ = true;
+    // Halt schedules PTT-off separately. Give it the control connection
+    // before closing the stream, with a bound if the rig cannot unkey.
+    auto const mayClose = [&] {
+      return !audio_tx_close_prefers_unkey_ || !isValid () || !isTransmitting ();
+    };
+    if (!mayClose ())
+      {
+        auto const deadline = audioTxNow () + Milliseconds {500};
+        if (audio_tx_clock_)
+          audio_tx_clock_->waitForConditionUntil (audio_tx_condition_, lock, deadline, mayClose);
+        else
+          audio_tx_condition_.wait_until (lock, deadline, mayClose);
+      }
   }
   auto const closeError = audio_tx_backend_ ? audio_tx_backend_->close () : QString {};
   {
@@ -780,7 +806,7 @@ HamlibStreamSession::OpenResult HamlibStreamSession::openAudioRxLocked ()
       return result;
     }
 
-  RigApiLock const rig_lock {rig_};
+  HamlibRigLock const rig_lock {rig_};
   struct rig_stream_caps const * selected {nullptr};
   auto const count = rig_stream_caps_count (rig_);
   if (count < 0)
@@ -902,7 +928,7 @@ bool HamlibStreamSession::closeAudioRxLocked (QString * error,
   audio_rx_stream_ = nullptr;
   if (stream && rig_)
     {
-      RigApiLock const rig_lock {rig_};
+      HamlibRigLock const rig_lock {rig_};
       auto const rc = rig_stream_close (rig_, stream);
       if (RIG_OK != rc)
         {

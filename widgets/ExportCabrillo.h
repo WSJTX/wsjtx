@@ -3,10 +3,10 @@
 #define EXPORTCABRILLO_H
 
 #include <QDialog>
+#include <QDir>
 #include <QScopedPointer>
 
 class QSettings;
-class Configuration;
 class CabrilloLog;
 namespace Ui {
   class ExportCabrillo;
@@ -18,7 +18,7 @@ class ExportCabrillo final
   Q_OBJECT
 
 public:
-  explicit ExportCabrillo (QSettings *, Configuration const *
+  explicit ExportCabrillo (QSettings *, QDir const& writeable_data_dir
                            , CabrilloLog const *, QWidget * parent = nullptr);
   ~ExportCabrillo ();
   
@@ -28,7 +28,7 @@ private:
   void save_log ();
 
   QSettings * settings_;
-  Configuration const * configuration_;
+  QDir writeable_data_dir_;
   CabrilloLog const * log_;
   QScopedPointer<Ui::ExportCabrillo> ui;
 };

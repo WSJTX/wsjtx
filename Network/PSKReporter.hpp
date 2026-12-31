@@ -8,7 +8,6 @@
 #include "pimpl_h.hpp"
 
 class QString;
-class Configuration;
 
 class PSKReporter final
   : public QObject
@@ -25,7 +24,6 @@ public:
     quint16 destination_port {4739};
   };
 
-  explicit PSKReporter (Configuration const *, QString const& program_info);
   explicit PSKReporter (Options const& options);
   ~PSKReporter ();
 

@@ -64,6 +64,11 @@ if [ -z "$target" ] || [ -z "$arch" ] || [ "${#paths[@]}" -eq 0 ]; then
   exit 2
 fi
 
+if ! [[ "$target" =~ ^[0-9]+([.][0-9]+){0,2}$ ]]; then
+  echo "::error::Invalid --target version: ${target}" >&2
+  exit 2
+fi
+
 # Validate that all target paths exist before checking
 for path in "${paths[@]}"; do
   if [ ! -e "$path" ]; then
@@ -74,25 +79,54 @@ done
 
 
 version_gt() {
-  awk -v a="$1" -v b="$2" '
-    BEGIN {
-      split(a, av, ".")
-      split(b, bv, ".")
-      for (i = 1; i <= 3; i++) {
-        ai = av[i] + 0
-        bi = bv[i] + 0
-        if (ai > bi) exit 0
-        if (ai < bi) exit 1
-      }
-      exit 1
-    }'
+  local a1 a2 a3 b1 b2 b3
+  IFS='.' read -r a1 a2 a3 _ <<< "$1"
+  IFS='.' read -r b1 b2 b3 _ <<< "$2"
+  a1=$((10#${a1:-0})); a2=$((10#${a2:-0})); a3=$((10#${a3:-0}))
+  b1=$((10#${b1:-0})); b2=$((10#${b2:-0})); b3=$((10#${b3:-0}))
+  if [ "$a1" -ne "$b1" ]; then [ "$a1" -gt "$b1" ]; return; fi
+  if [ "$a2" -ne "$b2" ]; then [ "$a2" -gt "$b2" ]; return; fi
+  [ "$a3" -gt "$b3" ]
 }
 
-is_macho() {
-  local file="$1"
-  local file_type
-  file_type=$(file "$file" 2>/dev/null || true)
-  [[ "$file_type" == *"Mach-O"* || "$file_type" == *"universal binary"* ]]
+check_batch() {
+  [ "$#" -gt 0 ] || return 0
+  local tmp_out candidate file_type seen=0
+  local macho_files=()
+  tmp_out=$(mktemp "${TMPDIR:-/tmp}/verify-macos-file.XXXXXX")
+  if file -00 -- "$@" >"$tmp_out" 2>/dev/null; then
+    while IFS= read -r -d '' candidate && IFS= read -r -d '' file_type; do
+      seen=$((seen + 1))
+      if [[ "$file_type" == *"Mach-O"* || "$file_type" == *"universal binary"* ]]; then
+        macho_files+=("$candidate")
+      fi
+    done < "$tmp_out"
+    rm -f "$tmp_out"
+    if [ "$seen" -eq "$#" ]; then
+      if [ "${#macho_files[@]}" -gt 0 ]; then
+        for candidate in "${macho_files[@]}"; do
+          check_file "$candidate" || overall=1
+        done
+      fi
+      return 0
+    fi
+    echo "::error::Batch file classification returned ${seen} records for $# inputs"
+    overall=1
+  else
+    rm -f "$tmp_out"
+  fi
+
+  local item
+  for item in "$@"; do
+    if ! file_type=$(file -- "$item" 2>/dev/null); then
+      echo "::error file=${item}::Could not classify file type"
+      overall=1
+      continue
+    fi
+    if [[ "$file_type" == *"Mach-O"* || "$file_type" == *"universal binary"* ]]; then
+      check_file "$item" || overall=1
+    fi
+  done
 }
 
 is_allowed_reference() {
@@ -194,6 +228,7 @@ check_file() {
 }
 
 overall=0
+batch=()
 while IFS= read -r -d '' file; do
   case "${file##*/}" in
     libboost*.dylib|libboost*.so*|libboost*.a)
@@ -201,8 +236,10 @@ while IFS= read -r -d '' file; do
       overall=1
       ;;
   esac
-  if is_macho "$file"; then
-    check_file "$file" || overall=1
+  batch+=("$file")
+  if [ "${#batch[@]}" -ge 256 ]; then
+    check_batch "${batch[@]}"
+    batch=()
   fi
 done < <(
   for path in "${paths[@]}"; do
@@ -213,6 +250,9 @@ done < <(
     fi
   done
 )
+if [ "${#batch[@]}" -gt 0 ]; then
+  check_batch "${batch[@]}"
+fi
 
 if [ "$overall" -ne 0 ]; then
   exit "$overall"

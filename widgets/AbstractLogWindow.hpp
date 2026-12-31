@@ -6,7 +6,6 @@
 
 class QString;
 class QSettings;
-class Configuration;
 class QTableView;
 class QFont;
 
@@ -23,7 +22,7 @@ class AbstractLogWindow
 
 public:
   AbstractLogWindow (QString const& settings_key, QSettings * settings
-                     , Configuration const * configuration
+                     , QFont const& decoded_text_font
                      , QWidget * parent = nullptr);
   virtual ~AbstractLogWindow () = 0;
 

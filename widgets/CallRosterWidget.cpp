@@ -39,6 +39,7 @@
 
 #include "CallRosterSpotDialog.hpp"
 #include "PanelControlRow.hpp"
+#include "Radio.hpp"
 #include "SettingsGroup.hpp"
 #include "Theme.hpp"
 #include "qt_helpers.hpp"
@@ -1694,6 +1695,21 @@ void CallRosterWidget::requestCall (CallTarget const& target, Qt::KeyboardModifi
   emit callRequested (target.call, decodeId, modifiers);
 }
 
+void CallRosterWidget::setHiddenStationQuery (std::function<bool (QString const&)> query)
+{
+  hiddenStationQuery_ = std::move (query);
+}
+
+void CallRosterWidget::setHiddenPortableQuery (std::function<bool (QString const&)> query)
+{
+  hiddenPortableQuery_ = std::move (query);
+}
+
+void CallRosterWidget::setKnownPrefixResolver (std::function<bool (QString const&)> resolver)
+{
+  knownPrefixResolver_ = std::move (resolver);
+}
+
 void CallRosterWidget::showHeaderContextMenu (QPoint const& pos)
 {
   syncColumnActions ();
@@ -1716,9 +1732,14 @@ void CallRosterWidget::showTableContextMenu (QPoint const& pos)
           auto const target = callTarget (proxyIdx);
           if (callEnabled_ && !target.call.isEmpty ())
             {
-              connect (menu.addAction (tr ("Call %1").arg (call)), &QAction::triggered, this, [this, target] {
-                  requestCall (target, callModifiers (QApplication::keyboardModifiers ()));
+              connect (menu.addAction (tr ("Select %1 (no Tx)").arg (call)), &QAction::triggered, this, [this, target] {
+                  requestCall (target, Qt::AltModifier);
                 });
+              if (quickCallEnabled_)
+                connect (menu.addAction (tr ("Call %1 and enable Tx").arg (call)), &QAction::triggered, this, [this, target] {
+                    requestCall (target, Qt::NoModifier);
+                  });
+              menu.addSeparator ();
             }
           connect (menu.addAction (tr ("Copy Callsign (%1)").arg (call)), &QAction::triggered, this, [call] {
               if (auto * cb = QGuiApplication::clipboard ()) cb->setText (call);
@@ -1729,6 +1750,36 @@ void CallRosterWidget::showTableContextMenu (QPoint const& pos)
                   if (auto * cb = QGuiApplication::clipboard ()) cb->setText (grid);
                 });
             }
+          menu.addSeparator ();
+          bool const hidden = hiddenStationQuery_ && hiddenStationQuery_ (call);
+          if (hidden)
+            {
+              connect (menu.addAction (tr ("Unhide %1").arg (call)), &QAction::triggered, this, [this, call] {
+                  emit unhideStationRequested (call);
+                });
+            }
+          else
+            {
+              connect (menu.addAction (tr ("Hide %1").arg (call)), &QAction::triggered, this, [this, call] {
+                  emit hideStationRequested (call, false);
+                });
+            }
+          if (call.contains (QLatin1Char ('/')))
+            {
+              auto const base = Radio::suggested_portable_base (call, knownPrefixResolver_);
+              bool const portable_covered = hiddenPortableQuery_
+                ? hiddenPortableQuery_ (base)
+                : (hidden && hiddenStationQuery_ && hiddenStationQuery_ (base));
+              if (!base.isEmpty () && base != call && !portable_covered)
+                {
+                  connect (menu.addAction (tr ("Hide all %1 (incl. portable)").arg (base)), &QAction::triggered,
+                           this, [this, base] {
+                               emit hideStationRequested (base, true);
+                             });
+                }
+            }
+          connect (menu.addAction (tr ("Manage Filters…")), &QAction::triggered, this,
+                   &CallRosterWidget::manageFiltersRequested);
           menu.addSeparator ();
         }
     }

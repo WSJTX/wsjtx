@@ -40,7 +40,7 @@ QString HelpText::keyboardShortcuts()
   <tr><td><b>Ctrl+F   </b></td><td>Edit the free text message box</td></tr>
   <tr><td><b>Alt+G    </b></td><td>Generate standard messages</td></tr>
   <tr><td><b>Alt+H    </b></td><td>Halt Tx</td></tr>
-  <tr><td><b>Ctrl+I   </b></td><td>Add Dx Call to the Ignore List</td></tr>
+  <tr><td><b>Ctrl+I   </b></td><td>Add DX Call to Hidden Stations</td></tr>
   <tr><td><b>Ctrl+L   </b></td><td>Lookup callsign in database, generate standard messages</td></tr>
   <tr><td><b>Alt+M    </b></td><td>Monitor</td></tr>
   <tr><td><b>Alt+N    </b></td><td>Toggle "Enable Tx"</td></tr>
@@ -82,6 +82,7 @@ QString HelpText::specialMouseCommands()
     <td align="right">Decoded text:</td>
     <td><b>Double-click</b> to copy second callsign to Dx Call, locator to Dx Grid, change Rx<br/>
         and Tx frequency to decoded signal's frequency, and generate standard messages.<br/>
+        <b>Right-click</b> a decode row to hide or unhide that station (or all portable versions).<br/>
         Hold down <b>Alt</b> to prevent Tx from being enabled on <b>double-click</b>.<br/>
         If <b>Hold Tx Freq</b> is checked or first callsign in message is your<br/>
         own call, Tx frequency is not changed unless <b>Ctrl</b> is held down.
@@ -166,8 +167,8 @@ QString HelpText::specialMouseCommands()
     </td>
   </tr>
   <tr>
-    <td align="right">Ignore Button:</td>
-    <td><b>Click</b> to add callsign to the Ignore List.<br/>
+    <td align="right">Hide Button:</td>
+    <td><b>Click</b> to add DX Call to Hidden Stations.<br/>
        <b>Right-click</b> to search for Dx Call on qrzcq.com.
     </td>
   </tr>

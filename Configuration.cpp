@@ -255,6 +255,8 @@
 #include "Network/NetworkServerLookup.hpp"
 #include "Network/FoxVerifier.hpp"
 #include "widgets/DecodeRulesDialog.hpp"
+#include "widgets/HiddenStationsDialog.hpp"
+#include "widgets/SimpleDecodeSettingsWidget.hpp"
 #include "widgets/MessageBox.hpp"
 #include "widgets/SettingsDialogLayout.hpp"
 #include "widgets/SuggestedFrequenciesDialog.hpp"
@@ -264,7 +266,7 @@
 #include "Network/Cloudlog.hpp"
 #include "models/DecodeHighlightingModel.hpp"
 #include "DecodeRules.hpp"
-#include "logbook/logbook.h"
+#include "logbook/HistorySettings.hpp"
 #include "widgets/LazyFillComboBox.hpp"
 #include "Network/FileDownload.hpp"
 
@@ -290,6 +292,29 @@ Q_DECLARE_METATYPE (AlertOutputPin)
 
 namespace
 {
+  QVariantMap alert_preferences (bool enabled, AlertOutputPin const& pin, AlertSoundSets const& sounds,
+                                int sound_set, bool sound_set_unavailable)
+  {
+    QVariantMap values {{"alert_Enabled", enabled},
+                        {"AlertSoundOutName", pin.is_default () ? QVariant {} : QVariant {pin.name}},
+                        {"AlertSoundOutId", pin.id.isEmpty () ? QVariant {} : QVariant {pin.id}}};
+    if (!sound_set_unavailable)
+      {
+        values.insert ("Voice", sounds.voice (sound_set));
+        values.insert ("AlertSoundSet", sounds.installed (sound_set) ? QVariant {} : QVariant {sounds.sets.at (sound_set).id});
+      }
+    return values;
+  }
+
+  void set_settings_values (QSettings& settings, QVariantMap const& values)
+  {
+    for (auto it = values.cbegin (); it != values.cend (); ++it)
+      {
+        if (it.value ().isValid ()) settings.setValue (it.key (), it.value ());
+        else settings.remove (it.key ());
+      }
+  }
+
   QFontDialog::FontDialogOptions font_dialog_options (QFontDialog::FontDialogOptions options = {})
   {
 #ifdef Q_OS_MACOS
@@ -526,77 +551,6 @@ namespace
       return QObject::eventFilter (watched, event);
     }
   };
-
-  // Centre of a four- or six-character Maidenhead locator, with
-  // conventional east-positive longitude.  Four-character locators are
-  // treated as their "mm" subsquare, as grid2deg() does.
-  bool grid_centre (QString grid, double& lat, double& lon)
-  {
-    grid = grid.trimmed ();
-    if (grid.size () < 4) return false;
-    grid = grid.left (6);
-    if (grid.size () < 6) grid += "mm";
-    if (grid.size () != 6) return false;
-    grid[0] = grid[0].toUpper ();
-    grid[1] = grid[1].toUpper ();
-    grid[4] = grid[4].toLower ();
-    grid[5] = grid[5].toLower ();
-    if (grid[0] < 'A' || grid[0] > 'R' || grid[1] < 'A' || grid[1] > 'R'
-        || !grid[2].isDigit () || !grid[3].isDigit ()
-        || grid[4] < 'a' || grid[4] > 'x' || grid[5] < 'a' || grid[5] > 'x') return false;
-    auto west = 180. - 20. * (grid[0].unicode () - 'A')
-      - 2. * (grid[2].unicode () - '0')
-      - 5. * ((grid[4].unicode () - 'a') + .5) / 60.;
-    lat = -90. + 10. * (grid[1].unicode () - 'A')
-      + (grid[3].unicode () - '0')
-      + 2.5 * ((grid[5].unicode () - 'a') + .5) / 60.;
-    lon = -west;
-    return true;
-  }
-
-  // True when lat/lon are just the centre of the locator, i.e. they were
-  // derived from My Grid rather than entered as precise coordinates.
-  // Coordinates are displayed and stored to six decimal places, so allow
-  // for that rounding.
-  bool coordinates_are_grid_centre (QString const& grid, double lat, double lon)
-  {
-    double centre_lat, centre_lon;
-    return grid_centre (grid, centre_lat, centre_lon)
-      && std::abs (lat - centre_lat) < 1.e-6 && std::abs (lon - centre_lon) < 1.e-6;
-  }
-
-  // Convert conventional signed decimal degrees to a six-character
-  // Maidenhead locator.  Longitude is east-positive here, matching the UI.
-  bool coordinates_to_grid (double lat, double lon, QString& grid)
-  {
-    if (lat < -90. || lat > 90. || lon < -180. || lon > 180.) return false;
-
-    auto east = lon;
-    auto lat_for_grid = lat;
-    if (east == 180.) east = std::nextafter (180., 0.);
-    if (lat_for_grid == 90.) lat_for_grid = std::nextafter (90., 0.);
-    auto x = east + 180.;
-    auto y = lat_for_grid + 90.;
-    int field_lon = static_cast<int> (std::floor (x / 20.));
-    int field_lat = static_cast<int> (std::floor (y / 10.));
-    x -= field_lon * 20.;
-    y -= field_lat * 10.;
-    int square_lon = static_cast<int> (std::floor (x / 2.));
-    int square_lat = static_cast<int> (std::floor (y));
-    x -= square_lon * 2.;
-    y -= square_lat;
-    int sub_lon = static_cast<int> (std::floor (x * 12.));
-    int sub_lat = static_cast<int> (std::floor (y * 24.));
-
-    grid.clear ();
-    grid += QChar::fromLatin1 (static_cast<char> ('A' + field_lon));
-    grid += QChar::fromLatin1 (static_cast<char> ('A' + field_lat));
-    grid += QChar::fromLatin1 (static_cast<char> ('0' + square_lon));
-    grid += QChar::fromLatin1 (static_cast<char> ('0' + square_lat));
-    grid += QChar::fromLatin1 (static_cast<char> ('a' + sub_lon));
-    grid += QChar::fromLatin1 (static_cast<char> ('a' + sub_lat));
-    return true;
-  }
 
   // these undocumented flag values when stored in (Qt::UserRole - 1)
   // of a ComboBox item model index allow the item to be enabled or
@@ -932,7 +886,6 @@ public:
                  , QNetworkAccessManager * network_manager
                  , QDir const& temp_directory
                  , QSettings * settings
-                 , LogBook * logbook
                  , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate);
   ~impl ();
 
@@ -950,6 +903,8 @@ public:
   void handle_frequency_result (RigFrequency::Result const&);
   void handle_frequency_observation (RigFrequency::Evidence const&);
   void reproject_frequencies ();
+  void resubmit_frequency (RigFrequency::Path, bool present_offset);
+  bool station_offset_outdated (std::optional<FrequencyAdapter::Mapping> const&) const;
   void transceiver_mode (MODE);
   void transceiver_ptt (bool);
   void transceiver_audio (bool);
@@ -962,6 +917,8 @@ public:
   void transceiver_tx_antenna (int);
   bool tx_antenna_hold_ {false};
   bool rig_restore_hold_ {false};
+  Frequency refused_rx_frequency_ {0};
+  bool station_offset_hold_ {false};
   bool mode_policy_ready () const;
   void transceiver_modulator_start (TxEvidence::TxRequest const&);
   void transceiver_enqueue_jtty_pcm (QByteArray const&, TxAudioQueueEpoch, qint64);
@@ -1002,8 +959,13 @@ private:
   void apply_decode_rules (DecodeRules::RuleSettings, DecodeRules::BuiltinRuleSettings const&);
   void refresh_decode_rule_summary ();
   void bind_rule_preview (DecodeRulesEditorWidget&, QString const& key);
-  void set_decode_rule_samples_active (bool);
   void recover_decode_rules ();
+  QStringList country_abbreviated_names (std::optional<bool> include_wae = std::nullopt) const;
+  bool is_known_dxcc_prefix (QString const& token, std::optional<bool> include_wae = std::nullopt) const;
+  int enabled_custom_rule_count (QList<DecodeRules::PolicyRule> const& rules) const;
+  bool open_staged_advanced_rules (QWidget * parent, QList<DecodeRules::PolicyRule>& rules,
+                                   DecodeRules::BuiltinRuleSettings& builtins, bool audio_enabled,
+                                   QFont const& decode_font, QString const& preview_key);
 
   void find_audio_devices ();
   AudioDeviceInfo find_audio_device (AudioDirection, QComboBox *, QString const& device_name);
@@ -1081,6 +1043,8 @@ private:
   void prepare_test_ptt ();
   void finish_test_ptt_preparation ();
   void stop_test_ptt ();
+  void handle_transceiver_key_down_refused ();
+  void handle_transceiver_receive_status (QString const&);
   bool open_rig (bool force = false, TransceiverFactory::ParameterPack const * parameters = nullptr);
   void cancel_recovery (bool close = true);
   void recover (QString const&);
@@ -1111,7 +1075,7 @@ private:
   void set_rig_invariants ();
   bool radio_iq_rig_open () const;
   bool opened_rig_has_radio_iq () const;
-  QString tx_antenna_hold_text () const;
+  QString tx_hold_text () const;
   void update_network_credentials (bool commit_endpoint = false);
   enum class RadioValidationError { none, invalid_ptt_method, invalid_ptt_port, invalid_footswitch_port };
   static bool footswitch_port_clashes (QString const& footswitch_port, QString const& cat_serial_port,
@@ -1195,7 +1159,7 @@ private:
   void update_PWR_and_SWR_control_availability ();
   QString adif_log_path (QString const& custom) const
   {
-    return custom.isEmpty () ? writable_file_path (writeable_data_dir_, "wsjtx_log.adi") : custom;
+    return resolve_adif_log_path (custom, writeable_data_dir_);
   }
   void update_highlighting_rules ();
   Q_SLOT void on_rescan_log_push_button_clicked (bool);
@@ -1241,6 +1205,7 @@ private:
   static bool alert_collides_with_tx (TxOutputInfo const&, AudioDeviceInfo const&);
   QString alert_output_label (AlertOutputPin const&, AudioDeviceInfo const&,
                               QList<AudioDeviceInfo> const&, bool matches_tx) const;
+  void populate_alert_output_combo (QComboBox *, AlertOutputPin const& selected, TxOutputInfo const& tx) const;
   void load_alert_audio_devices ();
   void update_alert_audio_status ();
   AudioDeviceInfo checked_alert_output () const;
@@ -1304,7 +1269,7 @@ private:
   Theme::State cat_test_state_ {Theme::State::Normal};
   Theme::State cloudlog_test_state_ {Theme::State::Normal};
   bool use_default_geometry_ {false};
-  LogBook * logbook_;
+  bool log_rescan_available_ {false};
 
   QDir doc_dir_;
   QDir data_dir_;
@@ -1336,7 +1301,6 @@ private:
 
   Bands bands_;
   IARURegions regions_;
-  IARURegions::Region region_;
   Modes modes_;
   FrequencyList_v2_101 frequencies_;
   FrequencyList_v2_101 next_frequencies_;
@@ -1345,6 +1309,8 @@ private:
   FrequencyAdapter frequency_adapter_;
   RadioModePolicy radio_mode_policy_;
   TestPttState test_ptt_state_ = TestPttState::Idle;
+  bool test_ptt_refusal_pending_ = false;
+  unsigned test_ptt_cancel_sequence_ = 0;
   bool ptt_command_sent_ = false;  // the last command sent had PTT on
   Radio::Frequency tx_plan_vfo_a_ = 0;  // cached Rx frequency when the latest Tx request was accepted
   // Rx path: the mode of a nominal QSY has not yet gone out with an
@@ -1393,22 +1359,19 @@ private:
   std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)> builtin_rule_preview_;
   QList<DecodeRules::PolicyRule> next_decode_rules_;
   std::function<QList<DecodeRules::EditorSample> ()> decode_rule_samples_;
-  bool decode_rule_samples_loaded_ {false};
+  std::function<QStringList (std::optional<bool>)> country_abbreviated_names_provider_;
+  std::function<bool (QString const&, std::optional<bool>)> known_dxcc_prefix_resolver_;
   bool direct_rule_editor_active_ {false};
-  DecodeRulesEditorWidget * decode_rules_editor_ {nullptr};
-  bool highlight_by_mode_;
+  QPointer<QDialog> direct_rule_editor_dialog_;
+  SimpleDecodeSettingsWidget * simple_decode_settings_ {nullptr};
   bool best_sp_new_dxcc_ {true};
   bool best_sp_new_call_on_band_ {true};
-  QString adif_log_file_;
+  HistorySettingsStore history_settings_;
   QString next_adif_log_file_;
-  QStringList supplemental_history_files_;
   QStringList next_supplemental_history_files_;
-  HistoryFolders supplemental_history_folders_;
   HistoryFolders next_supplemental_history_folders_;
   QString worked_before_status_;
   QString worked_before_errors_;
-  bool highlight_only_fields_;
-  bool include_WAE_entities_;
   bool highlight_73_;
   bool bSpecialOp_;
   bool alternate_erase_button_;
@@ -1457,14 +1420,10 @@ private:
   bool frequency_calibration_disabled_; // not persistent
   unsigned transceiver_command_number_;
   bool initializing_models_;
-  QString dynamic_grid_;
 
   // configuration fields that we publish
-  QString my_callsign_;
-  QString my_grid_;
-  double home_latitude_ {0.};
-  double home_longitude_ {0.};
-  bool have_home_coordinates_ {false};
+  StationIdentityStore station_identity_;
+  LoggingPreferences logging_preferences_;
   QString FD_exchange_;
   QString RTTY_exchange_;
   QString Contest_Name_;
@@ -1505,14 +1464,6 @@ private:
   bool psk_reporter_tcpip_;
   bool monitor_off_at_startup_;
   bool monitor_last_used_;
-  bool log_as_RTTY_;
-  bool report_in_comments_;
-  bool specOp_in_comments_;
-  bool prompt_to_log_;
-  bool autoLog_;
-  bool contestingOnly_;
-  bool ZZ00_;
-  bool log4digitGrids_;
   bool decodes_from_top_;
   bool insert_blank_;
   bool detailed_blank_;
@@ -1553,8 +1504,6 @@ private:
   int  SelectedActivity_;
   bool x2ToneSpacing_;
   bool x4ToneSpacing_;
-  bool use_dynamic_grid_;
-  QString opCall_;
   QString udp_server_name_;
   bool udp_server_name_edited_;
   int dns_lookup_id_;
@@ -1617,9 +1566,9 @@ private:
 
 // delegate to implementation class
 Configuration::Configuration (QNetworkAccessManager * network_manager, QDir const& temp_directory,
-                              QSettings * settings, LogBook * logbook, QWidget * parent,
+                              QSettings * settings, QWidget * parent,
                               SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate)
-  : m_ {this, network_manager, temp_directory, settings, logbook, parent, enumerate_ports, hamlib, input_sample_rate}
+  : m_ {this, network_manager, temp_directory, settings, parent, enumerate_ports, hamlib, input_sample_rate}
 {
 }
 
@@ -1630,6 +1579,9 @@ QDir Configuration::doc_dir () const {return m_->doc_dir_;}
 QDir Configuration::data_dir () const {return m_->data_dir_;}
 QDir Configuration::writeable_data_dir () const {return m_->writeable_data_dir_;}
 QDir Configuration::temp_dir () const {return m_->temp_dir_;}
+DataDirectories Configuration::data_directories () const {return {m_->writeable_data_dir_, m_->data_dir_};}
+StationIdentityStore const& Configuration::station_identity () const {return m_->station_identity_;}
+LoggingPreferences const& Configuration::logging_preferences () const {return m_->logging_preferences_;}
 
 void Configuration::set_ui_language_preference (QString const& language)
 {
@@ -1755,7 +1707,7 @@ bool Configuration::restart_audio_input () const {return m_->restart_sound_input
 bool Configuration::restart_audio_output () const {return m_->restart_sound_output_device_;}
 bool Configuration::restart_tci () const {return m_->restart_tci_device_;}
 auto Configuration::type_2_msg_gen () const -> Type2MsgGen {return m_->type_2_msg_gen_;}
-QString Configuration::my_callsign () const {return m_->my_callsign_;}
+QString Configuration::my_callsign () const {return m_->station_identity_.my_callsign ();}
 QFont Configuration::text_font () const {return m_->font_;}
 QFont Configuration::decoded_text_font () const {return m_->decoded_text_font_;}
 qint32 Configuration::id_interval () const {return m_->id_interval_;}
@@ -1787,20 +1739,20 @@ QString Configuration::eqsl_passwd () const {return m_->eqsl_passwd_;}
 QString Configuration::eqsl_nickname () const {return m_->eqsl_nickname_;}
 bool Configuration::monitor_off_at_startup () const {return m_->monitor_off_at_startup_;}
 bool Configuration::monitor_last_used () const {return m_->rig_is_dummy_ || m_->monitor_last_used_;}
-bool Configuration::log_as_RTTY () const {return m_->log_as_RTTY_;}
-bool Configuration::report_in_comments () const {return m_->report_in_comments_;}
-bool Configuration::specOp_in_comments () const {return m_->specOp_in_comments_;}
+bool Configuration::log_as_RTTY () const {return m_->logging_preferences_.log_as_rtty;}
+bool Configuration::report_in_comments () const {return m_->logging_preferences_.report_in_comments;}
+bool Configuration::specOp_in_comments () const {return m_->logging_preferences_.spec_op_in_comments;}
 bool Configuration::cloudlog_enabled () const {return m_->bCloudLog_;}
 QString Configuration::cloudlog_api_url () const {return m_->cloudLogApiUrl_;}
 QString Configuration::cloudlog_api_key () const {return m_->cloudLogApiKey_;}
 qint32 Configuration::cloudlog_api_station_id () const {return m_->cloudLogStationID_;}
 bool Configuration::cloudlog_radio_enabled () const {return m_->cloudLogRadioEnabled_;}
 QString Configuration::cloudlog_radio_name () const {return m_->cloudLogRadioName_;}
-bool Configuration::prompt_to_log () const {return m_->prompt_to_log_;}
-bool Configuration::autoLog() const {return m_->autoLog_;}
-bool Configuration::contestingOnly() const {return m_->contestingOnly_;}
-bool Configuration::ZZ00() const {return m_->ZZ00_;}
-bool Configuration::log4digitGrids() const {return m_->log4digitGrids_;}
+bool Configuration::prompt_to_log () const {return m_->logging_preferences_.prompt_to_log;}
+bool Configuration::autoLog() const {return m_->logging_preferences_.auto_log;}
+bool Configuration::contestingOnly() const {return m_->logging_preferences_.contesting_only;}
+bool Configuration::ZZ00() const {return m_->logging_preferences_.zz00;}
+bool Configuration::log4digitGrids() const {return m_->logging_preferences_.log_4_digit_grids;}
 bool Configuration::decodes_from_top () const {return m_->decodes_from_top_;}
 bool Configuration::insert_blank () const {return m_->insert_blank_;}
 bool Configuration::detailed_blank () const {return m_->detailed_blank_;}
@@ -1893,8 +1845,8 @@ void Configuration::send_receive_mode ()
   LOG_DEBUG (QString {"receive mode %1 sent"}.arg (enum_to_qstring (m)));
   m_->send_transceiver (m_->configured_mode ());
 }
-QString Configuration::opCall() const {return m_->opCall_;}
-void Configuration::opCall (QString const& call) {m_->opCall_ = call;}
+QString Configuration::opCall() const {return m_->station_identity_.op_call ();}
+void Configuration::opCall (QString const& call) {m_->station_identity_.set_op_call (call);}
 QString Configuration::udp_server_name () const {return m_->udp_server_name_;}
 auto Configuration::udp_server_port () const -> port_type {return m_->udp_server_port_;}
 QStringList Configuration::udp_interface_names () const {return m_->udp_interface_names_;}
@@ -1911,7 +1863,7 @@ Bands * Configuration::bands () {return &m_->bands_;}
 Bands const * Configuration::bands () const {return &m_->bands_;}
 StationList * Configuration::stations () {return &m_->stations_;}
 StationList const * Configuration::stations () const {return &m_->stations_;}
-IARURegions::Region Configuration::region () const {return m_->region_;}
+IARURegions::Region Configuration::region () const {return m_->station_identity_.region ();}
 FrequencyList_v2_101 * Configuration::frequencies () {return &m_->frequencies_;}
 FrequencyList_v2_101 const * Configuration::frequencies () const {return &m_->frequencies_;}
 QStringListModel * Configuration::macros () {return &m_->macros_;}
@@ -1929,66 +1881,447 @@ HighlightingRules::HighlightingRuleItems const& Configuration::highlighting_rule
 DecodeRules::PolicySet const * Configuration::decode_rule_policy () const {return m_->decode_rule_profile_.custom.policy.get ();}
 bool Configuration::decode_rule_filters_enabled () const {return m_->decode_rule_profile_.custom.filters_enabled;}
 DecodeRules::BuiltinRuleSettings const& Configuration::builtin_decode_rules () const {return m_->decode_rule_profile_.builtins;}
+int Configuration::imported_paused_ignore_entries () const {return m_->decode_rule_profile_.imported_paused_ignore_entries;}
 bool Configuration::unified_decode_rules_available () const {return m_->decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid;}
+bool Configuration::decode_rule_editor_active () const {return m_->direct_rule_editor_active_ || m_->isVisible ();}
+void Configuration::raise_active_decode_rule_editor ()
+{
+  if (m_->direct_rule_editor_dialog_)
+    {
+      m_->direct_rule_editor_dialog_->raise ();
+      m_->direct_rule_editor_dialog_->activateWindow ();
+    }
+  else if (m_->isVisible ())
+    {
+      m_->raise ();
+      m_->activateWindow ();
+    }
+}
 void Configuration::select_decode_rules_page ()
 {
   m_->ui_->configuration_tabs->setCurrentWidget (m_->ui_->decode_rules_tab);
 }
 bool Configuration::edit_decode_rules (QWidget * parent)
 {
-  if (!unified_decode_rules_available () || m_->isVisible () || m_->direct_rule_editor_active_) return false;
+  if (decode_rule_editor_active ())
+    {
+      raise_active_decode_rule_editor ();
+      return false;
+    }
+  if (!unified_decode_rules_available ()) return false;
+  QScopedValueRollback<bool> editing {m_->direct_rule_editor_active_, true};
+  auto const& profile = m_->decode_rule_profile_;
+  auto draft_rules = profile.custom.rules;
+  auto draft_builtins = profile.builtins;
+  bool draft_alert_enabled = m_->alert_Enabled_;
+  auto draft_sounds = m_->sounds_;
+  bool draft_sounds_modified = false;
+  int draft_sound_set = m_->sound_set_;
+  bool draft_sound_set_unavailable = m_->sound_set_unavailable_;
+  auto draft_alert_pin = m_->alert_output_pin_;
+
+  QDialog dialog {parent};
+  QScopedValueRollback<QPointer<QDialog>> active_dialog {m_->direct_rule_editor_dialog_, &dialog};
+  dialog.setWindowTitle (tr ("Filters, Colors & Alerts"));
+  dialog.setObjectName (QStringLiteral ("simple_decode_settings_dialog"));
+  dialog.setWindowModality (Qt::WindowModal);
+  dialog.resize (820, 740);
+  auto * layout = new QVBoxLayout {&dialog};
+  layout->setSpacing (6);
+
+  // Shared Audio Alerts header bar (same controls and safety checks as Settings).
+  auto * audio_row1 = new QHBoxLayout;
+  auto * alerts_btn = new QPushButton {tr ("Enable Audio Alerts"), &dialog};
+  alerts_btn->setObjectName (QStringLiteral ("pbAlerts"));
+  alerts_btn->setCheckable (true);
+  alerts_btn->setAutoDefault (false);
+  alerts_btn->setChecked (draft_alert_enabled);
+  auto * sound_label = new QLabel {tr ("Sound &set"), &dialog};
+  auto * sound_combo = new QComboBox {&dialog};
+  sound_combo->setObjectName (QStringLiteral ("voices_combo_box"));
+  sound_label->setBuddy (sound_combo);
+  auto * edit_sounds_btn = new QPushButton {tr ("Edit sounds…"), &dialog};
+  edit_sounds_btn->setObjectName (QStringLiteral ("manage_alert_sounds"));
+  edit_sounds_btn->setAutoDefault (false);
+  audio_row1->addWidget (alerts_btn);
+  audio_row1->addWidget (sound_label);
+  audio_row1->addWidget (sound_combo, 1);
+  audio_row1->addWidget (edit_sounds_btn);
+  audio_row1->addStretch (1);
+  layout->addLayout (audio_row1);
+
+  auto * audio_row2 = new QHBoxLayout;
+  auto * out_label = new QLabel {tr ("Alert &output:"), &dialog};
+  auto * out_combo = new LazyFillComboBox {&dialog};
+  out_combo->setObjectName (QStringLiteral ("alert_sound_output_combo_box"));
+  out_label->setBuddy (out_combo);
+  auto * test_btn = new QPushButton {tr ("Test"), &dialog};
+  test_btn->setObjectName (QStringLiteral ("pb_test_alerts"));
+  test_btn->setAutoDefault (false);
+  audio_row2->addWidget (out_label);
+  audio_row2->addWidget (out_combo, 1);
+  audio_row2->addWidget (test_btn);
+  layout->addLayout (audio_row2);
+
+  auto * audio_notice = new QLabel {&dialog};
+  audio_notice->setObjectName (QStringLiteral ("decode_rule_audio_notice"));
+  audio_notice->setWordWrap (true);
+  audio_notice->setMargin (4);
+  Theme::setState (audio_notice, Theme::State::Warning);
+  audio_notice->hide ();
+  layout->addWidget (audio_notice);
+
+  auto populate_sound_sets = [&] (int index) {
+    QSignalBlocker const block {sound_combo};
+    sound_combo->clear ();
+    for (int i = 0; i < draft_sounds.sets.size (); ++i)
+      sound_combo->addItem (draft_sounds.sets.at (i).name, draft_sounds.file (i, "Testing123.wav"));
+    if (draft_sound_set_unavailable && index >= 0 && index < sound_combo->count ())
+      {
+        sound_combo->addItem (tr ("Unavailable (using %1)").arg (sound_combo->itemText (index)),
+                              sound_combo->itemData (index));
+        index = sound_combo->count () - 1;
+      }
+    if (index >= 0 && index < sound_combo->count ()) sound_combo->setCurrentIndex (index);
+  };
+  populate_sound_sets (draft_sound_set);
+
+  auto populate_alert_outputs = [&] {
+    m_->populate_alert_output_combo (out_combo, draft_alert_pin, m_->committed_tx_output_);
+  };
+  populate_alert_outputs ();
+
+  auto refresh_audio_notice = [&] {
+    auto const pin = out_combo->currentData ().value<AlertOutputPin> ();
+    auto const devices = available_audio_devices (AudioDirection::Output);
+    auto const dev = pin.is_default () ? default_audio_output_device () : resolve_alert_pin (pin, devices);
+    bool const collides = Configuration::impl::alert_collides_with_tx (m_->committed_tx_output_, dev);
+    bool const missing = dev.isNull ();
+    bool const enabled = alerts_btn->isChecked ();
+    audio_notice->setVisible (enabled && (collides || missing));
+    test_btn->setEnabled (!missing);
+    if (enabled && collides)
+      audio_notice->setText (tr ("Audio alerts paused. The selected output matches Radio TX. Choose another alert output."));
+    else if (enabled && missing)
+      audio_notice->setText (tr ("Audio alerts paused. Choose an available output."));
+  };
+  refresh_audio_notice ();
+
+  connect (out_combo, &LazyFillComboBox::about_to_show_popup, &dialog, [&] {
+    QGuiApplication::setOverrideCursor (QCursor {Qt::WaitCursor});
+    populate_alert_outputs ();
+    refresh_audio_notice ();
+    QGuiApplication::restoreOverrideCursor ();
+  });
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  connect (new QMediaDevices {&dialog}, &QMediaDevices::audioOutputsChanged, &dialog, [&] {
+    populate_alert_outputs ();
+    refresh_audio_notice ();
+  });
+#endif
+
+  auto * simple = new SimpleDecodeSettingsWidget {
+    draft_builtins, m_->enabled_custom_rule_count (draft_rules), draft_alert_enabled,
+    m_->decoded_text_font_, [this] { return m_->country_abbreviated_names (); },
+    profile.imported_paused_ignore_entries > 0, false, &dialog,
+    [this] (QString const& token) { return m_->is_known_dxcc_prefix (token); }};
+  layout->addWidget (simple, 1);
+
+  auto * buttons = new QDialogButtonBox {QDialogButtonBox::Apply | QDialogButtonBox::Cancel, &dialog};
+  if (auto * apply = buttons->button (QDialogButtonBox::Apply))
+    {
+      apply->setDefault (true);
+      connect (apply, &QPushButton::clicked, &dialog, &QDialog::accept);
+    }
+  connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  layout->addWidget (buttons);
+
+  connect (alerts_btn, &QPushButton::toggled, &dialog, [&] (bool checked) {
+    simple->set_audio_enabled (checked);
+    refresh_audio_notice ();
+  });
+  connect (out_combo, QOverload<int>::of (&QComboBox::currentIndexChanged), &dialog, [&] (int) {
+    draft_alert_pin = out_combo->currentData ().value<AlertOutputPin> ();
+    refresh_audio_notice ();
+  });
+  connect (edit_sounds_btn, &QPushButton::clicked, &dialog, [&] {
+    if (!draft_sounds.error.isEmpty ())
+      {
+        MessageBox::warning_message (&dialog, tr ("Cannot manage alert sounds"), draft_sounds.error);
+        return;
+      }
+    AlertSoundsDialog sound_dlg {draft_sounds, sound_combo->currentIndex (), &dialog, true};
+    connect (&sound_dlg, &AlertSoundsDialog::preview, &dialog, [&] (QString const& file) {
+      for (auto * sound : sound_dlg.findChildren<QSoundEffect *> (QString {}, Qt::FindDirectChildrenOnly))
+        sound->stop ();
+      m_->test_alert_sound (file, &sound_dlg, out_combo->currentData ().value<AlertOutputPin> (),
+                            m_->committed_tx_output_);
+    });
+    if (sound_dlg.exec () == QDialog::Accepted)
+      {
+        draft_sounds = sound_dlg.library ();
+        draft_sounds_modified = true;
+        draft_sound_set_unavailable = false;
+        populate_sound_sets (sound_dlg.selection ());
+      }
+  });
+  connect (test_btn, &QPushButton::clicked, &dialog, [&] {
+    for (auto * sound : dialog.findChildren<QSoundEffect *> (QString {}, Qt::FindDirectChildrenOnly))
+      sound->stop ();
+    m_->test_alert_sound (sound_combo->currentData ().toString (), &dialog,
+                          out_combo->currentData ().value<AlertOutputPin> (),
+                          m_->committed_tx_output_);
+  });
+  connect (simple, &SimpleDecodeSettingsWidget::openAdvancedRulesRequested, &dialog, [&] {
+    auto staged_builtins = simple->builtins ();
+    if (m_->open_staged_advanced_rules (&dialog, draft_rules, staged_builtins, alerts_btn->isChecked (),
+                                        m_->decoded_text_font_, QStringLiteral ("Configuration/window/filterPreview")))
+      {
+        simple->reset (staged_builtins, m_->enabled_custom_rule_count (draft_rules), alerts_btn->isChecked (),
+                       m_->decoded_text_font_, profile.imported_paused_ignore_entries > 0);
+      }
+  });
+
+  while (dialog.exec () == QDialog::Accepted)
+    {
+      auto const new_builtins = simple->builtins ();
+      bool const rules_changed = (profile.custom.rules != draft_rules || profile.builtins != new_builtins);
+      auto const new_alert_enabled = alerts_btn->isChecked ();
+      auto const new_pin = out_combo->currentData ().value<AlertOutputPin> ();
+      int const selected_sound = sound_combo->currentIndex ();
+      bool const sound_selected = selected_sound >= 0 && selected_sound < draft_sounds.sets.size ();
+      bool const sound_changed = sound_selected && (selected_sound != m_->sound_set_ || m_->sound_set_unavailable_
+        || draft_sounds.sets.at (selected_sound).id != m_->sounds_.sets.at (m_->sound_set_).id);
+      bool const pin_changed = new_pin.name != m_->alert_output_pin_.name || new_pin.id != m_->alert_output_pin_.id;
+      bool const audio_changed = (new_alert_enabled != m_->alert_Enabled_) || pin_changed || sound_changed;
+      if (!rules_changed && !audio_changed && !draft_sounds_modified) return false;
+
+      auto const& source = *m_->settings_;
+      QSettings writer {source.fileName (), source.format ()};
+      DecodeRules::copy_settings_codec (source, writer);
+      writer.beginGroup (source.group ());
+      writer.sync ();
+      auto const profile_error = tr ("The settings could not be written to this profile.");
+      if (source.status () == QSettings::FormatError || writer.status () != QSettings::NoError)
+        {
+          MessageBox::warning_message (&dialog, tr ("Could not apply settings"), profile_error);
+          continue;
+        }
+
+      auto compiled = rules_changed ? DecodeRules::compile_rule_settings (draft_rules) : DecodeRules::RuleSettings {};
+      QVariantMap updates;
+      if (rules_changed)
+        {
+          updates = DecodeRules::decode_rule_profile_update (writer, draft_rules, new_builtins);
+          if (updates.isEmpty ())
+            {
+              MessageBox::warning_message (&dialog, tr ("Could not save decode rules"), compiled.errors.value (0, profile_error));
+              continue;
+            }
+        }
+      int const new_sound = sound_selected ? selected_sound : m_->sound_set_;
+      bool const sound_unavailable = !sound_selected && m_->sound_set_unavailable_;
+      if (audio_changed)
+        {
+          auto const audio = alert_preferences (new_alert_enabled, new_pin, draft_sounds, new_sound, sound_unavailable);
+          for (auto it = audio.cbegin (); it != audio.cend (); ++it)
+            updates.insert (QStringLiteral ("Configuration/") + it.key (), it.value ());
+        }
+
+      QVariantMap previous;
+      for (auto it = updates.cbegin (); it != updates.cend (); ++it)
+        previous.insert (it.key (), writer.value (it.key ()));
+      set_settings_values (writer, updates);
+      writer.sync ();
+      if (writer.status () != QSettings::NoError)
+        {
+          set_settings_values (writer, previous);
+          MessageBox::warning_message (&dialog, tr ("Could not apply settings"), profile_error);
+          continue;
+        }
+
+      if (draft_sounds_modified)
+        {
+          auto error = draft_sounds.save (m_->sounds_);
+          if (!error.isEmpty ())
+            {
+              // The sound library and the profile have separate atomic writers.
+              set_settings_values (writer, previous);
+              writer.sync ();
+              if (writer.status () != QSettings::NoError)
+                error += QStringLiteral ("\n\n") + tr ("The previous profile settings could not be restored on disk.");
+              MessageBox::warning_message (&dialog, tr ("Could not save alert sounds"), error);
+              continue;
+            }
+          m_->sounds_ = draft_sounds;
+          m_->next_sounds_ = draft_sounds;
+        }
+      if (audio_changed)
+        {
+          m_->sound_set_ = new_sound;
+          m_->sound_set_unavailable_ = sound_unavailable;
+          m_->alert_Enabled_ = new_alert_enabled;
+          m_->alert_output_pin_ = new_pin;
+        }
+      if (rules_changed) m_->apply_decode_rules (std::move (compiled), new_builtins);
+      if (audio_changed) m_->checked_alert_output ();
+      return true;
+    }
+  return false;
+}
+
+bool Configuration::edit_advanced_decode_rules (QWidget * parent)
+{
+  if (decode_rule_editor_active ())
+    {
+      raise_active_decode_rule_editor ();
+      return false;
+    }
+  if (!unified_decode_rules_available ()) return false;
   QScopedValueRollback<bool> editing {m_->direct_rule_editor_active_, true};
   auto const& profile = m_->decode_rule_profile_;
   DecodeRulesDialog dialog {profile.custom.rules, m_->decode_rule_samples_ ? m_->decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
                             parent, profile.builtins, m_->builtin_rule_preview_, m_->alert_Enabled_, m_->decoded_text_font_};
+  QScopedValueRollback<QPointer<QDialog>> active_dialog {m_->direct_rule_editor_dialog_, &dialog};
   dialog.setWindowModality (Qt::WindowModal);
   m_->bind_rule_preview (dialog.editor (), QStringLiteral ("Configuration/window/filterPreview"));
   dialog.prepare_direct_apply ();
   while (dialog.exec () == QDialog::Accepted)
     {
       if (profile.custom.rules == dialog.rules () && profile.builtins == dialog.builtins ()) return false;
-      auto rules = DecodeRules::compile_rule_settings (dialog.rules ());
-      if (!m_->save_decode_rules (rules, dialog.builtins (), parent)) continue;
-      m_->apply_decode_rules (std::move (rules), dialog.builtins ());
+      auto compiled = DecodeRules::compile_rule_settings (dialog.rules ());
+      if (!m_->save_decode_rules (compiled, dialog.builtins (), &dialog)) continue;
+      m_->apply_decode_rules (std::move (compiled), dialog.builtins ());
       return true;
     }
   return false;
 }
+bool Configuration::edit_hidden_stations (QWidget * parent)
+{
+  if (decode_rule_editor_active ())
+    {
+      raise_active_decode_rule_editor ();
+      return false;
+    }
+  if (!unified_decode_rules_available ()) return false;
+  QScopedValueRollback<bool> active {m_->direct_rule_editor_active_, true};
+  auto const& current = m_->decode_rule_profile_;
+  HiddenStationsDialog dialog {current.builtins.hidden_stations,
+                               current.imported_paused_ignore_entries > 0,
+                               true, parent,
+                               [this] (QString const& token) { return m_->is_known_dxcc_prefix (token); }};
+  QScopedValueRollback<QPointer<QDialog>> active_dialog {m_->direct_rule_editor_dialog_, &dialog};
+  while (dialog.exec () == QDialog::Accepted)
+    {
+      auto builtins = current.builtins;
+      builtins.hidden_stations = dialog.entries ();
+      if (builtins.hidden_stations == current.builtins.hidden_stations) return false;
+      if (!DecodeRules::save_decode_rule_profile (*m_->settings_, current.custom.rules, builtins))
+        {
+          MessageBox::warning_message (&dialog, tr ("Could not save Hidden Stations"),
+                                       tr ("The hidden station list could not be written to this profile."));
+          continue;
+        }
+      m_->decode_rule_profile_.builtins = std::move (builtins);
+      Q_EMIT decode_rules_changed ();
+      return true;
+    }
+  return false;
+}
+
 bool Configuration::set_decode_rule_menu_switch (QString const& key, bool enabled)
 {
+  return set_decode_rule_menu_switches ({{key, enabled}});
+}
+
+bool Configuration::set_decode_rule_menu_switches (QVector<QPair<QString, bool>> const& updates)
+{
   if (m_->direct_rule_editor_active_ || m_->isVisible ()) return false;
+  if (updates.isEmpty ()) return true;
   auto& current = m_->decode_rule_profile_;
   auto builtins = current.builtins;
-  if (builtins.options.value (key).userType () != QMetaType::Bool) return false;
-  if (builtins.enabled (key) == enabled) return true;
+  bool any_change {false};
+  for (auto const& [key, enabled] : updates)
+    {
+      if (builtins.options.value (key).userType () != QMetaType::Bool) return false;
+      if (builtins.enabled (key) != enabled)
+        {
+          builtins.options.insert (key, enabled);
+          any_change = true;
+        }
+    }
+  if (!any_change) return true;
   if (!unified_decode_rules_available ())
     {
       auto const& source = *m_->settings_;
       if (source.status () == QSettings::FormatError) return false;
       QSettings writer {source.fileName (), source.format ()};
+      DecodeRules::copy_settings_codec (source, writer);
       writer.beginGroup (source.group ());
       writer.sync ();
       if (writer.status () != QSettings::NoError) return false;
-      auto const legacy_key = QStringLiteral ("Common/") + key;
-      auto const previous = writer.value (legacy_key);
-      writer.setValue (legacy_key, enabled);
+
+      QVariantMap writes;
+      for (auto const& [key, enabled] : updates)
+        {
+          auto const legacy_key = DecodeRules::legacy_switch_settings_key (key);
+          if (legacy_key.isEmpty ()) return false;
+          writes.insert (legacy_key, enabled);
+        }
+      // Preserve menu edits across MigrationPending retries when a pre-v3 unified profile already exists.
+      auto const unified_key = QStringLiteral ("Configuration/UnifiedDecodeRules");
+      if (current.status == DecodeRules::RuleSettingsStatus::MigrationPending
+          && writer.contains (unified_key))
+        {
+          auto doc = writer.value (unified_key).toMap ();
+          auto options = doc.value (QStringLiteral ("options")).toMap ();
+          if (!doc.isEmpty () && !options.isEmpty ())
+            {
+              for (auto const& [key, enabled] : updates)
+                options.insert (key, enabled);
+              doc.insert (QStringLiteral ("options"), options);
+              writes.insert (unified_key, doc);
+            }
+        }
+      QVariantMap previous;
+      for (auto it = writes.cbegin (); it != writes.cend (); ++it)
+        previous.insert (it.key (), writer.value (it.key ()));
+      set_settings_values (writer, writes);
       writer.sync ();
       if (writer.status () != QSettings::NoError)
         {
-          if (previous.isValid ()) writer.setValue (legacy_key, previous);
-          else writer.remove (legacy_key);
+          set_settings_values (writer, previous);
           return false;
         }
-      if (key == QLatin1String ("HighlightWhitelistEntries"))
-        current.builtins.options.insert (QStringLiteral ("WantedWhitelist"),
-          enabled && writer.value (QStringLiteral ("Configuration/alert_Wanted"), false).toBool ());
+      for (auto const& [key, enabled] : updates)
+        if (key == QLatin1String ("HighlightWhitelistEntries"))
+          builtins.options.insert (QStringLiteral ("WantedWhitelist"),
+            enabled && writer.value (QStringLiteral ("Configuration/alert_Wanted"), false).toBool ());
     }
   else
     {
-      builtins.options.insert (key, enabled);
       if (!DecodeRules::save_decode_rule_profile (*m_->settings_, current.custom.rules, builtins)) return false;
     }
-  current.builtins.options.insert (key, enabled);
+  current.builtins = std::move (builtins);
+  Q_EMIT decode_rules_changed ();
+  return true;
+}
+
+bool Configuration::set_worked_filter_mode (QString const& hide_key, QString const& skip_key, bool hide, bool skip)
+{
+  return set_decode_rule_menu_switches ({{hide_key, hide}, {skip_key, skip}});
+}
+
+bool Configuration::mutate_hidden_stations (std::function<void (QList<DecodeRules::HiddenStationEntry>&)> mutator)
+{
+  if (!mutator || m_->direct_rule_editor_active_ || m_->isVisible () || !unified_decode_rules_available ())
+    return false;
+  auto& current = m_->decode_rule_profile_;
+  auto builtins = current.builtins;
+  mutator (builtins.hidden_stations);
+  if (builtins.hidden_stations == current.builtins.hidden_stations) return true;
+  if (!DecodeRules::save_decode_rule_profile (*m_->settings_, current.custom.rules, builtins)) return false;
+  current.builtins = std::move (builtins);
   Q_EMIT decode_rules_changed ();
   return true;
 }
@@ -1997,19 +2330,27 @@ void Configuration::set_builtin_decode_rule_preview (
   std::function<DecodeRules::BuiltinRulePreview (DecodeRules::BuiltinRuleSettings const&, DecodeRules::EditorSample const&)> preview)
 {
   m_->builtin_rule_preview_ = std::move (preview);
-  if (m_->decode_rules_editor_) m_->decode_rules_editor_->set_builtin_preview (m_->builtin_rule_preview_);
 }
 void Configuration::set_decode_rule_samples (std::function<QList<DecodeRules::EditorSample> ()> samples)
 {
   m_->decode_rule_samples_ = std::move (samples);
-  if (m_->decode_rules_editor_) m_->set_decode_rule_samples_active (m_->decode_rules_editor_->isVisible ());
 }
-bool Configuration::highlight_by_mode () const {return m_->highlight_by_mode_;}
+void Configuration::set_country_abbreviated_names_provider (std::function<QStringList (std::optional<bool>)> provider)
+{
+  m_->country_abbreviated_names_provider_ = std::move (provider);
+}
+void Configuration::set_known_dxcc_prefix_resolver (std::function<bool (QString const&, std::optional<bool>)> resolver)
+{
+  m_->known_dxcc_prefix_resolver_ = std::move (resolver);
+}
+HistorySettingsStore const& Configuration::history_settings () const {return m_->history_settings_;}
+void Configuration::set_log_rescan_available (bool available) {m_->log_rescan_available_ = available;}
+bool Configuration::highlight_by_mode () const {return m_->history_settings_.highlight_by_mode ();}
 bool Configuration::best_sp_new_dxcc () const {return m_->best_sp_new_dxcc_;}
 bool Configuration::best_sp_new_call_on_band () const {return m_->best_sp_new_call_on_band_;}
-QString Configuration::adif_log_file_path () const {return m_->adif_log_path (m_->adif_log_file_);}
-QStringList const& Configuration::supplemental_history_files () const {return m_->supplemental_history_files_;}
-HistoryFolders const& Configuration::supplemental_history_folders () const {return m_->supplemental_history_folders_;}
+QString Configuration::adif_log_file_path () const {return m_->history_settings_.adif_log_file_path ();}
+QStringList const& Configuration::supplemental_history_files () const {return m_->history_settings_.supplemental_history_files ();}
+HistoryFolders const& Configuration::supplemental_history_folders () const {return m_->history_settings_.supplemental_history_folders ();}
 void Configuration::set_worked_before_status (QString const& status, QString const& errors)
 {
   m_->worked_before_status_ = status;
@@ -2019,8 +2360,8 @@ void Configuration::set_worked_before_status (QString const& status, QString con
   m_->ui_->worked_before_status_line_edit->setToolTip (tr ("Open History sources for the full scan report and diagnostic details."));
   Q_EMIT worked_before_status_changed ();
 }
-bool Configuration::highlight_only_fields () const {return m_->highlight_only_fields_;}
-bool Configuration::include_WAE_entities () const {return m_->include_WAE_entities_;}
+bool Configuration::highlight_only_fields () const {return m_->history_settings_.highlight_only_fields ();}
+bool Configuration::include_WAE_entities () const {return m_->history_settings_.include_WAE_entities ();}
 bool Configuration::highlight_73 () const {return m_->highlight_73_;}
 bool Configuration::highlight_orange () const {return builtin_decode_rules ().enabled (QStringLiteral ("HighlightOrange"));}
 bool Configuration::highlight_blue () const {return builtin_decode_rules ().enabled (QStringLiteral ("HighlightBlue"));}
@@ -2234,7 +2575,7 @@ bool Configuration::impl::mode_policy_ready () const
 
 bool Configuration::radio_mode_ready () const
 {
-  return !m_->tx_antenna_hold_ && !rig_restore_hold () && m_->mode_policy_ready ();
+  return !tx_start_held () && !rig_restore_hold () && m_->mode_policy_ready ();
 }
 
 void Configuration::set_rig_restore_hold (bool hold)
@@ -2261,6 +2602,41 @@ void Configuration::set_tx_antenna_hold (bool hold)
 bool Configuration::tx_antenna_hold () const
 {
   return m_->tx_antenna_hold_;
+}
+
+auto Configuration::refused_rx_frequency () const -> Frequency
+{
+  return m_->refused_rx_frequency_;
+}
+
+void Configuration::hold_tx_for_station_offset ()
+{
+  m_->station_offset_hold_ = true;
+}
+
+bool Configuration::station_offset_hold () const
+{
+  return m_->station_offset_hold_;
+}
+
+bool Configuration::dial_resend_needed () const
+{
+  if (!station_offset_hold () && !refused_rx_frequency ()) return false;
+  auto const rx = m_->frequency_adapter_.snapshot (RigFrequency::Path::Rx);
+  return (!rx.pending && !rx.queued) || replaces_retry ()
+    || m_->station_offset_outdated (m_->frequency_adapter_.latest (RigFrequency::Path::Tx));
+}
+
+bool Configuration::replaces_retry () const
+{
+  auto const rx = m_->frequency_adapter_.snapshot (RigFrequency::Path::Rx);
+  return m_->station_offset_outdated (rx.queued ? rx.queued : rx.pending);
+}
+
+void Configuration::resend_tx_frequency ()
+{
+  m_->resubmit_frequency (RigFrequency::Path::Tx, true);
+  m_->dispatch_frequencies ();
 }
 
 bool Configuration::radio_mode_yielded () const
@@ -2521,29 +2897,22 @@ bool Configuration::valid_n1mm_info () const
 
 QString Configuration::my_grid() const
 {
-  auto the_grid = m_->my_grid_;
-  if (m_->use_dynamic_grid_ && m_->dynamic_grid_.size () >= 4) {
-    the_grid = m_->dynamic_grid_;
-  }
-  return the_grid;
+  return m_->station_identity_.effective_grid ();
 }
 
 bool Configuration::has_precise_home_coordinates () const
 {
-  // Coordinates that are just the centre of My Grid add no precision, so
-  // leave the astronomical calculation on its original grid-based path.
-  return m_->have_home_coordinates_ && !(m_->use_dynamic_grid_ && m_->dynamic_grid_.size () >= 4)
-    && !coordinates_are_grid_centre (m_->my_grid_, m_->home_latitude_, m_->home_longitude_);
+  return m_->station_identity_.has_precise_home_coordinates ();
 }
 
 double Configuration::home_latitude () const
 {
-  return m_->home_latitude_;
+  return m_->station_identity_.home_latitude ();
 }
 
 double Configuration::home_longitude () const
 {
-  return m_->home_longitude_;
+  return m_->station_identity_.home_longitude ();
 }
 
 QString Configuration::Field_Day_Exchange() const
@@ -2610,7 +2979,7 @@ void Configuration::set_location (QString const& grid_descriptor)
 {
   // change the dynamic grid
   // qDebug () << "Configuration::set_location - location:" << grid_descriptor;
-  m_->dynamic_grid_ = grid_descriptor.trimmed ();
+  m_->station_identity_.set_dynamic_grid (grid_descriptor);
 }
 
 void Configuration::setSpecial_Q65_Pileup()
@@ -2714,9 +3083,7 @@ namespace
 
 bool Configuration::impl::eventFilter (QObject *object, QEvent *event)
 {
-  if (object == decode_rules_editor_ && event->type () == QEvent::Show && !decode_rule_samples_loaded_)
-    set_decode_rule_samples_active (true);
-  else if (object == ui_->frequencies_tab)
+  if (object == ui_->frequencies_tab)
     {
       if (event->type () == QEvent::Show || event->type () == QEvent::Hide)
         {
@@ -2895,7 +3262,7 @@ bool Configuration::impl::move_settings_focus (QList<QWidget *> const& path, int
 }
 
 Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network_manager
-                           , QDir const& temp_directory, QSettings * settings, LogBook * logbook
+                           , QDir const& temp_directory, QSettings * settings
                            , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate)
   : QDialog {parent}
   , construction_trace_ {"configuration.construct"}
@@ -2905,7 +3272,6 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , ui_ {new Ui::configuration_dialog}
   , network_manager_ {network_manager}
   , settings_ {settings}
-  , logbook_ {logbook}
   , doc_dir_ {doc_path ()}
   , data_dir_ {installed_data_directory ()}
   , temp_dir_ {temp_directory}
@@ -2923,9 +3289,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , station_delete_action_ {tr ("&Delete"), nullptr}
   , station_insert_action_ {tr ("&Insert ..."), nullptr}
   , station_dialog_ {new StationDialog {&next_stations_, &bands_, this}}
-  , highlight_by_mode_ {false}
-  , highlight_only_fields_ {false}
-  , include_WAE_entities_ {false}
+  , history_settings_ {{writeable_data_dir_, data_dir_}}
   , highlight_73_ {false}
   , bSpecialOp_ {false}
   , alternate_erase_button_ {false}
@@ -3113,16 +3477,33 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
            this, &Configuration::impl::show_suggested_frequencies);
   connect (suggestions_dismiss_button_, &QPushButton::clicked,
            this, &Configuration::impl::dismiss_suggestions);
-  decode_rules_editor_ = new DecodeRulesEditorWidget {
-    next_decode_rules_, {},
-    ui_->decode_rules_editor_host, next_builtin_rules_, builtin_rule_preview_,
-    ui_->pbAlerts->isChecked (), next_decoded_text_font_};
-  ui_->decode_rules_editor_host_layout->addWidget (decode_rules_editor_, 1);
-  bind_rule_preview (*decode_rules_editor_, QStringLiteral ("Configuration/window/settingsPreview"));
-  decode_rules_editor_->installEventFilter (this);
+  simple_decode_settings_ = new SimpleDecodeSettingsWidget {
+    next_builtin_rules_, enabled_custom_rule_count (next_decode_rules_),
+    ui_->pbAlerts->isChecked (), next_decoded_text_font_,
+    [this] { return country_abbreviated_names (ui_->include_WAE_check_box->isChecked ()); },
+    decode_rule_profile_.imported_paused_ignore_entries > 0, true, ui_->decode_rules_editor_host,
+    [this] (QString const& token) { return is_known_dxcc_prefix (token, ui_->include_WAE_check_box->isChecked ()); }};
+  ui_->decode_rules_editor_host_layout->addWidget (simple_decode_settings_, 1);
+  connect (simple_decode_settings_, &SimpleDecodeSettingsWidget::openAdvancedRulesRequested, this, [this] {
+    auto staged_builtins = simple_decode_settings_->builtins ();
+    if (open_staged_advanced_rules (this, next_decode_rules_, staged_builtins, ui_->pbAlerts->isChecked (),
+                                    next_decoded_text_font_, QStringLiteral ("Configuration/window/settingsPreview")))
+      {
+        next_builtin_rules_ = staged_builtins;
+        simple_decode_settings_->reset (next_builtin_rules_, enabled_custom_rule_count (next_decode_rules_),
+                                        ui_->pbAlerts->isChecked (), next_decoded_text_font_,
+                                        decode_rule_profile_.imported_paused_ignore_entries > 0);
+      }
+  });
+  connect (simple_decode_settings_, &SimpleDecodeSettingsWidget::openLogbookTabRequested, this, [this] {
+    ui_->configuration_tabs->setCurrentWidget (ui_->colors_tab);
+  });
+  connect (simple_decode_settings_, &SimpleDecodeSettingsWidget::openAdvancedTabRequested, this, [this] {
+    ui_->configuration_tabs->setCurrentWidget (ui_->advanced_tab);
+  });
   connect (ui_->decode_rules_recover_button, &QPushButton::clicked, this, &Configuration::impl::recover_decode_rules);
   connect (ui_->pbAlerts, &QPushButton::toggled, this, [this] (bool checked) {
-    if (decode_rules_editor_) decode_rules_editor_->set_audio_enabled (checked);
+    if (simple_decode_settings_) simple_decode_settings_->set_audio_enabled (checked);
     update_alert_audio_status ();
   });
   ui_->alert_audio_conflict_widget->hide ();
@@ -3800,6 +4181,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   recovery_timer_.setInterval (100);
   connect (&recovery_timer_, &QTimer::timeout, this, &Configuration::impl::recovery_tick);
 
+  connect (&history_settings_, &HistorySettingsStore::sources_changed,
+           self_, &Configuration::supplemental_history_sources_changed);
   ui_->eqsluser_edit->setText (eqsl_username_);
   ui_->eqslpasswd_edit->setText (eqsl_passwd_);
   ui_->eqslnick_edit->setText (eqsl_nickname_);
@@ -3808,6 +4191,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
 
 Configuration::impl::~impl ()
 {
+  disconnect (&cty_download_, nullptr, this, nullptr);
+  cty_download_.abort ();
   call3_download_.abort ();
 #ifdef WIN32
   disconnect (&hamlib_download_, nullptr, this, nullptr);
@@ -3862,13 +4247,13 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
     ui_->alert_sound_output_combo_box->addItem (QString {}, QVariant::fromValue (alert_output_pin_));
   }
   refresh_theme_colors ();
-  ui_->callsign_line_edit->setText (my_callsign_);
-  ui_->grid_line_edit->setText (my_grid_);
-  ui_->latitude_line_edit->setText (have_home_coordinates_ ? QString::number (home_latitude_, 'f', 6) : QString {});
-  ui_->longitude_line_edit->setText (have_home_coordinates_ ? QString::number (home_longitude_, 'f', 6) : QString {});
-  if (!have_home_coordinates_) on_grid_line_edit_editingFinished ();
+  ui_->callsign_line_edit->setText (station_identity_.my_callsign ());
+  ui_->grid_line_edit->setText (station_identity_.home_grid ());
+  ui_->latitude_line_edit->setText (station_identity_.have_home_coordinates () ? QString::number (station_identity_.home_latitude (), 'f', 6) : QString {});
+  ui_->longitude_line_edit->setText (station_identity_.have_home_coordinates () ? QString::number (station_identity_.home_longitude (), 'f', 6) : QString {});
+  if (!station_identity_.have_home_coordinates ()) on_grid_line_edit_editingFinished ();
   update_home_coordinates_style ();
-  ui_->use_dynamic_grid->setChecked(use_dynamic_grid_);
+  ui_->use_dynamic_grid->setChecked(station_identity_.use_dynamic_grid ());
   ui_->CW_id_interval_spin_box->setValue (id_interval_);
   ui_->align_spin_box->setValue (align_steps_);
   ui_->align_spin_box2->setValue (align_steps2_);
@@ -3900,15 +4285,15 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   ui_->psk_reporter_tcpip_check_box->setChecked (psk_reporter_tcpip_);
   ui_->monitor_off_check_box->setChecked (monitor_off_at_startup_);
   ui_->monitor_last_used_check_box->setChecked (monitor_last_used_);
-  ui_->log_as_RTTY_check_box->setChecked (log_as_RTTY_);
-  ui_->report_in_comments_check_box->setChecked (report_in_comments_);
-  ui_->specOp_in_comments_check_box->setChecked (specOp_in_comments_);
-  ui_->prompt_to_log_check_box->setChecked (prompt_to_log_);
-  ui_->cbAutoLog->setChecked(autoLog_);
-  ui_->cbContestingOnly->setChecked(contestingOnly_);
+  ui_->log_as_RTTY_check_box->setChecked (logging_preferences_.log_as_rtty);
+  ui_->report_in_comments_check_box->setChecked (logging_preferences_.report_in_comments);
+  ui_->specOp_in_comments_check_box->setChecked (logging_preferences_.spec_op_in_comments);
+  ui_->prompt_to_log_check_box->setChecked (logging_preferences_.prompt_to_log);
+  ui_->cbAutoLog->setChecked(logging_preferences_.auto_log);
+  ui_->cbContestingOnly->setChecked(logging_preferences_.contesting_only);
   update_logging_control_availability ();
-  ui_->cbZZ00->setChecked(ZZ00_);
-  ui_->cbLog4digitGrids->setChecked(log4digitGrids_);
+  ui_->cbZZ00->setChecked(logging_preferences_.zz00);
+  ui_->cbLog4digitGrids->setChecked(logging_preferences_.log_4_digit_grids);
   ui_->decodes_from_top_check_box->setChecked (decodes_from_top_);
   ui_->insert_blank_check_box->setChecked (insert_blank_);
   ui_->cb_detailed_blank_line->setChecked (detailed_blank_);
@@ -3996,7 +4381,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
     }
   ui_->TX_audio_source_button_group->button (rig_params_.audio_source)->setChecked (true);
   ui_->CAT_poll_interval_spin_box->setValue (rig_params_.poll_interval & 0x7fff);
-  ui_->opCallEntry->setText (opCall_);
+  ui_->opCallEntry->setText (station_identity_.op_call ());
   ui_->udp_server_line_edit->setEnabled(false);
   ui_->udp_server_line_edit->setText (udp_server_name_);
   ui_->udp_server_line_edit->setEnabled(true);
@@ -4040,7 +4425,7 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
     }
 
   ui_->region_combo_box->setCurrentIndex (
-    ui_->region_combo_box->findData (QVariant::fromValue (region_), Qt::EditRole));
+    ui_->region_combo_box->findData (QVariant::fromValue (station_identity_.region ()), Qt::EditRole));
 
   next_macros_.setStringList (macros_.stringList ());
   next_frequencies_.frequency_list (frequencies_.frequency_list ());
@@ -4052,14 +4437,14 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
   next_builtin_rules_ = decode_rule_profile_.builtins;
   next_stations_.station_list (stations_.station_list ());
 
-  ui_->highlight_by_mode_check_box->setChecked (highlight_by_mode_);
+  ui_->highlight_by_mode_check_box->setChecked (history_settings_.highlight_by_mode ());
   ui_->best_sp_new_dxcc_check_box->setChecked (best_sp_new_dxcc_);
   ui_->best_sp_new_call_on_band_check_box->setChecked (best_sp_new_call_on_band_);
-  next_adif_log_file_ = adif_log_file_;
-  next_supplemental_history_files_ = supplemental_history_files_;
-  next_supplemental_history_folders_ = supplemental_history_folders_;
-  ui_->only_fields_check_box->setChecked (highlight_only_fields_);
-  ui_->include_WAE_check_box->setChecked (include_WAE_entities_);
+  next_adif_log_file_ = history_settings_.custom_adif_log_file ();
+  next_supplemental_history_files_ = history_settings_.supplemental_history_files ();
+  next_supplemental_history_folders_ = history_settings_.supplemental_history_folders ();
+  ui_->only_fields_check_box->setChecked (history_settings_.highlight_only_fields ());
+  ui_->include_WAE_check_box->setChecked (history_settings_.include_WAE_entities ());
   ui_->highlight_73_check_box->setChecked (highlight_73_);
   ui_->alternate_erase_button_check_box->setChecked (alternate_erase_button_);
   ui_->LotW_days_since_upload_spin_box->setValue (LotW_days_since_upload_);
@@ -4090,7 +4475,6 @@ void Configuration::impl::initialize_models (QList<QSerialPortInfo> const * port
 
 void Configuration::impl::done (int r)
 {
-  set_decode_rule_samples_active (false);
   stop_test_ptt ();
   // do this here since window is still on screen at this point
   SettingsGroup g {settings_, "Configuration"};
@@ -4105,7 +4489,7 @@ void Configuration::impl::refresh_theme_colors ()
   QPalette palette;
   if (Theme::activeId () == Theme::Id::Light && !Theme::systemContrast ())
     {
-      palette.setColor (QPalette::Base, my_callsign_.isEmpty () ? QColor {"#ffccff"} : QColor {Qt::white});
+      palette.setColor (QPalette::Base, station_identity_.my_callsign ().isEmpty () ? QColor {"#ffccff"} : QColor {Qt::white});
       for (auto group : {QPalette::Active, QPalette::Inactive})
         palette.setColor (group, QPalette::Text, Qt::black);
     }
@@ -4114,7 +4498,7 @@ void Configuration::impl::refresh_theme_colors ()
   update_home_coordinates_style ();
   set_cat_test_state (cat_test_state_);
   set_cloudlog_test_state (cloudlog_test_state_);
-  if (decode_rules_editor_) decode_rules_editor_->refresh_theme ();
+  if (simple_decode_settings_) simple_decode_settings_->refresh_theme ();
 }
 
 void Configuration::impl::set_cat_test_state (Theme::State state)
@@ -4138,7 +4522,11 @@ Configuration::InterfaceTheme Configuration::impl::selected_interface_theme () c
 void Configuration::impl::read_settings ()
 {
   interface_theme_ = Configuration::read_interface_theme (*settings_);
-  decode_rule_profile_ = DecodeRules::load_decode_rule_profile (*settings_);
+  decode_rule_profile_ = DecodeRules::load_decode_rule_profile (
+    *settings_, writeable_data_dir_.absoluteFilePath (QStringLiteral ("ignore.list")));
+  history_settings_.load (*settings_, {writeable_data_dir_, data_dir_});
+  station_identity_.load (*settings_);
+  logging_preferences_.load (*settings_);
   SettingsGroup g {settings_, "Configuration"};
   LOG_INFO(QString{"Configuration Settings (%1)"}.arg(settings_->fileName()));
 
@@ -4148,16 +4536,6 @@ void Configuration::impl::read_settings ()
       restoreGeometry (settings_->value ("window/geometry").toByteArray ());
     }
 
-  my_callsign_ = settings_->value ("MyCall", QString {}).toString ();
-  my_grid_ = settings_->value ("MyGrid", QString {}).toString ();
-  have_home_coordinates_ = settings_->contains ("HomeLatitude") && settings_->contains ("HomeLongitude");
-  if (have_home_coordinates_)
-    {
-      home_latitude_ = settings_->value ("HomeLatitude").toDouble ();
-      home_longitude_ = settings_->value ("HomeLongitude").toDouble ();
-      have_home_coordinates_ = home_latitude_ >= -90. && home_latitude_ <= 90.
-        && home_longitude_ >= -180. && home_longitude_ <= 180.;
-    }
   FD_exchange_ = settings_->value ("Field_Day_Exchange",QString {}).toString ();
   RTTY_exchange_ = settings_->value ("RTTY_Exchange",QString {}).toString ();
   Contest_Name_ = settings_->value ("Contest_Name",QString {}).toString ();
@@ -4247,11 +4625,8 @@ void Configuration::impl::read_settings ()
   id_after_73_ = settings_->value ("After73", false).toBool ();
   tx_frequency_corrections_allowed_ = settings_->value ("TxQSYAllowed", false).toBool ();
   progressBar_red_ = settings_->value ("ProgressBarRed", true).toBool ();
-  use_dynamic_grid_ = settings_->value ("AutoGrid", false).toBool ();
 
   macros_.setStringList (settings_->value ("Macros", QStringList {"TNX 73 GL"}).toStringList ());
-
-  region_ = settings_->value ("Region", QVariant::fromValue (IARURegions::ALL)).value<IARURegions::Region> ();
 
   LOG_INFO(QString{"Reading frequencies"});
 
@@ -4328,34 +4703,12 @@ void Configuration::impl::read_settings ()
   };
   best_sp_new_dxcc_ = selection_setting ("BestSPNewDXCC", DecodeHighlightingModel::Highlight::DXCC);
   best_sp_new_call_on_band_ = selection_setting ("BestSPNewCallOnBand", DecodeHighlightingModel::Highlight::CallBand);
-  highlight_by_mode_ = settings_->value("HighlightByMode", false).toBool ();
-  adif_log_file_ = settings_->value ("AdifLogFile").toString ().trimmed ();
-  if (!adif_log_file_.isEmpty ())
-    adif_log_file_ = QDir::cleanPath (writeable_data_dir_.absoluteFilePath (adif_log_file_));
-  supplemental_history_files_ = WorkedBefore::normalize_history_files (
-    settings_->value ("SupplementalHistoryFiles").toStringList (),
-    adif_log_path (adif_log_file_));
-  supplemental_history_folders_.clear ();
-  auto const history_folder_count = settings_->beginReadArray ("SupplementalHistoryFolders");
-  for (int index = 0; index < history_folder_count; ++index)
-    {
-      settings_->setArrayIndex (index);
-      supplemental_history_folders_.append ({settings_->value ("Path").toString (),
-                                             settings_->value ("IncludeSubfolders", false).toBool ()});
-    }
-  settings_->endArray ();
-  supplemental_history_folders_ = WorkedBefore::normalize_history_folders (supplemental_history_folders_);
-  highlight_only_fields_ = settings_->value("OnlyFieldsSought", false).toBool ();
-  include_WAE_entities_ = settings_->value("IncludeWAEEntities", false).toBool ();
   highlight_73_ = settings_->value("Highlight73", true).toBool ();
   alternate_erase_button_ = settings_->value("AlternateEraseButtonBehavior", true).toBool ();
   show_country_names_ = settings_->value("AlwaysShowCountryNames", false).toBool ();
   LotW_days_since_upload_ = settings_->value ("LotWDaysSinceLastUpload", 365).toInt ();
   lotw_users_.set_age_constraint (LotW_days_since_upload_);
 
-  log_as_RTTY_ = settings_->value ("toRTTY", false).toBool ();
-  report_in_comments_ = settings_->value("dBtoComments", false).toBool ();
-  specOp_in_comments_ = settings_->value("specOptoComments", false).toBool ();
   rig_params_.rig_name = settings_->value ("Rig", TransceiverFactory::basic_transceiver_name_).toString ();
   rig_is_dummy_ = TransceiverFactory::basic_transceiver_name_ == rig_params_.rig_name;
   is_tci_ = rig_available (rig_params_.rig_name) && rig_params_.rig_name.startsWith ("TCI Cli");
@@ -4398,12 +4751,6 @@ void Configuration::impl::read_settings ()
   rig_params_.ptt_port = settings_->value ("PTTport").toString ();
   data_mode_ = settings_->value ("DataMode", QVariant::fromValue (data_mode_none)).value<Configuration::DataMode> ();
   bLowSidelobes_ = settings_->value("LowSidelobes",true).toBool();
-  prompt_to_log_ = settings_->value ("PromptToLog", false).toBool ();
-  autoLog_ = settings_->value ("AutoLog", true).toBool ();
-  if (prompt_to_log_ && autoLog_) prompt_to_log_ = false;
-  contestingOnly_ = settings_->value ("ContestingOnly", true).toBool ();
-  ZZ00_ = settings_->value("ZZ00",false).toBool ();
-  log4digitGrids_ = settings_->value ("Log4digitGrids", false).toBool ();
   decodes_from_top_ = settings_->value ("DecodesFromTop", false).toBool ();
   insert_blank_ = settings_->value ("InsertBlank", true).toBool ();
   detailed_blank_ = settings_->value ("DetailedBlank", true).toBool ();
@@ -4452,7 +4799,6 @@ void Configuration::impl::read_settings ()
   if (x4ToneSpacing_) x2ToneSpacing_ = false;
   rig_params_.poll_interval = settings_->value ("Polling", 0).toInt ();
   rig_params_.split_mode = settings_->value ("SplitMode", QVariant::fromValue (TransceiverFactory::split_mode_none)).value<TransceiverFactory::SplitMode> ();
-  opCall_ = settings_->value ("OpCall", "").toString ();
   udp_server_name_ = settings_->value ("UDPServer", "127.0.0.1").toString ();
   udp_interface_names_ = settings_->value ("UDPInterface").toStringList ();
   udp_TTL_ = settings_->value ("UDPTTL", 1).toInt ();
@@ -4590,20 +4936,11 @@ void Configuration::impl::find_audio_devices ()
 void Configuration::impl::write_settings ()
 {
   settings_->setValue (interface_theme_key, static_cast<int> (interface_theme_));
+  history_settings_.save (*settings_);
+  station_identity_.save (*settings_);
+  logging_preferences_.save (*settings_);
   SettingsGroup g {settings_, "Configuration"};
 
-  settings_->setValue ("MyCall", my_callsign_);
-  settings_->setValue ("MyGrid", my_grid_);
-  if (have_home_coordinates_)
-    {
-      settings_->setValue ("HomeLatitude", home_latitude_);
-      settings_->setValue ("HomeLongitude", home_longitude_);
-    }
-  else
-    {
-      settings_->remove ("HomeLatitude");
-      settings_->remove ("HomeLongitude");
-    }
   settings_->setValue ("Field_Day_Exchange", FD_exchange_);
   settings_->setValue ("RTTY_Exchange", RTTY_exchange_);
   settings_->setValue ("Contest_Name", Contest_Name_);
@@ -4658,29 +4995,12 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("Macros", macros_.stringList ());
   settings_->setValue ("stations", QVariant::fromValue (stations_.station_list ()));
   settings_->setValue ("FrequenciesForRegionModes_v2", QVariant::fromValue (frequencies_.frequency_list ()));
-  settings_->setValue ("HighlightByMode", highlight_by_mode_);
   settings_->setValue ("BestSPNewDXCC", best_sp_new_dxcc_);
   settings_->setValue ("BestSPNewCallOnBand", best_sp_new_call_on_band_);
-  settings_->setValue ("AdifLogFile", adif_log_file_);
-  settings_->setValue ("SupplementalHistoryFiles", supplemental_history_files_);
-  settings_->beginWriteArray ("SupplementalHistoryFolders", supplemental_history_folders_.size ());
-  for (int index = 0; index < supplemental_history_folders_.size (); ++index)
-    {
-      settings_->setArrayIndex (index);
-      auto const& folder = supplemental_history_folders_.at (index);
-      settings_->setValue ("Path", folder.path);
-      settings_->setValue ("IncludeSubfolders", folder.include_subfolders);
-    }
-  settings_->endArray ();
-  settings_->setValue ("OnlyFieldsSought", highlight_only_fields_);
-  settings_->setValue ("IncludeWAEEntities", include_WAE_entities_);
   settings_->setValue ("Highlight73", highlight_73_);
   settings_->setValue ("AlternateEraseButtonBehavior", alternate_erase_button_);
   settings_->setValue ("AlwaysShowCountryNames", show_country_names_);
   settings_->setValue ("LotWDaysSinceLastUpload", LotW_days_since_upload_);
-  settings_->setValue ("toRTTY", log_as_RTTY_);
-  settings_->setValue ("dBtoComments", report_in_comments_);
-  settings_->setValue ("specOptoComments", specOp_in_comments_);
   settings_->setValue ("Rig", rig_params_.rig_name);
   settings_->setValue ("CATNetworkPort", rig_params_.network_port);
   // An unavailable backend cannot load these options. Leave the saved
@@ -4708,11 +5028,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("CATHandshake", QVariant::fromValue (rig_params_.handshake));
   settings_->setValue ("DataMode", QVariant::fromValue (data_mode_));
   settings_->setValue ("LowSidelobes",bLowSidelobes_);
-  settings_->setValue ("PromptToLog", prompt_to_log_);
-  settings_->setValue ("AutoLog", autoLog_);
-  settings_->setValue ("ContestingOnly", contestingOnly_);
-  settings_->setValue ("ZZ00", ZZ00_);
-  settings_->setValue ("Log4digitGrids", log4digitGrids_);
   settings_->setValue ("DecodesFromTop", decodes_from_top_);
   settings_->setValue ("InsertBlank", insert_blank_);
   settings_->setValue ("DetailedBlank", detailed_blank_);
@@ -4766,7 +5081,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("CloudLogRadioName", cloudLogRadioName_);
   settings_->setValue ("x2ToneSpacing", x2ToneSpacing_);
   settings_->setValue ("x4ToneSpacing", x4ToneSpacing_);
-  settings_->setValue ("OpCall", opCall_);
   settings_->setValue ("UDPServer", udp_server_name_);
   settings_->setValue ("UDPServerPort", udp_server_port_);
   settings_->setValue ("UDPInterface", QVariant::fromValue (udp_interface_names_));
@@ -4784,8 +5098,6 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("AzElExtraLines", AzElExtraLines_);
   settings_->setValue ("pwrBandTxMemory", pwrBandTxMemory_);
   settings_->setValue ("pwrBandTuneMemory", pwrBandTuneMemory_);
-  settings_->setValue ("Region", QVariant::fromValue (region_));
-  settings_->setValue ("AutoGrid", use_dynamic_grid_);
   settings_->setValue ("clear_DXcall", clear_DXcall_);
   settings_->setValue ("OTPinterval", OTPinterval_);
   settings_->setValue ("OTPUrl", OTPUrl_);
@@ -4795,18 +5107,7 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("clear_DXgrid", clear_DXgrid_);
   settings_->setValue ("erase_BandActivity", erase_BandActivity_);
   settings_->setValue ("set_RXtoTX", set_RXtoTX_);
-  settings_->setValue ("alert_Enabled", alert_Enabled_);
-  // Preserve both keys while the saved sound set is temporarily unreadable.
-  if (!sound_set_unavailable_)
-    {
-      settings_->setValue ("Voice", sounds_.voice (sound_set_));
-      if (sounds_.installed (sound_set_)) settings_->remove ("AlertSoundSet");
-      else settings_->setValue ("AlertSoundSet", sounds_.sets.at (sound_set_).id);
-    }
-  if (alert_output_pin_.is_default ()) settings_->remove ("AlertSoundOutName");
-  else settings_->setValue ("AlertSoundOutName", alert_output_pin_.name);
-  if (alert_output_pin_.id.isEmpty ()) settings_->remove ("AlertSoundOutId");
-  else settings_->setValue ("AlertSoundOutId", alert_output_pin_.id);
+  set_settings_values (*settings_, alert_preferences (alert_Enabled_, alert_output_pin_, sounds_, sound_set_, sound_set_unavailable_));
   settings_->sync ();
 }
 
@@ -5458,18 +5759,11 @@ void Configuration::impl::accept ()
       return;			// not accepting
     }
 
-  bool const edit_rules = !direct_rule_editor_active_ && decode_rules_editor_
+  bool const edit_rules = !direct_rule_editor_active_ && simple_decode_settings_
     && decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::Valid;
   if (edit_rules)
     {
-      if (!decode_rules_editor_->is_valid ())
-        {
-          ui_->configuration_tabs->setCurrentWidget (ui_->decode_rules_tab);
-          MessageBox::warning_message (this, tr ("Could not save decode rules"), decode_rules_editor_->validation_error ());
-          return;
-        }
-      next_decode_rules_ = decode_rules_editor_->effective_rules ();
-      next_builtin_rules_ = decode_rules_editor_->builtins ();
+      next_builtin_rules_ = simple_decode_settings_->builtins ();
     }
 
   std::optional<DecodeRules::RuleSettings> updated_decode_rules;
@@ -5605,18 +5899,32 @@ void Configuration::impl::accept ()
   //           << "reset i/p:" << restart_sound_input_device_
   //           << "reset o/p:" << restart_sound_output_device_;
 
-  my_callsign_ = ui_->callsign_line_edit->text ();
-  my_grid_ = ui_->grid_line_edit->text ();
+  auto next_identity = station_identity_.settings ();
+  next_identity.my_callsign = ui_->callsign_line_edit->text ();
+  next_identity.my_grid = ui_->grid_line_edit->text ();
   bool lat_ok {false};
   bool lon_ok {false};
   auto lat = ui_->latitude_line_edit->text ().toDouble (&lat_ok);
   auto lon = ui_->longitude_line_edit->text ().toDouble (&lon_ok);
-  have_home_coordinates_ = lat_ok && lon_ok && lat >= -90. && lat <= 90. && lon >= -180. && lon <= 180.;
-  if (have_home_coordinates_)
+  next_identity.have_home_coordinates = lat_ok && lon_ok
+    && std::isfinite (lat) && std::isfinite (lon)
+    && lat >= -90. && lat <= 90. && lon >= -180. && lon <= 180.;
+  if (next_identity.have_home_coordinates)
     {
-      home_latitude_ = lat;
-      home_longitude_ = lon;
+      next_identity.home_latitude = lat;
+      next_identity.home_longitude = lon;
     }
+  next_identity.op_call = ui_->opCallEntry->text ();
+  auto const region_key = ui_->region_combo_box->currentData (Qt::EditRole);
+  if (region_key.userType () == qMetaTypeId<IARURegions::Region> ())
+    {
+      auto const region = region_key.value<IARURegions::Region> ();
+      if (region >= IARURegions::ALL && region < IARURegions::SENTINAL) next_identity.region = region;
+    }
+  next_identity.use_dynamic_grid = ui_->use_dynamic_grid->isChecked ();
+  bool const region_changed = next_identity.region != station_identity_.region ();
+  station_identity_.commit (std::move (next_identity));
+  if (region_changed) Q_EMIT self_->region_changed (station_identity_.region ());
   FD_exchange_= ui_->Field_Day_Exchange->text ().toUpper ();
   RTTY_exchange_= ui_->RTTY_Exchange->text ().toUpper ();
   Contest_Name_= ui_->Contest_Name->text ().toUpper ();
@@ -5663,14 +5971,14 @@ void Configuration::impl::accept ()
   monitor_off_at_startup_ = ui_->monitor_off_check_box->isChecked ();
   monitor_last_used_ = ui_->monitor_last_used_check_box->isChecked ();
   type_2_msg_gen_ = static_cast<Type2MsgGen> (ui_->type_2_msg_gen_combo_box->currentIndex ());
-  log_as_RTTY_ = ui_->log_as_RTTY_check_box->isChecked ();
-  report_in_comments_ = ui_->report_in_comments_check_box->isChecked ();
-  specOp_in_comments_ = ui_->specOp_in_comments_check_box->isChecked ();
-  prompt_to_log_ = ui_->prompt_to_log_check_box->isChecked ();
-  autoLog_ = ui_->cbAutoLog->isChecked();
-  contestingOnly_ = ui_->cbContestingOnly->isChecked();
-  ZZ00_ = ui_->cbZZ00->isChecked ();
-  log4digitGrids_ = ui_->cbLog4digitGrids->isChecked();
+  logging_preferences_.log_as_rtty = ui_->log_as_RTTY_check_box->isChecked ();
+  logging_preferences_.report_in_comments = ui_->report_in_comments_check_box->isChecked ();
+  logging_preferences_.spec_op_in_comments = ui_->specOp_in_comments_check_box->isChecked ();
+  logging_preferences_.prompt_to_log = ui_->prompt_to_log_check_box->isChecked ();
+  logging_preferences_.auto_log = ui_->cbAutoLog->isChecked ();
+  logging_preferences_.contesting_only = ui_->cbContestingOnly->isChecked ();
+  logging_preferences_.zz00 = ui_->cbZZ00->isChecked ();
+  logging_preferences_.log_4_digit_grids = ui_->cbLog4digitGrids->isChecked ();
   decodes_from_top_ = ui_->decodes_from_top_check_box->isChecked ();
   insert_blank_ = ui_->insert_blank_check_box->isChecked ();
   detailed_blank_ = ui_->cb_detailed_blank_line->isChecked ();
@@ -5738,7 +6046,6 @@ void Configuration::impl::accept ()
   AzElExtraLines_ = ui_->checkBoxAzElExtraLines->isChecked ();
   pwrBandTxMemory_ = ui_->checkBoxPwrBandTxMemory->isChecked ();
   pwrBandTuneMemory_ = ui_->checkBoxPwrBandTuneMemory->isChecked ();
-  opCall_=ui_->opCallEntry->text();
   OTPinterval_=ui_->sbOTPinterval->value();
   OTPSeed_=ui_->OTPSeed->text();
   auto const otp_url = FoxVerifier::normalize_url (ui_->OTPUrl->text ());
@@ -5788,13 +6095,6 @@ void Configuration::impl::accept ()
       macros_.setStringList (next_macros_.stringList ());
     }
 
-  auto const region_key = ui_->region_combo_box->currentData (Qt::EditRole);
-  if (region_key.userType () == qMetaTypeId<IARURegions::Region> ())
-    {
-      auto const region = region_key.value<IARURegions::Region> ();
-      if (region >= IARURegions::ALL && region < IARURegions::SENTINAL) region_ = region;
-    }
-
   if (frequencies_.frequency_list () != next_frequencies_.frequency_list ())
     {
       frequencies_.frequency_list (next_frequencies_.frequency_list ());
@@ -5807,28 +6107,18 @@ void Configuration::impl::accept ()
       stations_.sort (StationList::band_column);
     }
 
-  highlight_by_mode_ = ui_->highlight_by_mode_check_box->isChecked ();
   best_sp_new_dxcc_ = ui_->best_sp_new_dxcc_check_box->isChecked ();
   best_sp_new_call_on_band_ = ui_->best_sp_new_call_on_band_check_box->isChecked ();
-  highlight_only_fields_ = ui_->only_fields_check_box->isChecked ();
-  include_WAE_entities_ = ui_->include_WAE_check_box->isChecked ();
   highlight_73_ = ui_->highlight_73_check_box->isChecked ();
   alternate_erase_button_ = ui_->alternate_erase_button_check_box->isChecked ();
   show_country_names_ = ui_->show_country_names_check_box->isChecked ();
   LotW_days_since_upload_ = ui_->LotW_days_since_upload_spin_box->value ();
   lotw_users_.set_age_constraint (LotW_days_since_upload_);
 
-  if (ui_->use_dynamic_grid->isChecked() && !use_dynamic_grid_ )
-  {
-    // turning on so clear it so only the next location update gets used
-    dynamic_grid_.clear ();
-  }
-  use_dynamic_grid_ = ui_->use_dynamic_grid->isChecked();
   clear_DXcall_ = ui_->cbClearDXcall->isChecked();
   clear_DXgrid_ = ui_->cbClearDXgrid->isChecked();
   erase_BandActivity_ = ui_->cbEraseBandActivity->isChecked();
   set_RXtoTX_ = ui_->cbRxToTxAfterQSO->isChecked();
-  ZZ00_ = ui_->cbZZ00->isChecked();
   NCCC_Sprint_ = ui_->cb_NCCC_Sprint->isChecked();
   alert_Enabled_ = ui_->pbAlerts->isChecked();
   checked_alert_output ();
@@ -5849,24 +6139,21 @@ void Configuration::impl::accept ()
       Q_EMIT self_->update_check_preferences_changed (update_enabled, update_channel);
     }
 
-  auto const adif_log_file = next_adif_log_file_.trimmed ().isEmpty ()
-    ? QString {} : QDir::cleanPath (writeable_data_dir_.absoluteFilePath (next_adif_log_file_.trimmed ()));
-  auto history_files = WorkedBefore::normalize_history_files (
-    next_supplemental_history_files_, adif_log_path (adif_log_file));
-  auto history_folders = WorkedBefore::normalize_history_folders (next_supplemental_history_folders_);
-  bool history_changed = adif_log_file != adif_log_file_
-    || history_files != supplemental_history_files_
-    || history_folders != supplemental_history_folders_;
-  adif_log_file_ = adif_log_file;
-  next_adif_log_file_ = adif_log_file;
-  supplemental_history_files_ = history_files;
-  next_supplemental_history_files_ = history_files;
-  supplemental_history_folders_ = history_folders;
-  next_supplemental_history_folders_ = history_folders;
-  if (updated_decode_rules)
-    apply_decode_rules (std::move (*updated_decode_rules), next_builtin_rules_);
-  write_settings ();		// make visible to all
-  if (history_changed) Q_EMIT self_->supplemental_history_sources_changed ();
+  HistorySettings next_history;
+  next_history.adif_log_file = next_adif_log_file_;
+  next_history.supplemental_history_files = next_supplemental_history_files_;
+  next_history.supplemental_history_folders = next_supplemental_history_folders_;
+  next_history.highlight_by_mode = ui_->highlight_by_mode_check_box->isChecked ();
+  next_history.highlight_only_fields = ui_->only_fields_check_box->isChecked ();
+  next_history.include_WAE_entities = ui_->include_WAE_check_box->isChecked ();
+  history_settings_.commit (std::move (next_history), [&] {
+      next_adif_log_file_ = history_settings_.custom_adif_log_file ();
+      next_supplemental_history_files_ = history_settings_.supplemental_history_files ();
+      next_supplemental_history_folders_ = history_settings_.supplemental_history_folders ();
+      if (updated_decode_rules)
+        apply_decode_rules (std::move (*updated_decode_rules), next_builtin_rules_);
+      write_settings ();		// make visible to all
+    });
   if (previous_decodes_from_top != decodes_from_top_)
     {
       Q_EMIT self_->decodes_from_top_changed (decodes_from_top_);
@@ -5951,14 +6238,17 @@ void Configuration::impl::recover_decode_rules ()
 {
   if (decode_rule_profile_.status == DecodeRules::RuleSettingsStatus::MigrationPending)
     {
-      auto profile = DecodeRules::load_decode_rule_profile (*settings_);
+      auto profile = DecodeRules::load_decode_rule_profile (
+        *settings_, writeable_data_dir_.absoluteFilePath (QStringLiteral ("ignore.list")));
       if (profile.status == DecodeRules::RuleSettingsStatus::MigrationPending)
         {
           MessageBox::warning_message (this, tr ("Could not migrate decode rules"),
-                                       tr ("Check that the profile is writable and try again."));
+                                       tr ("Check that the profile is writable. If ignore.list exists, "
+                                           "check that it is readable and contains no more than 4,096 distinct stations."));
           return;
         }
       decode_rule_profile_.status = profile.status;
+      decode_rule_profile_.imported_paused_ignore_entries = profile.imported_paused_ignore_entries;
       apply_decode_rules (std::move (profile.custom), profile.builtins);
       return;
     }
@@ -5970,14 +6260,17 @@ void Configuration::impl::recover_decode_rules ()
             "The rebuild takes effect immediately."),
         {}, MessageBox::Yes | MessageBox::No, MessageBox::No))
     return;
-  auto recovered = DecodeRules::recover_decode_rule_profile (*settings_);
+  auto recovered = DecodeRules::recover_decode_rule_profile (
+    *settings_, writeable_data_dir_.absoluteFilePath (QStringLiteral ("ignore.list")));
   if (!recovered)
     {
       MessageBox::warning_message (this, tr ("Could not rebuild decode rules"),
-                                   tr ("Check that the profile is writable and try again."));
+                                   tr ("Check that the profile is writable. If ignore.list exists, "
+                                       "check that it is readable and contains no more than 4,096 distinct stations."));
       return;
     }
   decode_rule_profile_.status = recovered->status;
+  decode_rule_profile_.imported_paused_ignore_entries = recovered->imported_paused_ignore_entries;
   apply_decode_rules (std::move (recovered->custom), recovered->builtins);
 }
 
@@ -5989,13 +6282,39 @@ void Configuration::impl::bind_rule_preview (DecodeRulesEditorWidget& editor, QS
   });
 }
 
-void Configuration::impl::set_decode_rule_samples_active (bool active)
+QStringList Configuration::impl::country_abbreviated_names (std::optional<bool> include_wae) const
 {
-  if (active)
-    decode_rules_editor_->set_samples (decode_rule_samples_ ? decode_rule_samples_ () : QList<DecodeRules::EditorSample> {});
-  else if (decode_rule_samples_loaded_)
-    decode_rules_editor_->release_samples ();
-  decode_rule_samples_loaded_ = active;
+  return country_abbreviated_names_provider_ ? country_abbreviated_names_provider_ (include_wae) : QStringList {};
+}
+
+bool Configuration::impl::is_known_dxcc_prefix (QString const& token, std::optional<bool> include_wae) const
+{
+  return known_dxcc_prefix_resolver_ && known_dxcc_prefix_resolver_ (token, include_wae);
+}
+
+int Configuration::impl::enabled_custom_rule_count (QList<DecodeRules::PolicyRule> const& rules) const
+{
+  int count = 0;
+  for (auto const& rule : rules)
+    if (rule.definition_.enabled_) ++count;
+  return count;
+}
+
+bool Configuration::impl::open_staged_advanced_rules (QWidget * parent,
+                                                      QList<DecodeRules::PolicyRule>& rules,
+                                                      DecodeRules::BuiltinRuleSettings& builtins,
+                                                      bool audio_enabled,
+                                                      QFont const& decode_font,
+                                                      QString const& preview_key)
+{
+  DecodeRulesDialog dialog {rules, decode_rule_samples_ ? decode_rule_samples_ () : QList<DecodeRules::EditorSample> {},
+                            parent, builtins, builtin_rule_preview_, audio_enabled, decode_font};
+  dialog.setWindowModality (Qt::WindowModal);
+  bind_rule_preview (dialog.editor (), preview_key);
+  if (dialog.exec () != QDialog::Accepted) return false;
+  rules = dialog.rules ();
+  builtins = dialog.builtins ();
+  return true;
 }
 
 void Configuration::impl::refresh_decode_rule_summary ()
@@ -6012,13 +6331,13 @@ void Configuration::impl::refresh_decode_rule_summary ()
   if (editable)
     {
       ui_->decode_rules_summary_label->clear ();
-      if (decode_rules_editor_)
-        decode_rules_editor_->reset (next_decode_rules_, next_builtin_rules_, builtin_rule_preview_,
-                                     ui_->pbAlerts->isChecked (), next_decoded_text_font_);
+      if (simple_decode_settings_)
+        simple_decode_settings_->reset (next_builtin_rules_, enabled_custom_rule_count (next_decode_rules_),
+                                        ui_->pbAlerts->isChecked (), next_decoded_text_font_,
+                                        decode_rule_profile_.imported_paused_ignore_entries > 0);
       return;
     }
 
-  set_decode_rule_samples_active (false);
   QString summary;
   switch (status)
     {
@@ -6028,7 +6347,7 @@ void Configuration::impl::refresh_decode_rule_summary ()
       summary = tr ("Saved decode rules could not be read. Rebuild from this profile's older settings to edit rules again.");
       break;
     case RuleSettingsStatus::MigrationPending:
-      summary = tr ("Your older decode rules are still active. Check that this profile is writable, then retry migration.");
+      summary = tr ("Your older decode rules are still active. Check that the profile is writable and any ignore.list is readable, then retry migration.");
       break;
     case RuleSettingsStatus::UnsupportedVersion:
       summary = tr ("Saved decode rules use a newer format. Open this profile in a newer version of WSJT-X to edit them.");
@@ -6039,9 +6358,7 @@ void Configuration::impl::refresh_decode_rule_summary ()
 
 void Configuration::impl::on_rescan_log_push_button_clicked (bool /*clicked*/)
 {
-  if (logbook_) {
-    logbook_->rescan ();
-  }
+  Q_EMIT self_->rescan_log_requested ();
 }
 
 void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked*/)
@@ -6240,7 +6557,7 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
       if (paths.isEmpty ()) return;
       auto const existing = selected_paths ();
       auto const proposed = existing + paths;
-      auto const normalized = WorkedBefore::normalize_history_files (proposed, primary_path);
+      auto const normalized = normalize_history_files (proposed, primary_path);
       for (auto const& path : normalized)
         if (!existing.contains (path)) append_item (path, false, false);
       hint->setText (normalized.size () < proposed.size ()
@@ -6257,13 +6574,13 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
       auto const existing = selected_folders ();
       auto proposed = existing;
       proposed.append ({path, false});
-      auto const normalized = WorkedBefore::normalize_history_folders (proposed);
+      auto const normalized = normalize_history_folders (proposed);
       QListWidgetItem * item = nullptr;
       if (normalized.size () > existing.size ())
         item = append_item (normalized.last ().path, true, false);
       else
         {
-          auto const normalized_path = WorkedBefore::normalize_history_folders ({{path, false}}).first ().path;
+          auto const normalized_path = normalize_history_folders ({{path, false}}).first ().path;
           for (int row = 0; row != sources->count (); ++row)
             {
               auto candidate = sources->item (row);
@@ -6315,7 +6632,7 @@ void Configuration::impl::on_history_sources_push_button_clicked (bool /*clicked
   auto rescan = new QPushButton {tr ("Rescan saved sources"), &dialog};
   rescan->setAutoDefault (false);
   rescan->setFocusPolicy (Qt::StrongFocus);
-  rescan->setEnabled (logbook_);
+  rescan->setEnabled (log_rescan_available_);
   rescan->setToolTip (tr ("Scan the currently saved sources. This dialog's source changes take effect after Settings OK."));
   connect (rescan, &QPushButton::clicked, &dialog, [this] { on_rescan_log_push_button_clicked (false); });
   layout->addWidget (rescan);
@@ -6396,10 +6713,7 @@ void Configuration::impl::error_during_CTY_download (QString const& reason)
 void Configuration::impl::after_CTY_downloaded ()
 {
   ui_->CTY_download_button->setEnabled (true);
-  if (logbook_) {
-    logbook_->rescan ();
-    set_CTY_DAT_version (logbook_->cty_version ());
-  }
+  Q_EMIT self_->rescan_log_requested ();
 }
 
 void Configuration::impl::on_CALL3_download_button_clicked (bool /*clicked*/)
@@ -6485,7 +6799,7 @@ void Configuration::impl::on_decoded_text_font_push_button_clicked ()
   next_decoded_text_font_ = QFontDialog::getFont (nullptr, next_decoded_text_font_, this,
                                                  tr ("WSJT-X Decoded Text Font Chooser"),
                                                  font_dialog_options (QFontDialog::MonospacedFonts));
-  if (decode_rules_editor_) decode_rules_editor_->set_decode_font (next_decoded_text_font_);
+  if (simple_decode_settings_) simple_decode_settings_->set_decode_font (next_decoded_text_font_);
 }
 
 void Configuration::impl::on_hamlib_download_button_clicked (bool /*clicked*/)
@@ -6866,10 +7180,10 @@ void Configuration::impl::on_test_PTT_push_button_clicked (bool checked)
       if (!rig_reported_online ())
         set_test_ptt_state (TestPttState::Opening,
           tr ("Opening the radio. Click Cancel PTT test to cancel."));
-      else if (tx_antenna_hold_)
+      else if (self_->tx_start_held ())
         {
           set_test_ptt_state (TestPttState::Idle,
-            tx_antenna_hold_text ());
+            tx_hold_text ());
         }
       else if (self_->radio_mode_ready ())
         {
@@ -6888,6 +7202,7 @@ void Configuration::impl::set_test_ptt_state (TestPttState state, QString const&
 {
   auto const previous = test_ptt_state_;
   test_ptt_state_ = state;
+  test_ptt_refusal_pending_ = false;
   bool const waiting = state == TestPttState::Opening || state == TestPttState::Preparing;
   ui_->test_PTT_push_button->setText (waiting ? tr ("Cancel PTT test") : tr ("Test PTT"));
   if (waiting) ui_->test_PTT_push_button->setEnabled (true);
@@ -6902,10 +7217,19 @@ void Configuration::impl::set_test_ptt_state (TestPttState state, QString const&
 
 void Configuration::impl::stop_test_ptt ()
 {
-  if (test_ptt_state_ == TestPttState::Idle) return;
+  if (test_ptt_state_ == TestPttState::Idle
+      && ui_->test_PTT_status_label->text ().isEmpty ()
+      && !test_ptt_refusal_pending_)
+    return;
   bool const active = test_ptt_state_ == TestPttState::Active;
   set_test_ptt_state (TestPttState::Idle);
-  if (active) self_->transceiver_ptt (false);
+  if (active)
+    {
+      auto const before = transceiver_command_number_;
+      self_->transceiver_ptt (false);
+      if (transceiver_command_number_ != before)
+        test_ptt_cancel_sequence_ = transceiver_command_number_;
+    }
 }
 
 void Configuration::impl::prepare_test_ptt ()
@@ -6917,8 +7241,14 @@ void Configuration::impl::prepare_test_ptt ()
     tr ("Cannot prepare the radio mode for the PTT test. Check CAT and wait for transmit activity to stop, then try again."));
 }
 
-QString Configuration::impl::tx_antenna_hold_text () const
+QString Configuration::impl::tx_hold_text () const
 {
+  if (refused_rx_frequency_)
+    return tr ("The radio does not accept %1 MHz. Correct the station offset or choose another band first.")
+      .arg (Radio::frequency_MHz_string (refused_rx_frequency_, 6));
+  if (station_offset_hold_)
+    return tr ("The radio is not yet on the frequency for the new station offset. "
+               "Turn Monitor on to send it, then try again.");
   if (iq_audio_ && transceiver_factory_.may_have_radio_iq (rig_params_.rig_name))
     return tr ("The transmit antenna for this band is not chosen, or the radio has not reported it yet. "
                "Choose or confirm it in the Radio IQ Spectrum window first.");
@@ -6936,10 +7266,10 @@ void Configuration::impl::finish_test_ptt_preparation ()
         tr ("The radio mode could not be confirmed. Check the radio mode and CAT settings, then try Test PTT again."));
       return;
     }
-  if (tx_antenna_hold_)
+  if (self_->tx_start_held ())
     {
       set_test_ptt_state (TestPttState::Idle,
-        tx_antenna_hold_text ());
+        tx_hold_text ());
       return;
     }
   if (!self_->radio_mode_ready ()) return;
@@ -6953,6 +7283,32 @@ void Configuration::impl::finish_test_ptt_preparation ()
     }
   set_test_ptt_state (TestPttState::Active);
   self_->transceiver_ptt (true);
+}
+
+void Configuration::impl::handle_transceiver_key_down_refused ()
+{
+  if (test_ptt_state_ == TestPttState::Active && !test_ptt_cancel_sequence_)
+    {
+      set_test_ptt_state (TestPttState::Idle,
+        tr ("The radio refused to transmit."));
+      test_ptt_refusal_pending_ = true;
+      // Release logical PTT so the transceiver stack clears ptt_refused_,
+      // Fake It dial shift, and TxInhibit state without keying down or sending
+      // a physical PTT-off command.
+      self_->transceiver_ptt (false);
+    }
+  Q_EMIT self_->transceiverKeyDownRefused ();
+}
+
+void Configuration::impl::handle_transceiver_receive_status (QString const& message)
+{
+  if (test_ptt_refusal_pending_)
+    {
+      test_ptt_refusal_pending_ = false;
+      if (test_ptt_state_ == TestPttState::Idle)
+        set_test_ptt_state (TestPttState::Idle, message);
+    }
+  Q_EMIT self_->transceiverReceiveStatus (message);
 }
 
 void Configuration::impl::on_force_DTR_combo_box_currentIndexChanged (int /* index */)
@@ -8010,10 +8366,9 @@ QString Configuration::impl::alert_output_label (AlertOutputPin const& pin, Audi
   return matches_tx ? tr ("%1 (Radio TX)").arg (name) : name;
 }
 
-void Configuration::impl::load_alert_audio_devices ()
+void Configuration::impl::populate_alert_output_combo (QComboBox * combo, AlertOutputPin const& selected,
+                                                       TxOutputInfo const& tx) const
 {
-  auto const selected = current_alert_pin ();
-  auto const tx = current_tx_output ();
   Q_EMIT self_->enumerating_audio_devices ();
   auto devices = available_audio_devices (AudioDirection::Output);
   auto const resolved = resolve_alert_pin (selected, devices);
@@ -8025,7 +8380,6 @@ void Configuration::impl::load_alert_audio_devices ()
       });
     }
 
-  auto * combo = ui_->alert_sound_output_combo_box;
   QSignalBlocker block {combo};
   combo->clear ();
   auto add_output = [&] (AlertOutputPin const& pin, AudioDeviceInfo const& device) {
@@ -8051,7 +8405,11 @@ void Configuration::impl::load_alert_audio_devices ()
       add_output (current && !selected.id.isEmpty () ? selected : alert_pin (device), device);
       if (current) combo->setCurrentIndex (combo->count () - 1);
     }
-  block.unblock ();
+}
+
+void Configuration::impl::load_alert_audio_devices ()
+{
+  populate_alert_output_combo (ui_->alert_sound_output_combo_box, current_alert_pin (), current_tx_output ());
   update_alert_audio_status ();
 }
 
@@ -8308,6 +8666,7 @@ void Configuration::impl::mark_rig_offline ()
   observed_rig_split_.reset ();
   dispatched_rx_ = {};
   dispatched_tx_ = {};
+  refused_rx_frequency_ = 0;
   mode_awaits_frequency_ = false;
   mode_held_by_deferral_ = false;
   cached_rig_state_.tune (false);
@@ -8518,8 +8877,14 @@ bool Configuration::impl::open_rig (bool force, TransceiverFactory::ParameterPac
             });
           rig_connections_ << connect (rig.get (), &Transceiver::tciframeswritten, this, &Configuration::impl::handle_transceiver_tciframeswritten);
           rig_connections_ << connect (rig.get (), &Transceiver::receiveAudio, self_, &Configuration::transceiverReceiveAudio);
-          rig_connections_ << connect (rig.get (), &Transceiver::receiveStatus, self_, &Configuration::transceiverReceiveStatus);
-          rig_connections_ << connect (rig.get (), &Transceiver::keyDownRefused, self_, &Configuration::transceiverKeyDownRefused);
+          rig_connections_ << connect (rig.get (), &Transceiver::receiveStatus, this,
+            [this, generation] (QString const& message) {
+              if (generation == rig_generation_) handle_transceiver_receive_status (message);
+            });
+          rig_connections_ << connect (rig.get (), &Transceiver::keyDownRefused, this,
+            [this, generation] {
+              if (generation == rig_generation_) handle_transceiver_key_down_refused ();
+            });
           rig_connections_ << connect (rig.get (), &Transceiver::tunerUnavailable, self_, &Configuration::transceiverTunerUnavailable);
           rig_connections_ << connect (rig.get (), &Transceiver::tunerRefused, self_, &Configuration::transceiverTunerRefused);
           rig_connections_ << connect (rig.get (), &Transceiver::antennasReported, self_, &Configuration::transceiverAntennas);
@@ -8990,6 +9355,17 @@ void Configuration::impl::handle_frequency_result (RigFrequency::Result const& r
   auto send_held_mode = false;
   if (translated->request.path == RigFrequency::Path::Rx)
     {
+      // A retry is pending for a moment, which does not end the refusal.
+      if (translated->refused) refused_rx_frequency_ = result.request.target;
+      else if (translated->outcome == RigFrequency::Outcome::Established)
+        {
+          refused_rx_frequency_ = 0;
+          // A request from before the offset change does not end the hold. The Tx request need not
+          // be confirmed: a key-down carries the latest one.
+          if (!station_offset_outdated (frequency_adapter_.snapshot (RigFrequency::Path::Rx).established)
+              && !station_offset_outdated (frequency_adapter_.latest (RigFrequency::Path::Tx)))
+            station_offset_hold_ = false;
+        }
       if (translated->outcome == RigFrequency::Outcome::Deferred)
         mode_held_by_deferral_ = !radio_mode_policy_.ready () && !radio_mode_policy_.yielded ();
       else if (translated->outcome == RigFrequency::Outcome::Established)
@@ -9138,21 +9514,29 @@ void Configuration::impl::reproject_frequencies ()
   frequency_adapter_.default_projection (
     {0, calibration_.intercept, calibration_.slope_ppm, !frequency_calibration_disabled_});
   if (!rig_active_) return;
-  for (auto path : {RigFrequency::Path::Rx, RigFrequency::Path::Tx})
-    {
-      auto const snapshot = frequency_adapter_.snapshot (path);
-      auto const mapping = snapshot.queued ? snapshot.queued : snapshot.pending ? snapshot.pending : snapshot.established;
-      if (!mapping) continue;
-      FrequencyAdapter::Projection projection;
-      projection.offset = mapping->projection.offset;
-      projection.intercept = calibration_.intercept;
-      projection.slope_ppm = calibration_.slope_ppm;
-      projection.calibrated = !frequency_calibration_disabled_;
-      frequency_adapter_.submit (
-        {frequency_adapter_.generation (), ++legacy_frequency_id_, path, mapping->request.target}, projection);
-      frequency_kinds_[path == RigFrequency::Path::Rx ? 0 : 1] = RigFrequencyChangePolicy::ChangeKind::TxPathCorrection;
-    }
+  for (auto path : {RigFrequency::Path::Rx, RigFrequency::Path::Tx}) resubmit_frequency (path, false);
   dispatch_frequencies ();
+}
+
+void Configuration::impl::resubmit_frequency (RigFrequency::Path path, bool present_offset)
+{
+  auto const mapping = frequency_adapter_.latest (path);
+  if (!mapping) return;
+  auto const target = mapping->request.target;
+  FrequencyAdapter::Projection projection;
+  projection.offset = !present_offset ? mapping->projection.offset : target ? stations_.offset (target) : 0;
+  projection.intercept = calibration_.intercept;
+  projection.slope_ppm = calibration_.slope_ppm;
+  projection.calibrated = !frequency_calibration_disabled_;
+  frequency_adapter_.submit (
+    {frequency_adapter_.generation (), ++legacy_frequency_id_, path, target}, projection);
+  frequency_kinds_[path == RigFrequency::Path::Rx ? 0 : 1] = RigFrequencyChangePolicy::ChangeKind::TxPathCorrection;
+}
+
+bool Configuration::impl::station_offset_outdated (std::optional<FrequencyAdapter::Mapping> const& mapping) const
+{
+  return mapping && mapping->request.target
+    && mapping->projection.offset != stations_.offset (mapping->request.target);
 }
 
 void Configuration::impl::transceiver_mode (MODE m)
@@ -9379,6 +9763,8 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
                                                      unsigned sequence_number)
 {
   LOG_TRACE ("#: " << sequence_number << ' ' << state);
+  if (test_ptt_cancel_sequence_ && sequence_number >= test_ptt_cancel_sequence_)
+    test_ptt_cancel_sequence_ = 0;
   recovery_cat_online_ = state.online ();
   if (state.online ()) radio_iq_open_retries_ = 0;
   recovery_established_ = recovery_established_ || recovery_session_proven ();
@@ -9496,6 +9882,7 @@ void Configuration::impl::handle_transceiver_failure (QString const& reason)
 
 void Configuration::impl::close_rig (bool failed)
 {
+  test_ptt_cancel_sequence_ = 0;
   set_test_ptt_state (TestPttState::Idle);
   frequency_adapter_.new_connection ();
   deferred_frequency_retry_scheduled_ = false;

@@ -5,7 +5,6 @@
 #include "pimpl_h.hpp"
 
 class QSettings;
-class Configuration;
 class QFont;
 class QSqlTableModel;
 
@@ -13,7 +12,7 @@ class CabrilloLogWindow final
   : public AbstractLogWindow
 {
 public:
-  explicit CabrilloLogWindow (QSettings *, Configuration const *, QSqlTableModel * cabrillo_log_model
+  explicit CabrilloLogWindow (QSettings *, QFont const& decoded_text_font, QSqlTableModel * cabrillo_log_model
                               , QWidget * parent = nullptr);
   ~CabrilloLogWindow ();
   Q_SLOT void set_nQSO(int n);

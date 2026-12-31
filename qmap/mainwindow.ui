@@ -551,6 +551,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
     <addaction name="menuWaterfall_palette"/>
     <addaction name="separator"/>
     <addaction name="continuous_waterfall"/>
+    <addaction name="actionReceive_during_Tx"/>
     <addaction name="actionFadd_controls"/>
    </widget>
    <widget class="QMenu" name="menuSave">
@@ -950,6 +951,14 @@ li.checked::marker { content: &quot;\2612&quot;; }
    </property>
    <property name="text">
     <string>Continuous Waterfall</string>
+   </property>
+  </action>
+  <action name="actionReceive_during_Tx">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Receive during transmit (satellite duplex)</string>
    </property>
   </action>
   <action name="actionAlso_Q65_30x">

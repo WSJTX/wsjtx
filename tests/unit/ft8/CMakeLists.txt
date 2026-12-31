@@ -10,13 +10,12 @@ add_executable (test_ft8_mtd_decode_coordinator
   test_ft8_mtd_decode_coordinator.cpp
   ${CMAKE_SOURCE_DIR}/Ft8MtdDecodeCoordinator.cpp
   ${CMAKE_SOURCE_DIR}/Ft8MtdDecodeScheduler.cpp
-  ${CMAKE_SOURCE_DIR}/DecoderIpc.cpp
 )
 target_include_directories (test_ft8_mtd_decode_coordinator PRIVATE
   ${CMAKE_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/lib
 )
-target_link_libraries (test_ft8_mtd_decode_coordinator wsjt_cxx ${WSJT_QT_PACKAGE}::Test)
+target_link_libraries (test_ft8_mtd_decode_coordinator wsjt_test_decoder_ipc ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_ft8_mtd_decode_coordinator test_ft8_mtd_decode_coordinator)
 
 add_executable (test_ft8_decode_ranges

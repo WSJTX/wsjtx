@@ -103,7 +103,7 @@ uses Qt's bundled JPEG library.
   `build-boost-windows.sh 0x0A00` into a dedicated prefix and validate staged
   payloads with `audit-staged-dll-imports-windows.sh --windows-api-floor 0x0A00`.
 
-Standalone builds default to Qt 6.12 or newer and require CMake 3.25 or newer.
+Both Qt versions require CMake 3.25 or newer. Standalone builds default to Qt 6.12 or newer.
 To build against Qt 5.15, configure a separate build directory with
 `-DWSJTX_QT_MAJOR=5`. Each release job uses its selected Qt 6.12.1 SDK.
 The separate Noble ASan/UBSan and TSan jobs still select Qt 5. The TSan

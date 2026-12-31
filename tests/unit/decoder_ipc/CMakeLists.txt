@@ -9,7 +9,6 @@ endif ()
 add_executable (test_decoder_ipc_protocol
   test_decoder_ipc_protocol.cpp
   ${decoder_ipc_fortran_probe_sources}
-  ${CMAKE_SOURCE_DIR}/DecoderIpc.cpp
 )
 set_target_properties (test_decoder_ipc_protocol PROPERTIES LINKER_LANGUAGE CXX)
 target_include_directories (test_decoder_ipc_protocol PRIVATE ${CMAKE_SOURCE_DIR}/lib)
@@ -17,29 +16,25 @@ target_compile_definitions (test_decoder_ipc_protocol PRIVATE
   JT9_TEST_EXECUTABLE="$<TARGET_FILE:jt9>")
 add_dependencies (test_decoder_ipc_protocol jt9)
 if (APPLE)
-  target_link_libraries (test_decoder_ipc_protocol wsjt_cxx ${WSJT_QT_PACKAGE}::Test test_decoder_ipc_fortran_probe)
+  target_link_libraries (test_decoder_ipc_protocol wsjt_test_decoder_ipc ${WSJT_QT_PACKAGE}::Test test_decoder_ipc_fortran_probe)
 else ()
-  target_link_libraries (test_decoder_ipc_protocol wsjt_cxx ${WSJT_QT_PACKAGE}::Test)
+  target_link_libraries (test_decoder_ipc_protocol wsjt_test_decoder_ipc ${WSJT_QT_PACKAGE}::Test)
 endif ()
 wsjt_add_qt_test (test_decoder_ipc_protocol test_decoder_ipc_protocol)
 
-add_executable (test_decoder_session
-  test_decoder_session.cpp
-  ${CMAKE_SOURCE_DIR}/DecoderIpc.cpp
-)
-target_link_libraries (test_decoder_session wsjt_cxx ${WSJT_QT_PACKAGE}::Test)
+add_executable (test_decoder_session test_decoder_session.cpp)
+target_link_libraries (test_decoder_session wsjt_test_decoder_ipc ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_decoder_session test_decoder_session)
 
 add_executable (test_decoder_output_framer
   test_decoder_output_framer.cpp
   ${CMAKE_SOURCE_DIR}/DecoderOutputFramer.cpp
-  ${CMAKE_SOURCE_DIR}/DecoderIpc.cpp
 )
 target_include_directories (test_decoder_output_framer PRIVATE
   ${CMAKE_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/lib
 )
-target_link_libraries (test_decoder_output_framer wsjt_cxx ${WSJT_QT_PACKAGE}::Test)
+target_link_libraries (test_decoder_output_framer wsjt_test_decoder_ipc ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_decoder_output_framer test_decoder_output_framer)
 
 add_executable (test_decode_operating_context
@@ -55,18 +50,12 @@ file (MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/layout-modules)
 set_target_properties (test_decoder_ipc_fortran_layout PROPERTIES
   Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/layout-modules)
 target_include_directories (test_decoder_ipc_fortran_layout PRIVATE ${CMAKE_SOURCE_DIR}/lib)
-add_executable (test_decoder_ipc_layout
-  test_decoder_ipc_layout.cpp
-  ${CMAKE_SOURCE_DIR}/DecoderIpc.cpp
-)
-target_link_libraries (test_decoder_ipc_layout wsjt_cxx ${WSJT_QT_PACKAGE}::Test test_decoder_ipc_fortran_layout)
+add_executable (test_decoder_ipc_layout test_decoder_ipc_layout.cpp)
+target_link_libraries (test_decoder_ipc_layout wsjt_test_decoder_ipc ${WSJT_QT_PACKAGE}::Test test_decoder_ipc_fortran_layout)
 wsjt_add_qt_test (test_decoder_ipc_layout test_decoder_ipc_layout)
 
-add_executable (test_decoder_ipc_handshake
-  test_decoder_ipc_handshake.cpp
-  ${CMAKE_SOURCE_DIR}/DecoderIpc.cpp
-)
-target_link_libraries (test_decoder_ipc_handshake wsjt_cxx ${WSJT_QT_PACKAGE}::Test)
+add_executable (test_decoder_ipc_handshake test_decoder_ipc_handshake.cpp)
+target_link_libraries (test_decoder_ipc_handshake wsjt_test_decoder_ipc ${WSJT_QT_PACKAGE}::Test)
 target_compile_definitions (test_decoder_ipc_handshake PRIVATE
   DECODER_IPC_JT9="$<TARGET_FILE:jt9>"
   DECODER_IPC_SOURCE="${CMAKE_SOURCE_DIR}")
@@ -118,7 +107,6 @@ add_executable (test_shmem_decoder_backend
   ${CMAKE_SOURCE_DIR}/DecoderProcessSupervisor.cpp
   ${CMAKE_SOURCE_DIR}/DecoderOutputFramer.cpp
   ${CMAKE_SOURCE_DIR}/DecoderDiagnostics.cpp
-  ${CMAKE_SOURCE_DIR}/DecoderIpc.cpp
   ${CMAKE_SOURCE_DIR}/NonInheritingProcess.cpp
 )
 target_include_directories (test_shmem_decoder_backend PRIVATE ${CMAKE_SOURCE_DIR})
@@ -126,6 +114,6 @@ target_compile_definitions (test_shmem_decoder_backend PRIVATE
   WSJT_ENABLE_LIVE_AUDIO_TEST=1
   SHMEM_WORKER_DIRECTORY="$<TARGET_FILE_DIR:test_shmem_decoder_worker>")
 add_dependencies (test_shmem_decoder_backend test_shmem_decoder_worker)
-target_link_libraries (test_shmem_decoder_backend wsjt_cxx ${WSJT_QT_PACKAGE}::Test)
+target_link_libraries (test_shmem_decoder_backend wsjt_test_decoder_ipc ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_shmem_decoder_backend test_shmem_decoder_backend)
 set_tests_properties (test_shmem_decoder_backend PROPERTIES TIMEOUT 180)

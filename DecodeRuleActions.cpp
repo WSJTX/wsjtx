@@ -261,7 +261,8 @@ namespace DecodeRules
         auto& proposal = plan.proposals_[index];
         if (!selected.insert (decision_key (proposal)).second) continue;
         proposal.selected_ = true;
-        if (proposal.action_.kind_ == PolicyActionKind::MarkWanted)
+        if (proposal.action_.kind_ == PolicyActionKind::MarkWanted
+            || proposal.action_.kind_ == PolicyActionKind::SuppressVisibility)
           proposal.rule_name_ = rules_.at (proposal.match_.rule_index_).definition_.name_.trimmed ();
         plan.decisions_ << proposal;
       }
@@ -365,7 +366,12 @@ namespace DecodeRules
         switch (action.kind_)
           {
           case PolicyActionKind::SuppressVisibility:
-            if (action.target_ == QStringLiteral ("band-activity")) effects.hide = true;
+            if (action.target_ == QStringLiteral ("band-activity"))
+              {
+                effects.hide = true;
+                if (effects.hide_rule_name.isEmpty ())
+                  effects.hide_rule_name = decision.rule_name_.isEmpty () ? decision.match_.rule_id_ : decision.rule_name_;
+              }
             break;
           case PolicyActionKind::Background:
             if (action.target_ == QStringLiteral ("row")) effects.row_background = action.color_;

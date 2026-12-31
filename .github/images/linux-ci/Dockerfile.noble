@@ -2,15 +2,6 @@ ARG BASE_IMAGE=ubuntu:24.04
 FROM ${BASE_IMAGE} AS common
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-ARG IMAGE_CREATED
-ARG IMAGE_GENERATION=local
-ARG IMAGE_REVISION
-ARG IMAGE_RECIPE_SHA256
-
-LABEL org.opencontainers.image.created="${IMAGE_CREATED}" \
-      org.opencontainers.image.revision="${IMAGE_REVISION}" \
-      org.opencontainers.image.source="https://github.com/WSJTX/wsjtx-internal"
-
 ENV DEBIAN_FRONTEND=noninteractive
 
 COPY .github/scripts/run-apt-get.sh /usr/local/bin/run-apt-get
@@ -22,42 +13,69 @@ FROM common AS normal
 
 ARG IMAGE_REFRESH_EPOCH
 
-LABEL org.opencontainers.image.title="WSJT-X Noble Linux CI" \
-      org.opencontainers.image.description="Ubuntu 24.04 build environment for WSJT-X normal and ASan/UBSan CI"
-
 RUN test -n "$IMAGE_REFRESH_EPOCH" && /usr/local/bin/install-packages normal
 
-COPY .github/scripts/linux-ci-image-config.sh \
-     .github/scripts/linux-boost-config.sh \
+COPY .github/scripts/linux-boost-config.sh \
      .github/scripts/boost-version.sh \
      .github/scripts/build-boost-linux.sh \
      .github/scripts/boost-log-queue.patch \
      .github/scripts/linux-boost-validation.sh \
-     .github/scripts/fftw-version.sh \
+     /usr/local/share/wsjtx-ci/
+RUN set -eux; \
+    chmod +x /usr/local/share/wsjtx-ci/build-boost-linux.sh; \
+    . /usr/local/share/wsjtx-ci/linux-boost-config.sh; \
+    /usr/local/share/wsjtx-ci/build-boost-linux.sh "$BOOST_VERSION" "$LINUX_BOOST_PREFIX"
+
+COPY .github/scripts/fftw-version.sh \
      .github/scripts/build-fftw.sh \
-     .github/scripts/build-fftw-smoke-linux.sh \
-     .github/scripts/qt-ads-version.sh \
+     /usr/local/share/wsjtx-ci/
+RUN set -eux; \
+    chmod +x /usr/local/share/wsjtx-ci/build-fftw.sh; \
+    FFTW_ARCH="${IMAGE_ARCH:-x86_64}" /usr/local/share/wsjtx-ci/build-fftw.sh /opt/wsjtx/fftw
+
+COPY .github/scripts/qt-ads-version.sh \
      .github/scripts/build-qt-ads.sh \
+     /usr/local/share/wsjtx-ci/
+RUN set -eux; \
+    chmod +x /usr/local/share/wsjtx-ci/build-qt-ads.sh; \
+    /usr/local/share/wsjtx-ci/build-qt-ads.sh --qt-major 5 --prefix /opt/wsjtx/qt-ads
+
+COPY .github/scripts/linux-ci-image-config.sh \
      .github/scripts/build-hamlib-linux.sh \
+     /usr/local/share/wsjtx-ci/
+RUN set -eux; \
+    chmod +x /usr/local/share/wsjtx-ci/build-hamlib-linux.sh; \
+    . /usr/local/share/wsjtx-ci/linux-ci-image-config.sh; \
+    mkdir -p /tmp/wsjtx-hamlib-build; \
+    cd /tmp/wsjtx-hamlib-build; \
+    /usr/local/share/wsjtx-ci/build-hamlib-linux.sh \
+      "$LINUX_HAMLIB_COMMIT" "$LINUX_HAMLIB_PREFIX"; \
+    cd /; \
+    rm -rf /tmp/wsjtx-hamlib-build
+
+COPY .github/scripts/build-fftw-smoke-linux.sh \
      .github/scripts/linux-ccache-compiler-signature.sh \
      .github/scripts/verify-linux-ci-image.sh \
      /usr/local/share/wsjtx-ci/
 COPY tests/dependencies/test_fftw_runtime.c /usr/local/share/wsjtx-ci/
 COPY .github/images/linux-ci/write-manifest.sh /usr/local/bin/write-wsjtx-ci-manifest
 
+ARG IMAGE_CREATED
+ARG IMAGE_GENERATION=local
+ARG IMAGE_REVISION
+ARG IMAGE_RECIPE_SHA256
+LABEL org.opencontainers.image.created="${IMAGE_CREATED}" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      org.opencontainers.image.source="https://github.com/WSJTX/wsjtx-internal" \
+      org.opencontainers.image.title="WSJT-X Noble Linux CI" \
+      org.opencontainers.image.description="Ubuntu 24.04 build environment for WSJT-X normal and ASan/UBSan CI"
+
 RUN set -eux; \
-    chmod +x /usr/local/bin/write-wsjtx-ci-manifest; \
+    chmod +x /usr/local/bin/write-wsjtx-ci-manifest \
+      /usr/local/share/wsjtx-ci/build-fftw-smoke-linux.sh \
+      /usr/local/share/wsjtx-ci/linux-ccache-compiler-signature.sh \
+      /usr/local/share/wsjtx-ci/verify-linux-ci-image.sh; \
     . /usr/local/share/wsjtx-ci/linux-ci-image-config.sh; \
-    . /usr/local/share/wsjtx-ci/linux-boost-config.sh; \
-    /usr/local/share/wsjtx-ci/build-boost-linux.sh "$BOOST_VERSION" "$LINUX_BOOST_PREFIX"; \
-    FFTW_ARCH="${IMAGE_ARCH:-x86_64}" /usr/local/share/wsjtx-ci/build-fftw.sh "$LINUX_FFTW_PREFIX"; \
-    /usr/local/share/wsjtx-ci/build-qt-ads.sh --qt-major 5 --prefix "$LINUX_QT_ADS_PREFIX"; \
-    mkdir -p /tmp/wsjtx-hamlib-build; \
-    cd /tmp/wsjtx-hamlib-build; \
-    /usr/local/share/wsjtx-ci/build-hamlib-linux.sh \
-      "$LINUX_HAMLIB_COMMIT" "$LINUX_HAMLIB_PREFIX"; \
-    cd /; \
-    rm -rf /tmp/wsjtx-hamlib-build; \
     /usr/local/bin/write-wsjtx-ci-manifest \
       normal x86_64 "$IMAGE_GENERATION" "$IMAGE_RECIPE_SHA256"; \
     IMAGE_RECIPE_SHA256="$IMAGE_RECIPE_SHA256" \
@@ -68,47 +86,75 @@ FROM common AS tsan
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-ARG IMAGE_GENERATION=local
-ARG IMAGE_RECIPE_SHA256
 ARG IMAGE_REFRESH_EPOCH
-
-LABEL org.opencontainers.image.title="WSJT-X Noble TSan CI" \
-      org.opencontainers.image.description="Ubuntu 24.04 environment with TSan-instrumented WSJT-X dependencies"
 
 RUN test -n "$IMAGE_REFRESH_EPOCH" && /usr/local/bin/install-packages tsan
 
-COPY .github/scripts/linux-ci-image-config.sh \
-     .github/scripts/fftw-version.sh \
-     .github/scripts/build-fftw.sh \
-     .github/scripts/build-fftw-smoke-linux.sh \
-     .github/scripts/qt-ads-version.sh \
-     .github/scripts/build-qt-ads.sh \
-     .github/scripts/tsan-linux-deps-config.sh \
+COPY .github/scripts/tsan-toolchain-config.sh \
      .github/scripts/qt5-source-config.sh \
-     .github/scripts/boost-version.sh \
      .github/scripts/build-qt-tsan-linux.sh \
+     /usr/local/share/wsjtx-ci/
+RUN chmod +x /usr/local/share/wsjtx-ci/build-qt-tsan-linux.sh \
+    && /usr/local/share/wsjtx-ci/build-qt-tsan-linux.sh --skip-manifest /opt/wsjtx/tsan/qt
+
+COPY .github/scripts/fftw-version.sh \
+     .github/scripts/build-fftw.sh \
+     /usr/local/share/wsjtx-ci/
+RUN set -eux; \
+    chmod +x /usr/local/share/wsjtx-ci/build-fftw.sh; \
+    FFTW_ARCH=x86_64 CC=gcc-13 /usr/local/share/wsjtx-ci/build-fftw.sh /opt/wsjtx/fftw
+
+COPY .github/scripts/qt-ads-version.sh \
+     .github/scripts/build-qt-ads.sh \
+     /usr/local/share/wsjtx-ci/
+RUN set -eux; \
+    chmod +x /usr/local/share/wsjtx-ci/build-qt-ads.sh; \
+    . /usr/local/share/wsjtx-ci/tsan-toolchain-config.sh; \
+    CC="$TSAN_CC" CXX="$TSAN_CXX" /usr/local/share/wsjtx-ci/build-qt-ads.sh \
+      --qt-major 5 --qt-prefix /opt/wsjtx/tsan/qt --prefix /opt/wsjtx/tsan/qt-ads \
+      --cxx-flags "$TSAN_SANITIZER_FLAGS"
+
+COPY .github/scripts/tsan-linux-deps-config.sh \
+     .github/scripts/boost-version.sh \
+     .github/scripts/verify-tsan-deps-linux.sh \
      .github/scripts/build-boost-tsan-linux.sh \
      .github/scripts/boost-log-queue.patch \
      .github/scripts/linux-boost-validation.sh \
-     .github/scripts/build-hamlib-tsan-linux.sh \
+     /usr/local/share/wsjtx-ci/
+RUN chmod +x /usr/local/share/wsjtx-ci/build-boost-tsan-linux.sh \
+      /usr/local/share/wsjtx-ci/verify-tsan-deps-linux.sh \
+    && /usr/local/share/wsjtx-ci/build-boost-tsan-linux.sh /opt/wsjtx/tsan/boost-static
+
+COPY .github/scripts/build-hamlib-tsan-linux.sh /usr/local/share/wsjtx-ci/
+RUN chmod +x /usr/local/share/wsjtx-ci/build-hamlib-tsan-linux.sh \
+    && /usr/local/share/wsjtx-ci/build-hamlib-tsan-linux.sh /opt/wsjtx/tsan/hamlib
+
+COPY .github/scripts/linux-ci-image-config.sh \
+     .github/scripts/build-fftw-smoke-linux.sh \
      .github/scripts/linux-ccache-compiler-signature.sh \
-     .github/scripts/verify-tsan-deps-linux.sh \
      .github/scripts/verify-linux-ci-image.sh \
      /usr/local/share/wsjtx-ci/
 COPY tests/dependencies/test_fftw_runtime.c /usr/local/share/wsjtx-ci/
 COPY .github/images/linux-ci/write-manifest.sh /usr/local/bin/write-wsjtx-ci-manifest
 
+ARG IMAGE_CREATED
+ARG IMAGE_GENERATION=local
+ARG IMAGE_REVISION
+ARG IMAGE_RECIPE_SHA256
+LABEL org.opencontainers.image.created="${IMAGE_CREATED}" \
+      org.opencontainers.image.revision="${IMAGE_REVISION}" \
+      org.opencontainers.image.source="https://github.com/WSJTX/wsjtx-internal" \
+      org.opencontainers.image.title="WSJT-X Noble TSan CI" \
+      org.opencontainers.image.description="Ubuntu 24.04 environment with TSan-instrumented WSJT-X dependencies"
+
 RUN set -eux; \
-    chmod +x /usr/local/bin/write-wsjtx-ci-manifest; \
+    chmod +x /usr/local/bin/write-wsjtx-ci-manifest \
+      /usr/local/share/wsjtx-ci/build-fftw-smoke-linux.sh \
+      /usr/local/share/wsjtx-ci/linux-ccache-compiler-signature.sh \
+      /usr/local/share/wsjtx-ci/verify-linux-ci-image.sh; \
     . /usr/local/share/wsjtx-ci/tsan-linux-deps-config.sh; \
     . /usr/local/share/wsjtx-ci/linux-ci-image-config.sh; \
-    FFTW_ARCH=x86_64 CC=gcc-13 /usr/local/share/wsjtx-ci/build-fftw.sh "$LINUX_FFTW_PREFIX"; \
-    /usr/local/share/wsjtx-ci/build-qt-tsan-linux.sh /opt/wsjtx/tsan/qt; \
-    CC="$TSAN_CC" CXX="$TSAN_CXX" /usr/local/share/wsjtx-ci/build-qt-ads.sh \
-      --qt-major 5 --qt-prefix /opt/wsjtx/tsan/qt --prefix /opt/wsjtx/tsan/qt-ads \
-      --cxx-flags "$TSAN_SANITIZER_FLAGS"; \
-    /usr/local/share/wsjtx-ci/build-boost-tsan-linux.sh /opt/wsjtx/tsan/boost-static; \
-    /usr/local/share/wsjtx-ci/build-hamlib-tsan-linux.sh /opt/wsjtx/tsan/hamlib; \
+    tsan_write_dependency_manifest qt /opt/wsjtx/tsan/qt; \
     /usr/local/bin/write-wsjtx-ci-manifest \
       tsan x86_64 "$IMAGE_GENERATION" "$IMAGE_RECIPE_SHA256"; \
     IMAGE_RECIPE_SHA256="$IMAGE_RECIPE_SHA256" \

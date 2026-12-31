@@ -1,14 +1,16 @@
 #ifndef ASTRO_CONTROLLER_HPP
 #define ASTRO_CONTROLLER_HPP
 
+#include <functional>
+#include <optional>
 #include <utility>
 
 #include <QDateTime>
+#include <QDir>
 #include <QObject>
 
 #include "Radio.hpp"
 
-class Configuration;
 class QSettings;
 
 class AstroController final : public QObject
@@ -19,7 +21,13 @@ public:
   using Frequency = Radio::Frequency;
   using FrequencyDelta = Radio::FrequencyDelta;
 
-  explicit AstroController (QSettings * settings, Configuration const * configuration);
+  struct Paths
+  {
+    std::function<QDir ()> azel_directory;
+    std::optional<QDir> data_dir;
+  };
+
+  explicit AstroController (QSettings * settings, Paths paths = {});
   void write_settings () const;
 
   struct Correction
@@ -114,7 +122,7 @@ public:
 
 private:
   QSettings * settings_;
-  Configuration const * configuration_;
+  Paths paths_;
   bool tracking_selected_;
   int doppler_method_;
   bool shift_enabled_ {false};

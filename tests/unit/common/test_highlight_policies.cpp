@@ -93,6 +93,8 @@ private Q_SLOTS:
     QVERIFY (!highlighted_field (options, context).has_value ());
     options.territory2_ = "Canada";
     QCOMPARE (highlighted_field (options, context), std::optional<Field> {Field::CountryName});
+    options.territory2_ = "canada";
+    QCOMPARE (highlighted_field (options, context), std::optional<Field> {Field::CountryName});
   }
 
   void territory_text_preserves_literal_matching_and_other_highlights ()
