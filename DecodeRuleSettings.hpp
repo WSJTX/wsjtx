@@ -31,6 +31,10 @@ namespace DecodeRules
   RuleSettings decode_rule_settings (QByteArray const&);
 
   QString builtin_alert_key (DecodeHighlightingModel::Highlight type);
+  constexpr int maximum_hidden_stations {4096};
+  bool is_valid_hidden_station_callsign (QString const& normalized);
+  QString legacy_switch_settings_key (QString const& key);
+  void copy_settings_codec (QSettings const& source, QSettings& target);
 
   struct HiddenStationEntry final
   {

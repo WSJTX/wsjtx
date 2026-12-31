@@ -156,9 +156,17 @@ void TestRadioCallsign::suggestedPortableBase ()
   QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("PJ2/KD0BTO/P")), QStringLiteral ("KD0BTO"));
   QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("W1AW/4KY")), QStringLiteral ("W1AW"));
   QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("EA8/K1A")), QStringLiteral ("K1A"));
-  auto const is_dxcc_prefix = [] (QString const& token) { return token == QLatin1String {"VP2E"}; };
+  auto const is_dxcc_prefix = [] (QString const& token) {
+    return token == QLatin1String {"VP2E"} || token == QLatin1String {"EA8"}
+      || token == QLatin1String {"F"} || token == QLatin1String {"VE3"};
+  };
   QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("K1A/VP2E"), is_dxcc_prefix), QStringLiteral ("K1A"));
   QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("VP2E/K1A"), is_dxcc_prefix), QStringLiteral ("K1A"));
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("VP2E/K1ABC1"), is_dxcc_prefix), QStringLiteral ("K1ABC1"));
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("EA8/K1ABC/POTA"), is_dxcc_prefix), QStringLiteral ("K1ABC"));
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("F/W1AW/VE3"), is_dxcc_prefix), QStringLiteral ("W1AW"));
+  QCOMPARE (Radio::suggested_portable_base (QStringLiteral ("VE3/POTA"), is_dxcc_prefix), QStringLiteral ("VE3"));
+  QVERIFY (Radio::suggested_portable_base (QStringLiteral ("K1ABC/W1AW/N1XYZ"), is_dxcc_prefix).isEmpty ());
 }
 
 QTEST_GUILESS_MAIN (TestRadioCallsign)

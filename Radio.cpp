@@ -259,24 +259,57 @@ namespace Radio
                                    std::function<bool (QString const&)> const& is_known_prefix)
   {
     auto stripped = callsign_without_operating_suffixes (normalize_callsign (callsign));
+    if (stripped.isEmpty ()) return {};
+    static QRegularExpression const ascii_part {QStringLiteral (R"(\A[A-Z0-9]+\z)")};
+    static QRegularExpression const full_call_shape {QStringLiteral (R"(\A[A-Z0-9]*[A-Z][0-9]+[A-Z]+\z)")};
+    auto const is_valid_part = [&] (QString const& part) {
+      return !part.isEmpty () && part.size () <= 32
+        && ascii_part.match (part).hasMatch () && is_callsign (part);
+    };
     auto const slash_pos = stripped.indexOf (QLatin1Char ('/'));
-    if (slash_pos < 0) return stripped;
+    if (slash_pos < 0) return is_valid_part (stripped) ? stripped : QString {};
+
     auto const parts = stripped.split (QLatin1Char ('/'), Qt::SkipEmptyParts);
     if (parts.size () == 2)
       {
         auto const& left = parts.at (0);
         auto const& right = parts.at (1);
-        static QRegularExpression const full_call_shape {QStringLiteral (R"(^[A-Z0-9]*[A-Z][0-9]+[A-Z]+$)")};
-        bool const left_full = full_call_shape.match (left).hasMatch ();
-        bool const right_full = full_call_shape.match (right).hasMatch ();
-        if (left_full != right_full) return left_full ? left : right;
+        bool const left_valid = is_valid_part (left);
+        bool const right_valid = is_valid_part (right);
+        if (left_valid != right_valid) return left_valid ? left : right;
+        if (!left_valid) return {};
         if (is_known_prefix)
           {
             bool const left_prefix = is_known_prefix (left);
             bool const right_prefix = is_known_prefix (right);
             if (left_prefix != right_prefix) return left_prefix ? right : left;
           }
+        bool const left_full = full_call_shape.match (left).hasMatch ();
+        bool const right_full = full_call_shape.match (right).hasMatch ();
+        if (left_full != right_full) return left_full ? left : right;
+        auto const base = base_callsign (stripped);
+        return is_valid_part (base) ? base : QString {};
       }
-    return base_callsign (stripped);
+
+    QStringList valid_parts;
+    for (auto const& part : parts)
+      if (is_valid_part (part) && !valid_parts.contains (part)) valid_parts << part;
+    if (valid_parts.isEmpty ()) return {};
+    if (valid_parts.size () == 1) return valid_parts.first ();
+
+    if (is_known_prefix)
+      {
+        QStringList non_prefixes;
+        for (auto const& part : valid_parts)
+          if (!is_known_prefix (part)) non_prefixes << part;
+        if (non_prefixes.size () == 1) return non_prefixes.first ();
+        if (!non_prefixes.isEmpty ()) valid_parts = std::move (non_prefixes);
+      }
+
+    QStringList full_calls;
+    for (auto const& part : valid_parts)
+      if (full_call_shape.match (part).hasMatch ()) full_calls << part;
+    if (full_calls.size () == 1) return full_calls.first ();
+    return {};
   }
 }

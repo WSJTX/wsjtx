@@ -894,6 +894,68 @@ private Q_SLOTS:
     QVERIFY (profile.custom.rules == migrated.custom.rules);
     QVERIFY (profile.builtins == migrated.builtins);
   }
+
+  void legacy_ignore_overflow_dual_flags_and_fresh_profile_boundaries ()
+  {
+    QTemporaryDir directory;
+    QVERIFY (directory.isValid ());
+
+    // >4,096 distinct stations in ignore.list fails migration cleanly without leaving 4,097 in memory.
+    auto const overflow_ignore = directory.filePath ("overflow-ignore.list");
+    {
+      QFile file {overflow_ignore};
+      QVERIFY (file.open (QIODevice::WriteOnly | QIODevice::Text));
+      for (int i = 0; i < maximum_hidden_stations + 1; ++i)
+        file.write (QStringLiteral ("K%1%2%3%4,\n")
+          .arg (i % 10)
+          .arg (QChar {'A' + (i / 10) % 26})
+          .arg (QChar {'A' + (i / 260) % 26})
+          .arg (QChar {'A' + (i / 6760) % 26}).toUtf8 ());
+    }
+    {
+      QSettings root {directory.filePath ("overflow.ini"), QSettings::IniFormat};
+      root.setValue ("Common/HideIgnored", true);
+      auto const pending = load_decode_rule_profile (root, overflow_ignore);
+      QCOMPARE (pending.status, RuleSettingsStatus::MigrationPending);
+      QVERIFY (pending.builtins.hidden_stations.isEmpty ());
+    }
+
+    // Fresh/reset profile (no legacy Configuration/Common keys) does not reimport shared ignore.list.
+    auto const small_ignore = directory.filePath ("small-ignore.list");
+    {
+      QFile file {small_ignore};
+      QVERIFY (file.open (QIODevice::WriteOnly | QIODevice::Text));
+      file.write ("W1AW/P,\n");
+    }
+    {
+      QSettings fresh {directory.filePath ("fresh.ini"), QSettings::IniFormat};
+      auto const profile = load_decode_rule_profile (fresh, small_ignore);
+      QCOMPARE (profile.status, RuleSettingsStatus::Valid);
+      QVERIFY (profile.builtins.hidden_stations.isEmpty ());
+      QCOMPARE (profile.imported_paused_ignore_entries, 0);
+    }
+
+    // Migrated profile with both HideIgnored and IgnoreIgnored preserves base-call Wait & Reply/Call matching.
+    {
+      QSettings dual {directory.filePath ("dual.ini"), QSettings::IniFormat};
+      dual.setValue ("Common/HideIgnored", true);
+      dual.setValue ("Common/IgnoreIgnored", true);
+      auto const profile = load_decode_rule_profile (dual, small_ignore);
+      QCOMPARE (profile.status, RuleSettingsStatus::Valid);
+      QVERIFY (profile.builtins.matches_hidden_station (QStringLiteral ("W1AW/P")));
+      QVERIFY (!profile.builtins.matches_hidden_station (QStringLiteral ("W1AW")));
+      QVERIFY (profile.builtins.skips_station (QStringLiteral ("W1AW/P")));
+      QVERIFY (!profile.builtins.skips_station (QStringLiteral ("W1AW")));
+      QVERIFY (profile.builtins.skips_station (QStringLiteral ("W1AW"), true));
+    }
+
+    QCOMPARE (legacy_switch_settings_key (QStringLiteral ("Blacklisted")), QStringLiteral ("Configuration/Blacklisted"));
+    QCOMPARE (legacy_switch_settings_key (QStringLiteral ("Whitelisted")), QStringLiteral ("Configuration/Whitelisted"));
+    QCOMPARE (legacy_switch_settings_key (QStringLiteral ("HideEU")), QStringLiteral ("Common/HideEU"));
+    QVERIFY (is_valid_hidden_station_callsign (QStringLiteral ("W1AW/4KY")));
+    QVERIFY (!is_valid_hidden_station_callsign (QStringLiteral ("W1ÄW")));
+    QVERIFY (!is_valid_hidden_station_callsign (QStringLiteral ("ABC")));
+  }
 };
 
 QTEST_GUILESS_MAIN (TestDecodeRuleSettings)

@@ -56,7 +56,7 @@ namespace HighlightPolicies
         if (!candidate.is_target_) continue;
         auto const country = context.country_name_ (candidate.full_callsign_);
         for (auto const& territory : territories)
-          if (country.contains (territory))
+          if (country.contains (territory, Qt::CaseInsensitive))
             {
               highlights << WorkedStatusMatch {candidate.full_callsign_, DecodeRules::Field::CountryName};
               break;

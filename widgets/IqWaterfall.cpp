@@ -294,6 +294,14 @@ void IqWaterfall::removeCallLabels (std::function<bool (QString const&, Waterfal
   if (markers_.size () != previous_count) update ();
 }
 
+void IqWaterfall::removeCallLabelsWhere (std::function<bool (QString const&, WaterfallCalls::Kind, QString const&)> const& remove)
+{
+  auto const previous_count = markers_.size ();
+  for (auto it = markers_.begin (); it != markers_.end ();)
+    it = remove (it.key (), it->kind, it->line) ? markers_.erase (it) : std::next (it);
+  if (markers_.size () != previous_count) update ();
+}
+
 void IqWaterfall::clearCallsWhere (std::function<bool (QString const& line)> const& drop)
 {
   for (auto it = markers_.begin (); it != markers_.end ();)

@@ -64,7 +64,7 @@ private Q_SLOTS:
               QString const name = !include_wae || QString {call}.startsWith ("TA2") ? "AS Turkey" : "EU Turkey";
               auto const row = QString {"%1-%2-%3"}.arg (include_wae ? "WAE" : "DXCC").arg (call).arg (territory);
               QTest::newRow (qPrintable (row)) << include_wae << QString {call} << QString {territory}
-                                             << name.contains (territory);
+                                             << name.contains (territory, Qt::CaseInsensitive);
             }
         for (auto const * call : {"2M0BDR", "G0FBJ"})
           for (auto const * territory : {"Scotland", "Shetland"})

@@ -2,6 +2,7 @@
 #include "Radio.hpp"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,7 +15,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <filesystem>
 #include <utility>
 
 namespace
@@ -424,7 +424,6 @@ namespace
   constexpr char keep_callers_key[] {"KeepCallersVisible"};
   constexpr char show_hidden_callers_key[] {"ShowHiddenCallers"};
   constexpr char hidden_stations_key[] {"hiddenStations"};
-  constexpr int maximum_hidden_stations {4096};
   constexpr int maximum_hidden_station_bytes {640 * 1024};
   constexpr int hidden_stations_member_bytes {sizeof (",\"hiddenStations\":") - 1};
 
@@ -624,17 +623,13 @@ namespace
     QSet<QString> hidden_calls;
     for (auto const& entry : rules.hidden_stations)
       {
-        if (entry.callsign_.isEmpty () || entry.callsign_.size () > 32
-            || entry.callsign_ != Radio::normalize_callsign (entry.callsign_)
-            || !call_pattern.match (entry.callsign_).hasMatch ()
-            || !Radio::is_callsign (entry.callsign_)
+        if (!is_valid_hidden_station_callsign (entry.callsign_)
             || hidden_calls.contains (entry.callsign_))
           return false;
         hidden_calls.insert (entry.callsign_);
         if (!entry.portable_base_.isEmpty ()
-            && (entry.portable_base_.size () > 32 || entry.portable_base_.contains (QLatin1Char ('/'))
-                || entry.portable_base_ != Radio::normalize_callsign (entry.portable_base_)
-                || !call_pattern.match (entry.portable_base_).hasMatch () || !Radio::is_callsign (entry.portable_base_)
+            && (entry.portable_base_.contains (QLatin1Char ('/'))
+                || !is_valid_hidden_station_callsign (entry.portable_base_)
                 || !Radio::callsign_matches_station (entry.callsign_, entry.portable_base_, true))) return false;
       }
     return true;
@@ -658,13 +653,9 @@ namespace
   {
     if (path.isEmpty ()) return true;
 
-    std::error_code error;
-    auto const native_path = std::filesystem::u8path (path.toStdString ());
-    auto const status = std::filesystem::symlink_status (native_path, error);
-    if (status.type () == std::filesystem::file_type::not_found
-        && (!error || error == std::errc::no_such_file_or_directory))
-      return true;
-    if (error || !std::filesystem::is_regular_file (native_path, error)) return false;
+    QFileInfo const info {path};
+    if (!info.exists () && !info.isSymLink ()) return true;
+    if (!info.isFile ()) return false;
 
     QFile file {path};
     if (!file.open (QIODevice::ReadOnly | QIODevice::Text)) return false;
@@ -675,21 +666,27 @@ namespace
     bool const skip_only = !hide && profile.builtins.enabled (QStringLiteral ("IgnoreIgnored"));
     bool const enabled = hide || skip_only;
     static QRegularExpression const separator {QStringLiteral (R"([,\r\n]+)")};
-    static QRegularExpression const call_pattern {QStringLiteral (R"(\A[A-Z0-9/]+\z)")};
     QSet<QString> seen;
-    auto& entries = profile.builtins.hidden_stations;
+    QList<HiddenStationEntry> imported;
     for (auto const& raw : text.split (separator, Qt::SkipEmptyParts))
       {
         auto const call = Radio::normalize_callsign (raw);
-        if (call.isEmpty () || call.size () > 32 || seen.contains (call)
-            || !call_pattern.match (call).hasMatch () || !Radio::is_callsign (call))
+        if (seen.contains (call) || !is_valid_hidden_station_callsign (call))
           continue;
+        if (imported.size () >= maximum_hidden_stations) return false;
         seen.insert (call);
-        entries << HiddenStationEntry {call, false, enabled, skip_only};
-        if (entries.size () > maximum_hidden_stations) return false;
+        imported << HiddenStationEntry {call, false, enabled, skip_only};
       }
-    if (!enabled) profile.imported_paused_ignore_entries = entries.size ();
+    profile.builtins.hidden_stations = std::move (imported);
+    if (!enabled) profile.imported_paused_ignore_entries = profile.builtins.hidden_stations.size ();
     return true;
+  }
+
+  bool has_legacy_profile_settings (QSettings const& root)
+  {
+    auto const groups = root.childGroups ();
+    return groups.contains (QStringLiteral ("Configuration"))
+      || groups.contains (QStringLiteral ("Common"));
   }
 
   DecodeRuleProfile legacy_profile (QSettings const& root)
@@ -908,6 +905,60 @@ namespace DecodeRules
   }
 
 
+  bool is_valid_hidden_station_callsign (QString const& normalized)
+  {
+    static QRegularExpression const call_pattern {QStringLiteral (R"(\A[A-Z0-9/]+\z)")};
+    return !normalized.isEmpty () && normalized.size () <= 32
+      && normalized == Radio::normalize_callsign (normalized)
+      && call_pattern.match (normalized).hasMatch ()
+      && Radio::is_callsign (normalized);
+  }
+
+  QString legacy_switch_settings_key (QString const& key)
+  {
+    for (auto const& entry : configuration_switches)
+      if (key == QLatin1String {entry.key}) return QStringLiteral ("Configuration/") + key;
+    for (auto entry : common_switches)
+      if (key == QLatin1String {entry}) return QStringLiteral ("Common/") + key;
+    return {};
+  }
+
+  void copy_settings_codec (QSettings const& source, QSettings& target)
+  {
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    if (auto * codec = source.iniCodec ()) target.setIniCodec (codec);
+#else
+    Q_UNUSED (source)
+    Q_UNUSED (target)
+#endif
+  }
+
+  namespace
+  {
+    bool matches_normalized_sender (HiddenStationEntry const& entry, QString const& normalized_sender,
+                                    QStringList const& sender_parts)
+    {
+      auto const& raw_target = entry.include_portable_ && !entry.portable_base_.isEmpty ()
+        ? entry.portable_base_ : entry.callsign_;
+      auto const target = Radio::normalize_callsign (raw_target);
+      if (target.isEmpty ()) return false;
+      if (normalized_sender == target) return true;
+      if (!entry.include_portable_) return false;
+      for (auto const& part : sender_parts)
+        if (part == target) return true;
+      if (target.contains (QLatin1Char ('/')))
+        {
+          auto const target_base = Radio::suggested_portable_base (target);
+          if (!target_base.isEmpty () && target_base != target)
+            {
+              for (auto const& part : sender_parts)
+                if (part == target_base) return true;
+            }
+        }
+      return false;
+    }
+  }
+
   bool operator == (HiddenStationEntry const& lhs, HiddenStationEntry const& rhs)
   {
     return lhs.callsign_ == rhs.callsign_ && lhs.include_portable_ == rhs.include_portable_
@@ -928,9 +979,23 @@ namespace DecodeRules
 
   bool BuiltinRuleSettings::matches_hidden_station (QStringView sender, HiddenStationEntry * matched) const
   {
-    if (sender.isEmpty ()) return false;
-    auto const entry = std::find_if (hidden_stations.cbegin (), hidden_stations.cend (), [sender] (auto const& item) {
-      return item.enabled_ && !item.skip_only_ && item.matches (sender);
+    if (sender.isEmpty () || hidden_stations.isEmpty ()) return false;
+    auto const normalized_sender = Radio::normalize_callsign (sender);
+    if (normalized_sender.isEmpty ()) return false;
+    QStringList sender_parts;
+    bool parts_split {false};
+    auto const ensure_parts = [&] () -> QStringList const& {
+      if (!parts_split)
+        {
+          sender_parts = normalized_sender.split (QLatin1Char ('/'), Qt::SkipEmptyParts);
+          parts_split = true;
+        }
+      return sender_parts;
+    };
+    auto const entry = std::find_if (hidden_stations.cbegin (), hidden_stations.cend (), [&] (auto const& item) {
+      if (!item.enabled_ || item.skip_only_) return false;
+      if (!item.include_portable_) return normalized_sender == Radio::normalize_callsign (item.callsign_);
+      return matches_normalized_sender (item, normalized_sender, ensure_parts ());
     });
     if (entry == hidden_stations.cend ()) return false;
     if (matched) *matched = *entry;
@@ -939,11 +1004,28 @@ namespace DecodeRules
 
   bool BuiltinRuleSettings::skips_station (QStringView sender, bool legacy_wait_reply_match) const
   {
-    if (sender.isEmpty ()) return false;
-    auto const base = legacy_wait_reply_match ? Radio::base_callsign (Radio::normalize_callsign (sender)) : QString {};
-    return std::any_of (hidden_stations.cbegin (), hidden_stations.cend (), [sender, &base] (auto const& entry) {
-      return entry.enabled_ && (entry.matches (sender)
-        || (entry.skip_only_ && !entry.include_portable_ && !base.isEmpty () && Radio::base_callsign (entry.callsign_) == base));
+    if (sender.isEmpty () || hidden_stations.isEmpty ()) return false;
+    auto const normalized_sender = Radio::normalize_callsign (sender);
+    if (normalized_sender.isEmpty ()) return false;
+    auto const base = legacy_wait_reply_match ? Radio::base_callsign (normalized_sender) : QString {};
+    bool const legacy_ignore = legacy_wait_reply_match && enabled (QStringLiteral ("IgnoreIgnored"));
+    QStringList sender_parts;
+    bool parts_split {false};
+    auto const ensure_parts = [&] () -> QStringList const& {
+      if (!parts_split)
+        {
+          sender_parts = normalized_sender.split (QLatin1Char ('/'), Qt::SkipEmptyParts);
+          parts_split = true;
+        }
+      return sender_parts;
+    };
+    return std::any_of (hidden_stations.cbegin (), hidden_stations.cend (), [&] (auto const& entry) {
+      if (!entry.enabled_) return false;
+      bool const direct = entry.include_portable_
+        ? matches_normalized_sender (entry, normalized_sender, ensure_parts ())
+        : normalized_sender == Radio::normalize_callsign (entry.callsign_);
+      return direct || ((entry.skip_only_ || legacy_ignore) && !entry.include_portable_ && !base.isEmpty ()
+                        && Radio::base_callsign (entry.callsign_) == base);
     });
   }
 
@@ -1001,6 +1083,7 @@ namespace DecodeRules
   {
     // QSettings retains its first error. Isolate migration so later attempts can succeed.
     QSettings root {source.fileName (), source.format ()};
+    copy_settings_codec (source, root);
     root.beginGroup (source.group ());
     root.sync ();
     bool const malformed = source.status () == QSettings::FormatError || root.status () == QSettings::FormatError;
@@ -1015,19 +1098,22 @@ namespace DecodeRules
             return saved;
           }
         auto fallback = legacy_profile (root);
-        populate_legacy_hidden_stations (fallback, legacy_ignore_list_path);
+        if (!populate_legacy_hidden_stations (fallback, legacy_ignore_list_path))
+          fallback.builtins.hidden_stations.clear ();
         fallback.status = saved.status == RuleSettingsStatus::UnsupportedVersion
           ? RuleSettingsStatus::UnsupportedVersion : RuleSettingsStatus::Invalid;
         return fallback;
       }
 
+    auto const effective_ignore_path = has_legacy_profile_settings (root) ? legacy_ignore_list_path : QString {};
     auto result = legacy_profile (root);
     if (malformed || result.status != RuleSettingsStatus::Valid)
       {
-        populate_legacy_hidden_stations (result, legacy_ignore_list_path);
+        if (!populate_legacy_hidden_stations (result, effective_ignore_path))
+          result.builtins.hidden_stations.clear ();
         if (result.status == RuleSettingsStatus::Valid) result.status = RuleSettingsStatus::Invalid;
       }
-    else if (!migrate_profile (root, result, legacy_ignore_list_path))
+    else if (!migrate_profile (root, result, effective_ignore_path))
       result.status = RuleSettingsStatus::MigrationPending;
     return result;
   }
@@ -1036,6 +1122,7 @@ namespace DecodeRules
   {
     if (source.status () == QSettings::FormatError) return std::nullopt;
     QSettings root {source.fileName (), source.format ()};
+    copy_settings_codec (source, root);
     root.beginGroup (source.group ());
     root.sync ();
     if (root.status () != QSettings::NoError) return std::nullopt;
@@ -1049,7 +1136,9 @@ namespace DecodeRules
     if (!valid_builtin_rules (recovered.builtins))
       recovered.builtins.colors = DecodeHighlightingModel::default_items ();
     if (recovered.custom.status != RuleSettingsStatus::Valid) recovered.custom = {};
-    if (!populate_legacy_hidden_stations (recovered, legacy_ignore_list_path)) return std::nullopt;
+    auto const effective_ignore_path = (has_unified || has_legacy_profile_settings (root))
+      ? legacy_ignore_list_path : QString {};
+    if (!populate_legacy_hidden_stations (recovered, effective_ignore_path)) return std::nullopt;
     auto const document = profile_document (recovered.custom.rules, recovered.builtins);
     if (document.isEmpty ()) return std::nullopt;
 
@@ -1082,6 +1171,7 @@ namespace DecodeRules
   {
     if (root.status () == QSettings::FormatError) return false;
     QSettings writer {root.fileName (), root.format ()};
+    copy_settings_codec (root, writer);
     writer.beginGroup (root.group ());
     writer.sync ();
     auto const update = decode_rule_profile_update (writer, rules, builtins);

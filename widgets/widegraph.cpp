@@ -665,6 +665,14 @@ void WideGraph::removeCallLabels (std::function<bool (QString const&, WaterfallC
   if (m_calls.removeCalls (remove)) refreshCalls ();
 }
 
+void WideGraph::removeCallLabelsWhere (std::function<bool (QString const&, WaterfallCalls::Kind, QString const&)> const& remove)
+{
+  if (m_calls.removeLabels ([&remove] (WaterfallCalls::Label const& label) {
+    return remove (label.call, label.kind, label.line);
+  }))
+    refreshCalls ();
+}
+
 void WideGraph::setJttyCallsFromFile (bool fromFile)
 {
   if (fromFile == m_calls.fromFile ()) return;
