@@ -113,6 +113,8 @@ set (wsjt_qt_CXXSRCS
   logbook/EmeCabrillo.cpp
   logbook/SunNoise.cpp
   widgets/SunNoiseDialog.cpp
+  Decoder/DecodeMargin.cpp
+  widgets/DecodeMarginDialog.cpp
   widgets/DaysCalendar.cpp
   widgets/WantedDaysControl.cpp
   widgets/EmeCabrilloDialog.cpp

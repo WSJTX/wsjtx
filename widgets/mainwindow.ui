@@ -5347,6 +5347,7 @@ Double-click to reset to the standard 73 message</string>
     <addaction name="actionSolve_FreqCal"/>
     <addaction name="separator"/>
     <addaction name="actionSun_noise_predictor"/>
+    <addaction name="actionDecoding_margin"/>
    </widget>
    <addaction name="menuFile"/>
    <addaction name="menuConfig"/>
@@ -5709,6 +5710,14 @@ Double-click to reset to the standard 73 message</string>
    </property>
    <property name="toolTip">
     <string>Predict the cold-sky-to-Sun and cold-sky-to-Moon noise steps in dB, above 1 GHz, from your receiver, dish and the day's solar flux</string>
+   </property>
+  </action>
+  <action name="actionDecoding_margin">
+   <property name="text">
+    <string>Decoding margin ...</string>
+   </property>
+   <property name="toolTip">
+    <string>How much noise recordings can take and still decode</string>
    </property>
   </action>
   <action name="actionMeasure_reference_spectrum">

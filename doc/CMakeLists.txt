@@ -97,6 +97,7 @@ set (UG_IMGS
   images/cqchoice.png
   images/CQoffset_cb.png
   images/cqtype.png
+  images/decode-margin.png
   images/decode-menu.png
   images/diagnostic.png
   images/docked-workspace.png
