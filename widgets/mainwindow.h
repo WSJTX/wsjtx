@@ -43,6 +43,7 @@
 #include "Network/PSKReporter.hpp"
 #include "Network/Cloudlog.hpp"
 #include "logbook/logbook.h"
+#include "logbook/QsoPower.hpp"
 #include "astro.h"
 #include "widgets/QSYMessageCreator.h"
 #include "widgets/QSYMessage.h"
@@ -545,6 +546,7 @@ private:
   QScopedPointer<CabrilloLogWindow> m_contestLogWindow;
   QScopedPointer<ColorHighlighting> m_colorHighlighting;
   Transceiver::TransceiverState m_rigState;
+  QsoPower m_qsoPower;
   Frequency  m_lastDialFreq;
   QString m_lastBand;
   QString m_lastCallsign;

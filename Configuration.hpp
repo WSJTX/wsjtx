@@ -148,6 +148,7 @@ public:
   QString highlight_blue_callsigns() const;
   QString voicesPath() const;
   bool PWR_and_SWR() const;
+  bool log_rig_power () const;
   bool check_SWR() const;
 
   void setEU_VHF_Contest();

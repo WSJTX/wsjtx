@@ -1630,6 +1630,19 @@ other hardware interface for PTT.</string>
           <string>Rig Data</string>
          </property>
          <layout class="QGridLayout" name="gridLayout_25">
+          <item row="0" column="1">
+           <widget class="QCheckBox" name="log_rig_power_check_box">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
+            <property name="toolTip">
+             <string>Fill in Tx power with the highest power reported by the rig during this QSO, excluding Tune. The value in watts is included in ADIF and UDP logs.</string>
+            </property>
+            <property name="text">
+             <string>Log rig power</string>
+            </property>
+           </widget>
+          </item>
           <item row="0" column="3">
            <widget class="QCheckBox" name="check_SWR_check_box">
             <property name="toolTip">

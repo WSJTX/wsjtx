@@ -35,3 +35,7 @@ add_test (test_emulate_split_transceiver test_emulate_split_transceiver)
 add_executable (test_bwf_file test_bwf_file.cpp)
 target_link_libraries (test_bwf_file wsjt_qt wsjt_qtmm Qt5::Test Qt5::Multimedia)
 add_test (test_bwf_file test_bwf_file)
+
+add_executable (test_qso_power test_qso_power.cpp)
+target_link_libraries (test_qso_power Qt5::Test)
+add_test (test_qso_power test_qso_power)

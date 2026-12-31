@@ -30,7 +30,7 @@ public:
   void initLogQSO(QString const& hisCall, QString const& hisGrid, QString mode,
                   QString const& rptSent, QString const& rptRcvd, QDateTime const& dateTimeOn,
                   QDateTime const& dateTimeOff, Radio::Frequency dialFreq, 
-                  bool noSuffix, QString xSent, QString xRcvd);
+                  bool noSuffix, QString xSent, QString xRcvd, QString const& rigPower);
 
 public slots:
   void accept();
@@ -62,6 +62,7 @@ private:
   Configuration const * m_config;
   LogBook * m_log;
   QString m_txPower;
+  QString m_rigPower;
   QString m_comments;
   QString m_comments_temp = "";
   Radio::Frequency m_dialFreq;

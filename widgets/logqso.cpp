@@ -214,7 +214,8 @@ void LogQSO::storeSettings () const
 void LogQSO::initLogQSO(QString const& hisCall, QString const& hisGrid, QString mode,
                         QString const& rptSent, QString const& rptRcvd,
                         QDateTime const& dateTimeOn, QDateTime const& dateTimeOff,
-                        Radio::Frequency dialFreq, bool noSuffix, QString xSent, QString xRcvd)
+                        Radio::Frequency dialFreq, bool noSuffix, QString xSent, QString xRcvd,
+                        QString const& rigPower)
 {
   if(!isHidden()) return;
 
@@ -234,14 +235,9 @@ void LogQSO::initLogQSO(QString const& hisCall, QString const& hisGrid, QString 
   }
   if (hisGrid == "" && m_config->ZZ00()) ui->grid->setText("ZZ00");
   ui->name->clear ();
-  if (ui->cbTxPower->isChecked ())
-    {
-      ui->txPower->setText (m_txPower);
-    }
-  else
-    {
-      ui->txPower->clear ();
-    }
+  m_rigPower = rigPower;
+  ui->txPower->setText (!rigPower.isEmpty () ? rigPower :
+                        ui->cbTxPower->isChecked () ? m_txPower : QString {});
   if (ui->cbFreqRx->isChecked ())
     {
       ui->freqRx->setText (m_freqRx);
@@ -373,7 +369,9 @@ void LogQSO::accept()
   auto dateTimeOff = ui->end_date_time->dateTime ();
   auto band = ui->band->text ();
   auto name = ui->name->text ();
-  m_txPower = ui->txPower->text ();
+  auto const txPower = ui->txPower->text ();
+  // An automatic reading must never become the default for another QSO.
+  if (m_rigPower.isEmpty () || txPower != m_rigPower) m_txPower = txPower;
   auto strDialFreq = QString::number (m_dialFreq / 1.e6,'f',6);
   auto operator_call = ui->loggedOperator->text ();
   auto xsent = ui->exchSent->text ();
@@ -444,7 +442,7 @@ void LogQSO::accept()
       dateTimeOff.date().toString("yyyy-MM-dd,") +
       dateTimeOff.time().toString("hh:mm:ss,") + hisCall + "," +
       hisGrid + "," + strDialFreq + "," + mode +
-      "," + rptSent + "," + rptRcvd + "," + m_txPower +
+      "," + rptSent + "," + rptRcvd + "," + txPower +
       "," + m_comments + "," + name + "," + prop_mode +
       "," + satellite + "," + sat_mode + "," + m_freqRx;
     QTextStream out(&f);
@@ -466,7 +464,7 @@ void LogQSO::accept()
                     , mode
                     , rptSent
                     , rptRcvd
-                    , m_txPower
+                    , txPower
                     , m_comments
                     , name
                     , dateTimeOn
@@ -492,7 +490,7 @@ void LogQSO::accept()
                                         , strDialFreq
                                         , m_myCall
                                         , m_myGrid
-                                        , m_txPower
+                                        , txPower
                                         , operator_call
                                         , xsent
                                         , xrcvd
