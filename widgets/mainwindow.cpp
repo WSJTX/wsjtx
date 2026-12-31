@@ -9497,7 +9497,6 @@ void MainWindow::refreshPileupList()
       QString t="";
       QString t0="";
       std::fill(m_callers.begin(), m_callers.end(), QString {});
-      int outIndex {0};
       for(int i=0; i<qMin(nlist, MaxQ65PileupCallers); i++) {
         memcpy(line,&list[Q65_CALLER_ROW_WIDTH*i],sizeof line);
 
@@ -9511,7 +9510,8 @@ void MainWindow::refreshPileupList()
         }
 
         t0=QString::fromLatin1(line, sizeof line)+"\n";
-        m_callers[outIndex++]=t0;
+        // Clicks use the printed row number even when earlier callers are hidden.
+        m_callers[i]=t0;
         t+=t0;
       }
       m_ActiveStationsWidget->setClickOK(false);
