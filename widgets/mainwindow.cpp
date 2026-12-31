@@ -3563,7 +3563,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
   SpecOp nContest0=m_specOp;
   auto psk_on = m_config.spot_to_psk_reporter ();
   if (QDialog::Accepted == m_config.exec ()) {
-    if (!m_config.log_rig_power ()) m_qsoPower.clear ();
+    if (!m_config.logRigPower ()) m_qsoPower.clear ();
     checkMSK144ContestType();
     if (m_config.my_callsign () != callsign) {
       m_baseCall = Radio::base_callsign (m_config.my_callsign ());
@@ -10597,7 +10597,7 @@ void MainWindow::on_logQSOButton_clicked()                 //Log QSO button
   m_logDlg->initLogQSO (m_hisCall, grid, m_mode, m_rptSent, m_rptRcvd,
                         m_dateTimeQSOOn, dateTimeQSOOff, m_freqNominal +
                         ui->TxFreqSpinBox->value(), m_noSuffix, m_xSent, m_xRcvd,
-                        m_config.log_rig_power () ? m_qsoPower.watts () : QString {});
+                        m_config.logRigPower () ? m_qsoPower.watts () : QString {});
   m_inQSOwith="";
   if (ui->respondComboBox->isVisible() && ui->respondComboBox->currentText() != "CQ: None") {
         Dpoints=0;                          // reset points
@@ -12454,7 +12454,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
     }
   }
 
-  if (m_config.log_rig_power ())
+  if (m_config.logRigPower ())
     m_qsoPower.observe (s.power (), m_transmitting && s.ptt (), m_tune || m_tuneup);
 
   // Display PWR and SWR

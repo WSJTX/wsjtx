@@ -1105,7 +1105,7 @@ bool Configuration::filters_for_Wait_and_Pounce_only() const {return m_->filters
 bool Configuration::filters_for_word2() const {return m_->filters_for_word2_;}
 bool Configuration::twoDays() const {return m_->twoDays_;}
 bool Configuration::PWR_and_SWR () const {return m_->PWR_and_SWR_;}
-bool Configuration::log_rig_power () const {return PWR_and_SWR () && m_->log_rig_power_;}
+bool Configuration::logRigPower () const {return PWR_and_SWR () && m_->log_rig_power_;}
 bool Configuration::check_SWR () const {return m_->check_SWR_;}
 bool Configuration::x2ToneSpacing() const {return m_->x2ToneSpacing_;}
 bool Configuration::x4ToneSpacing() const {return m_->x4ToneSpacing_;}

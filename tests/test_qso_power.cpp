@@ -2,12 +2,14 @@
 #include <QtTest>
 #include "logbook/QsoPower.hpp"
 
+/** Check how rig meter readings are collected and formatted for logging. */
 class TestQsoPower : public QObject
 {
   Q_OBJECT
 
 private Q_SLOTS:
-  void peak_survives_receive ()
+  /** Verify that receive preserves the peak until the contact is cleared. */
+  void peakSurvivesReceive ()
   {
     QsoPower power;
     power.observe (20000, true, false);
@@ -19,7 +21,8 @@ private Q_SLOTS:
     QVERIFY (power.watts ().isEmpty ());
   }
 
-  void ignore_tune_receive_and_missing_readings ()
+  /** Check that only valid transmit readings contribute, even below one watt. */
+  void ignoreTuneReceiveAndMissingReadings ()
   {
     QsoPower power;
     power.observe (100000, true, true);
