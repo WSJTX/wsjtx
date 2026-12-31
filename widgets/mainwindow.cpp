@@ -3563,6 +3563,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
   SpecOp nContest0=m_specOp;
   auto psk_on = m_config.spot_to_psk_reporter ();
   if (QDialog::Accepted == m_config.exec ()) {
+    if (!m_config.logRigPower ()) m_qsoPower.clear ();
     checkMSK144ContestType();
     if (m_config.my_callsign () != callsign) {
       m_baseCall = Radio::base_callsign (m_config.my_callsign ());
@@ -9806,6 +9807,7 @@ void MainWindow::TxAgain()
 
 void MainWindow::clearDX ()
 {
+  m_qsoPower.clear ();
   set_dateTimeQSO (-1);
   if (m_QSOProgress != CALLING) {
     auto_tx_mode (false);
@@ -10444,6 +10446,7 @@ void MainWindow::on_dxCallEntry_textChanged (QString const& call)
     return;
   }
   set_dateTimeQSO (-1);  // reset the QSO start time when DXCall changes
+  m_qsoPower.clear ();
   m_hisCall = call;
   if(m_QSYMessageCreatorWidget) m_QSYMessageCreatorWidget->getDxBase(QString(Radio::base_callsign(call)));
   if (!blocked) ui->dxGridEntry->clear();  // conditional because not always useful with highlightDXCall/DXGrid feature
@@ -10593,7 +10596,8 @@ void MainWindow::on_logQSOButton_clicked()                 //Log QSO button
 
   m_logDlg->initLogQSO (m_hisCall, grid, m_mode, m_rptSent, m_rptRcvd,
                         m_dateTimeQSOOn, dateTimeQSOOff, m_freqNominal +
-                        ui->TxFreqSpinBox->value(), m_noSuffix, m_xSent, m_xRcvd);
+                        ui->TxFreqSpinBox->value(), m_noSuffix, m_xSent, m_xRcvd,
+                        m_config.logRigPower () ? m_qsoPower.watts () : QString {});
   m_inQSOwith="";
   if (ui->respondComboBox->isVisible() && ui->respondComboBox->currentText() != "CQ: None") {
         Dpoints=0;                          // reset points
@@ -10629,6 +10633,7 @@ void MainWindow::acceptQSO (QDateTime const& QSO_date_off, QString const& call, 
 {
   QString date = QSO_date_on.toString("yyyyMMdd");
   m_lastloggedcall=call; //ft8md
+  m_qsoPower.clear ();
   if (!m_logBook.add (call, grid, m_config.bands()->find(dial_freq), mode, ADIF))
     {
       MessageBox::warning_message (this, tr ("Log file error"),
@@ -12070,6 +12075,7 @@ void MainWindow::on_bandComboBox_activated (int index)
 
 void MainWindow::band_changed (Frequency f)
 {
+  m_qsoPower.clear ();
   msk144qsy = false;  // MSK144 QSY
   // Don't allow a7 decodes during the first period because they can be leftovers from the previous band
   no_a7_decodes = true;
@@ -12447,6 +12453,9 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
       m_tx_when_ready = false;
     }
   }
+
+  if (m_config.logRigPower ())
+    m_qsoPower.observe (s.power (), m_transmitting && s.ptt (), m_tune || m_tuneup);
 
   // Display PWR and SWR
   if(m_config.PWR_and_SWR()) {

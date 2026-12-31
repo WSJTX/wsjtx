@@ -26,6 +26,13 @@ image::RadioTab.png[align="center",alt="Radio Tab"]
 
 +
 
+* In *Rig Data*, enable *Read and display PWR and SWR* and select
+  *Log rig power* to fill in the highest reported transmit power for
+  each QSO, in watts. Tune readings are ignored. You can edit the value
+  in *Log QSO* before saving. If no reading is available, the usual
+  manual power settings apply. The saved value goes to the ADIF log
+  and to the UDP _QSO Logged_ and _Logged ADIF_ messages.
+
 * Set *Poll Interval* to the desired interval for _WSJT-X_ to query
   your radio.  For most radios a small number (say, 1 – 3 s) is
   suitable.

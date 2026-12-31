@@ -871,6 +871,7 @@ private:
   qint32 RxBandwidth_;
   qint32 cloudLogStationID_;
   bool PWR_and_SWR_;
+  bool log_rig_power_;
   bool check_SWR_;
   double degrade_;
   double txDelay_;
@@ -1104,6 +1105,7 @@ bool Configuration::filters_for_Wait_and_Pounce_only() const {return m_->filters
 bool Configuration::filters_for_word2() const {return m_->filters_for_word2_;}
 bool Configuration::twoDays() const {return m_->twoDays_;}
 bool Configuration::PWR_and_SWR () const {return m_->PWR_and_SWR_;}
+bool Configuration::logRigPower () const {return PWR_and_SWR () && m_->log_rig_power_;}
 bool Configuration::check_SWR () const {return m_->check_SWR_;}
 bool Configuration::x2ToneSpacing() const {return m_->x2ToneSpacing_;}
 bool Configuration::x4ToneSpacing() const {return m_->x4ToneSpacing_;}
@@ -1812,6 +1814,8 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   , default_audio_output_device_selected_ {false}
 {
   ui_->setupUi (this);
+  connect (ui_->PWR_and_SWR_check_box, &QCheckBox::toggled,
+           ui_->log_rig_power_check_box, &QCheckBox::setEnabled);
 
   {
     // Make sure the default save directory exists
@@ -2144,6 +2148,7 @@ void Configuration::impl::initialize_models ()
   ui_->tci_audio_check_box->setChecked (tci_audio_);
   ui_->PTT_method_button_group->button (rig_params_.ptt_type)->setChecked (true);
   ui_->PWR_and_SWR_check_box->setChecked (PWR_and_SWR_);
+  ui_->log_rig_power_check_box->setChecked (log_rig_power_);
   ui_->check_SWR_check_box->setChecked (check_SWR_);
   if (!ui_->PWR_and_SWR_check_box->isChecked()) ui_->check_SWR_check_box->setEnabled (false);
   ui_->save_path_display_label->setText (save_directory_.absolutePath ());
@@ -2441,6 +2446,7 @@ void Configuration::impl::read_settings ()
   ui_->highlight_orange_callsigns->setText(highlight_orange_callsigns_);
   ui_->highlight_blue_callsigns->setText(highlight_blue_callsigns_);
   PWR_and_SWR_ = settings_->value ("PWRandSWR", false).toBool ();
+  log_rig_power_ = settings_->value ("LogRigPower", false).toBool ();
   check_SWR_ = settings_->value ("CheckSWR", false).toBool ();
 
   OTPinterval_ = settings_->value ("OTPinterval", 1).toUInt ();
@@ -2800,6 +2806,7 @@ void Configuration::impl::write_settings ()
   settings_->setValue ("HighlightOrangeCallsigns", highlight_orange_callsigns_);
   settings_->setValue ("HighlightBlueCallsigns", highlight_blue_callsigns_);
   settings_->setValue ("PWRandSWR", PWR_and_SWR_);
+  settings_->setValue ("LogRigPower", log_rig_power_);
   settings_->setValue ("CheckSWR", check_SWR_);
 
   settings_->setValue ("Font", font_.toString ());
@@ -3434,6 +3441,7 @@ void Configuration::impl::accept ()
   highlight_orange_callsigns_= ui_-> highlight_orange_callsigns->text ().toUpper ();
   highlight_blue_callsigns_= ui_-> highlight_blue_callsigns->text ().toUpper ();
   PWR_and_SWR_ = ui_->PWR_and_SWR_check_box->isChecked ();
+  log_rig_power_ = ui_->log_rig_power_check_box->isChecked ();
   check_SWR_ = ui_->check_SWR_check_box->isChecked ();
 
   read_voicesPath();

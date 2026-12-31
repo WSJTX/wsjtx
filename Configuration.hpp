@@ -148,6 +148,8 @@ public:
   QString highlight_blue_callsigns() const;
   QString voicesPath() const;
   bool PWR_and_SWR() const;
+  /** Return whether the rig meter is enabled and its readings should be logged. */
+  bool logRigPower () const;
   bool check_SWR() const;
 
   void setEU_VHF_Contest();
