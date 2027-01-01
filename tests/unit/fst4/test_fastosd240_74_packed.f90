@@ -7,8 +7,8 @@
 ! parity, depth clamping, CRC/distance invariants, and non-finite inputs.
 program test_fastosd240_74_packed
   use iso_fortran_env, only: int64
-  use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_positive_inf, &
-       ieee_negative_inf, ieee_quiet_nan
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_value, &
+       ieee_positive_inf, ieee_negative_inf, ieee_quiet_nan
   use fst4_osd_workspace, only: fst4_osd_workspace_type
   use fastosd240_74_module, only: fastosd240_74_owned
   implicit none
@@ -197,14 +197,39 @@ program test_fastosd240_74_packed
      error stop 1
   end if
 
-  ! Non-finite inputs (NaN, +Inf, -Inf) must complete cleanly without crashing.
-  call make_llr(cw_true, 1.5, 1.0, llr)
+  ! Non-finite inputs must preserve original dense sum(nxor*absrx) behavior:
+  ! matched NaN or -Inf produces dmin=NaN and the exact order-0 candidate
+  ! (including basis-2 fallback when basis 1 fails CRC).
+  llr = -1.0
+  llr(1) = ieee_value(1.0, ieee_quiet_nan)
+  call fastosd240_74_owned(work, llr, 66, apmask, 2, msg1, cw1, nh1, d1)
+  if (.not. ieee_is_nan(d1) .or. nh1 /= 0 .or. &
+      hash_bits(msg1, 74) /= 830484256844_int64 .or. &
+      hash_bits(cw1, N) /= 136558766172_int64) then
+     print '(a)', 'FAIL fastosd240_74 non-finite NaN did not match reference'
+     error stop 1
+  end if
+
+  llr = -1.0
+  llr(1) = ieee_value(1.0, ieee_negative_inf)
+  call fastosd240_74_owned(work, llr, 66, apmask, 2, msg1, cw1, nh1, d1)
+  if (.not. ieee_is_nan(d1) .or. nh1 /= 0 .or. &
+      hash_bits(msg1, 74) /= 830484256844_int64 .or. &
+      hash_bits(cw1, N) /= 136558766172_int64) then
+     print '(a)', 'FAIL fastosd240_74 non-finite -Inf did not match reference'
+     error stop 1
+  end if
+
+  llr = -1.0
   llr(1) = ieee_value(1.0, ieee_quiet_nan)
   llr(2) = ieee_value(1.0, ieee_positive_inf)
   llr(3) = ieee_value(1.0, ieee_negative_inf)
-  call fastosd240_74_owned(work, llr, 66, apmask, 2, msg1, cw1, nh1, d1)
-  if (any(cw1 /= 0_1 .and. cw1 /= 1_1)) then
-     print '(a)', 'FAIL fastosd240_74 non-binary codeword on non-finite input'
+  llr(4) = 2.0
+  call fastosd240_74_owned(work, llr, 74, apmask, 2, msg1, cw1, nh1, d1)
+  if (.not. ieee_is_nan(d1) .or. nh1 /= -80 .or. &
+      hash_bits(msg1, 74) /= 900413763837_int64 .or. &
+      hash_bits(cw1, N) /= 141272456127_int64) then
+     print '(a)', 'FAIL fastosd240_74 mixed non-finite did not match reference'
      error stop 1
   end if
 

@@ -1,5 +1,6 @@
 module fastosd240_74_module
    use iso_fortran_env, only: int64
+   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
    use fst4_osd_workspace, only: fst4_osd_workspace_type
    implicit none
    private
@@ -39,6 +40,7 @@ subroutine fastosd240_74_owned(work,llr,k,apmask,ndeep,message74,cw,nhardmin,dmi
    integer i,j,r,c,id,icol,ibasis,iflag,nskipped,itmp,iw,ib,sw,sb,dw,col_idx,src
    integer m_perm,full_words,rem,lo_bits,ncrc24,nbadcrc
    integer ndeep_eff,nord,nsyndmax,nwhsp,i1,i2,i3,i4
+   logical has_nonfinite
 
    if(size(apmask).lt.0) return
    call work%ensure()
@@ -75,6 +77,7 @@ subroutine fastosd240_74_owned(work,llr,k,apmask,ndeep,message74,cw,nhardmin,dmi
    hdec0=0
    where(llr .ge. 0.0) hdec0=1
    absrx0=abs(llr)
+   has_nonfinite=.not.all(ieee_is_finite(absrx0))
    call indexx(absrx0,N,indx)
 
    ndeep_eff=min(ndeep,4)
@@ -219,8 +222,21 @@ subroutine fastosd240_74_owned(work,llr,k,apmask,ndeep,message74,cw,nhardmin,dmi
 
       nxor0_w=ieor(c0_w,hdec_w)
       nhardmin=pc64(nxor0_w(1))+pc64(nxor0_w(2))+pc64(nxor0_w(3))+pc64(nxor0_w(4))
-      dmin=dist240_full(nxor0_w,absrx)
       cw_w=c0_w
+      if(has_nonfinite) then
+         dmin=0.0
+         do c=1,N
+            iw=shiftr(c-1,6)+1
+            ib=iand(c-1,63)
+            if(btest(nxor0_w(iw),ib)) then
+               dmin=dmin+absrx(c)
+            elseif(.not.ieee_is_finite(absrx(c))) then
+               dmin=ieee_value(0.0,ieee_quiet_nan)
+            endif
+         enddo
+         goto 998
+      endif
+      dmin=dist240_full(nxor0_w,absrx)
 
       if(ndeep_eff.le.0) goto 998
 
