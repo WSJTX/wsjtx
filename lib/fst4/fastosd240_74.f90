@@ -179,7 +179,7 @@ subroutine fastosd240_74_owned(work,llr,k,apmask,ndeep,message74,cw,nhardmin,dmi
          row_w(iw,1:k)=0_int64
       enddo
       if(rem.gt.0) then
-         mask=not(shiftl(1_int64,rem)-1_int64)
+         mask=shiftl(-1_int64,rem)
          row_w(full_words+1,1:k)=iand(row_w(full_words+1,1:k),mask)
       endif
       do c=1,m_perm
@@ -388,29 +388,31 @@ end function pc32
 
 pure integer function pc64(v)
    integer(int64), intent(in) :: v
-   integer(int64) :: y
-   y=v-iand(shiftr(v,1),int(z'5555555555555555',int64))
+   integer(int64) :: u,y
+   u=ibclr(v,63)
+   y=u-iand(shiftr(u,1),int(z'5555555555555555',int64))
    y=iand(y,int(z'3333333333333333',int64))+iand(shiftr(y,2),int(z'3333333333333333',int64))
    y=iand(y+shiftr(y,4),int(z'0F0F0F0F0F0F0F0F',int64))
    y=y+shiftr(y,8)
    y=y+shiftr(y,16)
    y=y+shiftr(y,32)
-   pc64=int(iand(y,127_int64))
+   pc64=int(iand(y,127_int64))+int(shiftr(v,63))
 end function pc64
 
 pure real function dist240_full(w,absrx)
    integer(int64), intent(in) :: w(4)
    real, intent(in) :: absrx(240)
    integer(int64) :: v
-   integer :: iw,base
+   integer :: iw,base,tz
    real :: dd
    dd=0.0
    do iw=1,4
       v=w(iw)
       base=(iw-1)*64+1
       do while(v.ne.0_int64)
-         dd=dd+absrx(base+trailz(v))
-         v=iand(v,v-1_int64)
+         tz=trailz(v)
+         dd=dd+absrx(base+tz)
+         v=ibclr(v,tz)
       enddo
    enddo
    dist240_full=dd
@@ -420,15 +422,16 @@ pure real function dist240_bounded(w,absrx,limit)
    integer(int64), intent(in) :: w(4)
    real, intent(in) :: absrx(240),limit
    integer(int64) :: v
-   integer :: iw,base
+   integer :: iw,base,tz
    real :: dd
    dd=0.0
    do iw=1,4
       v=w(iw)
       base=(iw-1)*64+1
       do while(v.ne.0_int64)
-         dd=dd+absrx(base+trailz(v))
-         v=iand(v,v-1_int64)
+         tz=trailz(v)
+         dd=dd+absrx(base+tz)
+         v=ibclr(v,tz)
       enddo
       if(dd.ge.limit) exit
    enddo
