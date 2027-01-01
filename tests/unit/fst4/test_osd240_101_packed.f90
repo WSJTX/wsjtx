@@ -8,8 +8,8 @@
 ! workspace reuse parity, CRC/distance invariants, and non-finite inputs.
 program test_osd240_101_packed
   use iso_fortran_env, only: int64
-  use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_positive_inf, &
-       ieee_negative_inf, ieee_quiet_nan
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_value, &
+       ieee_positive_inf, ieee_negative_inf, ieee_quiet_nan
   use fst4_osd_workspace, only: fst4_osd_workspace_type
   use osd240_101_module, only: osd240_101_owned
   implicit none
@@ -294,14 +294,39 @@ program test_osd240_101_packed
      error stop 1
   end if
 
-  ! Non-finite inputs (NaN, +Inf, -Inf) must complete cleanly without crashing.
-  call make_llr(cw_true, 1.5, 1.0, llr)
+  ! Non-finite inputs must preserve reference dense sum(nxor*absrx) behavior:
+  ! matched -Inf or NaN yields dmin=NaN and the exact order-0 candidate.
+  apmask = 0_1
+  llr = -1.0
+  llr(1) = ieee_value(1.0, ieee_negative_inf)
+  call osd240_101_owned(work, llr, 91, apmask, 3, msg1, cw1, nh1, d1)
+  if (.not. ieee_is_nan(d1) .or. nh1 /= 0 .or. &
+      hash_bits(msg1, 101) /= 966839476800_int64 .or. &
+      hash_bits(cw1, N) /= 136558766172_int64) then
+     print '(a)', 'FAIL osd240_101 non-finite -Inf did not match reference'
+     error stop 1
+  end if
+
+  llr = -1.0
+  llr(1) = ieee_value(1.0, ieee_quiet_nan)
+  call osd240_101_owned(work, llr, 91, apmask, 3, msg1, cw1, nh1, d1)
+  if (.not. ieee_is_nan(d1) .or. nh1 /= 0 .or. &
+      hash_bits(msg1, 101) /= 966839476800_int64 .or. &
+      hash_bits(cw1, N) /= 136558766172_int64) then
+     print '(a)', 'FAIL osd240_101 non-finite NaN did not match reference'
+     error stop 1
+  end if
+
+  llr = -1.0
   llr(1) = ieee_value(1.0, ieee_quiet_nan)
   llr(2) = ieee_value(1.0, ieee_positive_inf)
   llr(3) = ieee_value(1.0, ieee_negative_inf)
+  llr(4) = 2.0
   call osd240_101_owned(work, llr, 91, apmask, 3, msg1, cw1, nh1, d1)
-  if (any(cw1 /= 0_1 .and. cw1 /= 1_1)) then
-     print '(a)', 'FAIL osd240_101 non-binary codeword on non-finite input'
+  if (.not. ieee_is_nan(d1) .or. nh1 /= -86 .or. &
+      hash_bits(msg1, 101) /= 514146886235_int64 .or. &
+      hash_bits(cw1, N) /= 79374903123_int64) then
+     print '(a)', 'FAIL osd240_101 mixed non-finite did not match reference'
      error stop 1
   end if
 
