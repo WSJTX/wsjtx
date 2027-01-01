@@ -5,6 +5,7 @@ subroutine osdwspr(ss,apmask,ndeep,cw,nhardmin,dmin,head)
 ! codewords (N=162) fit in three 64-bit words, and parity (N-K=112) fits in two.
 !
    use iso_fortran_env, only: int64
+   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
    implicit none
 
    integer, parameter :: N=162, K=50
@@ -139,8 +140,21 @@ subroutine osdwspr(ss,apmask,ndeep,cw,nhardmin,dmin,head)
    ce1=0_int64
    ce2=0_int64
    nhardmin=pc64(nxor0_w(1))+pc64(nxor0_w(2))+pc64(nxor0_w(3))
-   dmin=dist162_full(nxor0_w,absrx)
    cw_w=c0_w
+   if(.not.all(ieee_is_finite(absrx))) then
+      dmin=0.0
+      do c=1,N
+         iw=shiftr(c-1,6)+1
+         ib=iand(c-1,63)
+         if(btest(nxor0_w(iw),ib)) then
+            dmin=dmin+absrx(c)
+         elseif(.not.ieee_is_finite(absrx(c))) then
+            dmin=ieee_value(0.0,ieee_quiet_nan)
+         endif
+      enddo
+      goto 998
+   endif
+   dmin=dist162_full(nxor0_w,absrx)
 
    if(ndeep.le.0) goto 998
    ndeep_eff=min(ndeep,5)
