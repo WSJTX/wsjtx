@@ -139,6 +139,13 @@ wsjt_link_common_fortran (test_wspr_packing)
 add_test (NAME test_wspr_packing COMMAND test_wspr_packing)
 set_tests_properties (test_wspr_packing PROPERTIES LABELS "wspr;encoder" TIMEOUT 30)
 
+add_executable (test_osdwspr_packed
+  test_osdwspr_packed.f90
+  ${CMAKE_SOURCE_DIR}/lib/wsprd/osdwspr.f90
+  ${CMAKE_SOURCE_DIR}/lib/indexx.f90)
+add_test (NAME test_osdwspr_packed COMMAND test_osdwspr_packed)
+set_tests_properties (test_osdwspr_packed PROPERTIES LABELS "decoder;wsprd" TIMEOUT 30)
+
 if (WSJT_BUILD_UTILS)
   add_test (NAME test_wsprcode_packing
     COMMAND ${CMAKE_COMMAND} -DWSPRCODE=$<TARGET_FILE:wsprcode>
