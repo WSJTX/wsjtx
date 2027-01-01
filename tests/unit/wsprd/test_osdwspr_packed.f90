@@ -40,6 +40,18 @@ program test_osdwspr_packed
   real, parameter :: g_mask_dmin(3) = [36.18750, 37.48438, 36.18750]
   integer(int64), parameter :: g_mask_cw_h(3) = [ &
        799531495090_int64, 454019320433_int64, 799531495090_int64 ]
+  ! Legacy-derived golden outputs for the non-systematic (systematic=.false.)
+  ! bit-63 mismatch fixture across depths 0..5 (unmasked) and depths 3..5 with
+  ! odd-column AP masking.
+  integer, parameter :: g_ns_nh(6) = [61, 61, 41, 35, 33, 31]
+  real, parameter :: g_ns_dmin(6) = [22.14062, 22.14062, 13.96875, 13.14844, 11.86719, 10.61719]
+  integer(int64), parameter :: g_ns_cw_h(6) = [ &
+       294015961350_int64, 294015961350_int64, 133213578944_int64, &
+       308878219064_int64, 165354817344_int64, 477124795779_int64 ]
+  integer, parameter :: g_ns_ap_nh(3) = [41, 33, 31]
+  real, parameter :: g_ns_ap_dmin(3) = [13.96875, 11.86719, 10.61719]
+  integer(int64), parameter :: g_ns_ap_cw_h(3) = [ &
+       133213578944_int64, 165354817344_int64, 477124795779_int64 ]
 
   integer(kind=1) :: gen(K, N), msg(K), cw_true(N), cw_ref(N), cw(N), cw0(N), apmask(N)
   real :: ss(N), dmin, d0, d_prev, u
@@ -285,11 +297,12 @@ program test_osdwspr_packed
   end if
 
   ! Exercise single bit-63 mismatches in packed 64-bit words (columns 64 and 128
-  ! in reliability order, and parity bit 64 at column 114) to catch signed int64
-  ! overflow under UBSan.
+  ! in reliability order, and parity bit 64 at column 114) on a strictly
+  ! decreasing exact-binary fixture that hits systematic=.false., pinning legacy
+  ! expectations across depths 0..5 (unmasked) and depths 3..5 with partial AP mask.
   apmask = 0_1
   do i = 1, N
-     ss(i) = 127.0 * (2.0 * real(cw_true(i)) - 1.0) * real(N + 1 - i) / real(N)
+     ss(i) = 127.0 * (2.0 * real(cw_ref(i)) - 1.0) * real(N + 1 - i) * 0.0078125
   end do
   ss(64) = -ss(64)
   ss(114) = -ss(114)
@@ -300,7 +313,25 @@ program test_osdwspr_packed
      else
         call osdwspr(ss, apmask, depth, cw, nhard, dmin, head)
      end if
-     call check_metrics(ss, cw, nhard, dmin, 'osdwspr bit63')
+     call check_metrics(ss, cw, nhard, dmin, 'osdwspr bit63 non-systematic')
+     if (nhard /= g_ns_nh(depth + 1) .or. &
+         .not. (abs(dmin - g_ns_dmin(depth + 1)) <= 1.0e-4 * max(1.0, g_ns_dmin(depth + 1))) .or. &
+         hash_bits(cw, N) /= g_ns_cw_h(depth + 1)) then
+        print '(a,i0)', 'FAIL osdwspr non-systematic bit63 mismatch at depth ', depth
+        error stop 1
+     end if
+  end do
+  apmask = 0_1
+  apmask(1:N:2) = 1_1
+  do depth = 3, 5
+     call osdwspr(ss, apmask, depth, cw, nhard, dmin, head)
+     call check_metrics(ss, cw, nhard, dmin, 'osdwspr bit63 non-systematic apmask')
+     if (nhard /= g_ns_ap_nh(depth - 2) .or. &
+         .not. (abs(dmin - g_ns_ap_dmin(depth - 2)) <= 1.0e-4 * max(1.0, g_ns_ap_dmin(depth - 2))) .or. &
+         hash_bits(cw, N) /= g_ns_ap_cw_h(depth - 2)) then
+        print '(a,i0)', 'FAIL osdwspr non-systematic bit63 apmask mismatch at depth ', depth
+        error stop 1
+     end if
   end do
 
   ! Non-finite inputs must preserve legacy dense sum(nxor*absrx) behavior:
