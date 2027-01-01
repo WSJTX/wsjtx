@@ -7,7 +7,7 @@ subroutine osdwspr(ss,apmask,ndeep,cw,nhardmin,dmin,head)
    use iso_fortran_env, only: int64
    implicit none
 
-   integer, parameter :: N=162, K=50, L=32
+   integer, parameter :: N=162, K=50
    integer, parameter :: NPAIR=K*(K-1)/2
    integer(int64), parameter :: gg(64) = [ &
         1_int64,1_int64,0_int64,1_int64,0_int64,1_int64,0_int64,0_int64, &
@@ -136,6 +136,8 @@ subroutine osdwspr(ss,apmask,ndeep,cw,nhardmin,dmin,head)
    enddo
 
    nxor0_w=ieor(c0_w,hdec_w)
+   ce1=0_int64
+   ce2=0_int64
    nhardmin=pc64(nxor0_w(1))+pc64(nxor0_w(2))+pc64(nxor0_w(3))
    dmin=dist162_full(nxor0_w,absrx)
    cw_w=c0_w
@@ -509,6 +511,7 @@ contains
 
       have_base=.false.
       misub_mask=0_int64
+      base_nxor=0_int64
       do kbit=0,ntau
          pat=ekey_in
          if(kbit.gt.0) pat=ieor(pat,ishft(1,ntau-kbit))
@@ -587,31 +590,37 @@ contains
 
    pure integer function pc64(v)
       integer(int64), intent(in) :: v
-      integer(int64) :: y
-      y=v-iand(shiftr(v,1),int(z'5555555555555555',int64))
+      integer(int64) :: u,y
+      ! Clear bit 63 before SWAR arithmetic so every intermediate stays in
+      ! [0, 2^63 - 1] without signed int64 overflow under UBSan.
+      u=ibclr(v,63)
+      y=u-iand(shiftr(u,1),int(z'5555555555555555',int64))
       y=iand(y,int(z'3333333333333333',int64))+iand(shiftr(y,2),int(z'3333333333333333',int64))
       y=iand(y+shiftr(y,4),int(z'0F0F0F0F0F0F0F0F',int64))
       y=y+shiftr(y,8)
       y=y+shiftr(y,16)
       y=y+shiftr(y,32)
-      pc64=int(iand(y,127_int64))
+      pc64=int(iand(y,127_int64))+int(shiftr(v,63))
    end function pc64
 
    pure real function dist112_full(w,wabs)
       integer(int64), intent(in) :: w(2)
       real, intent(in) :: wabs(112)
       integer(int64) :: v
+      integer :: tz
       real :: s
       s=0.0
       v=w(1)
       do while(v.ne.0_int64)
-         s=s+wabs(1+trailz(v))
-         v=iand(v,v-1_int64)
+         tz=trailz(v)
+         s=s+wabs(1+tz)
+         v=ibclr(v,tz)
       enddo
       v=w(2)
       do while(v.ne.0_int64)
-         s=s+wabs(65+trailz(v))
-         v=iand(v,v-1_int64)
+         tz=trailz(v)
+         s=s+wabs(65+tz)
+         v=ibclr(v,tz)
       enddo
       dist112_full=s
    end function dist112_full
@@ -620,15 +629,16 @@ contains
       integer(int64), intent(in) :: w(3)
       real, intent(in) :: wabs(162)
       integer(int64) :: v
-      integer :: word_i,base
+      integer :: word_i,base,tz
       real :: s
       s=0.0
       do word_i=1,3
          v=w(word_i)
          base=(word_i-1)*64+1
          do while(v.ne.0_int64)
-            s=s+wabs(base+trailz(v))
-            v=iand(v,v-1_int64)
+            tz=trailz(v)
+            s=s+wabs(base+tz)
+            v=ibclr(v,tz)
          enddo
       enddo
       dist162_full=s
@@ -638,15 +648,16 @@ contains
       integer(int64), intent(in) :: w(3)
       real, intent(in) :: wabs(162),limit
       integer(int64) :: v
-      integer :: word_i,base
+      integer :: word_i,base,tz
       real :: s
       s=0.0
       do word_i=1,3
          v=w(word_i)
          base=(word_i-1)*64+1
          do while(v.ne.0_int64)
-            s=s+wabs(base+trailz(v))
-            v=iand(v,v-1_int64)
+            tz=trailz(v)
+            s=s+wabs(base+tz)
+            v=ibclr(v,tz)
          enddo
          if(s.ge.limit) exit
       enddo

@@ -78,12 +78,57 @@ program test_osdwspr_packed
      error stop 1
   end if
 
-  ! AP masking invariants across depths 1..4.
+  ! Verify AP masking actually constrains decoder search across depths 1..5
+  ! (including depth 5's separate bucket-probe path). Give the 50 odd columns
+  ! (which form a full-rank triangular basis since gg(1)=1) the highest
+  ! reliability, then flip one of them so unmasked depth 1 strictly improves
+  ! over depth 0, while an all-ones mask preserves the exact depth-0 output.
   apmask = 0_1
-  apmask(1:8) = 1_1
-  do depth = 1, 4
-     call osdwspr(ss, apmask, depth, cw, nhard, dmin, head)
-     call check_metrics(ss, cw, nhard, dmin, 'osdwspr apmask')
+  do i = 1, N
+     if (mod(i, 2) == 1 .and. i <= 2*K - 1) then
+        ss(i) = 127.0 * (2.0 * real(cw_true(i)) - 1.0) * (2.0 + 0.001 * real(N - i))
+     else
+        ss(i) = 127.0 * (2.0 * real(cw_true(i)) - 1.0) * (1.0 + 0.001 * real(N - i))
+     end if
+  end do
+  ss(1) = -ss(1)
+  call osdwspr(ss, apmask, 0, cw0, nh0, d0, dummy_head)
+  call osdwspr(ss, apmask, 1, cw, nhard, dmin, dummy_head)
+  if (.not. (dmin < d0) .or. all(cw == cw0)) then
+     print '(a)', 'FAIL osdwspr apmask fixture did not improve at unmasked depth 1'
+     error stop 1
+  end if
+  apmask = 1_1
+  do depth = 1, 5
+     if (depth < 3) then
+        call osdwspr(ss, apmask, depth, cw, nhard, dmin, dummy_head)
+     else
+        call osdwspr(ss, apmask, depth, cw, nhard, dmin, head)
+     end if
+     call check_metrics(ss, cw, nhard, dmin, 'osdwspr apmask all-ones')
+     if (nhard /= nh0 .or. dmin /= d0 .or. any(cw /= cw0)) then
+        print '(a,i0)', 'FAIL osdwspr all-ones apmask altered output at depth ', depth
+        error stop 1
+     end if
+  end do
+
+  ! Exercise single bit-63 mismatches in packed 64-bit words (columns 64 and 128
+  ! in reliability order, and parity bit 64 at column 114) to catch signed int64
+  ! overflow under UBSan.
+  apmask = 0_1
+  do i = 1, N
+     ss(i) = 127.0 * (2.0 * real(cw_true(i)) - 1.0) * real(N + 1 - i) / real(N)
+  end do
+  ss(64) = -ss(64)
+  ss(114) = -ss(114)
+  ss(128) = -ss(128)
+  do depth = 0, 5
+     if (depth < 3) then
+        call osdwspr(ss, apmask, depth, cw, nhard, dmin, dummy_head)
+     else
+        call osdwspr(ss, apmask, depth, cw, nhard, dmin, head)
+     end if
+     call check_metrics(ss, cw, nhard, dmin, 'osdwspr bit63')
   end do
 
   ! Non-finite inputs (NaN, +Inf, -Inf) must complete cleanly without crashing.
@@ -139,7 +184,7 @@ contains
        print '(a,i0,a,i0)', 'FAIL '//trim(label)//' hard errors: got ', nh, ' expected ', expected_h
        error stop 1
     end if
-    if (abs(dm - expected_d) > 1.0e-4 * max(1.0, expected_d)) then
+    if (.not. (abs(dm - expected_d) <= 1.0e-4 * max(1.0, expected_d))) then
        print *, 'FAIL '//trim(label)//' distance: got ', dm, ' expected ', expected_d
        error stop 1
     end if
