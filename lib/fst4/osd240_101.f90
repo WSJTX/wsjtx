@@ -184,6 +184,9 @@ subroutine osd240_101_owned(work,llr,k,apmask,ndeep,message101,cw,nhardmin,dmin)
 
    nxor0_w=ieor(c0_w,hdec_w)
    nxor_sub=0_int64
+   ce1=0_int64
+   ce2=0_int64
+   ce3=0_int64
    nhardmin=pc64(nxor0_w(1))+pc64(nxor0_w(2))+pc64(nxor0_w(3))+pc64(nxor0_w(4))
    dmin=dist240_full(nxor0_w,absrx)
    cw_w=c0_w
@@ -239,11 +242,11 @@ subroutine osd240_101_owned(work,llr,k,apmask,ndeep,message101,cw,nhardmin,dmin)
    endif
 
    if(nt.eq.40) then
-      nt_mask1=shiftl(1_int64,40)-1_int64
+      nt_mask1=shiftr(-1_int64,64-40)
       nt_mask2=0_int64
    else
       nt_mask1=-1_int64
-      nt_mask2=shiftl(1_int64,nt-64)-1_int64
+      nt_mask2=shiftr(-1_int64,64-(nt-64))
    endif
 
    e20_w(1)=ior(shiftr(nxor0_w(2),sb),shiftl(nxor0_w(3),64-sb))
@@ -538,7 +541,7 @@ subroutine osd240_101_owned(work,llr,k,apmask,ndeep,message101,cw,nhardmin,dmin)
    if(npre2.eq.1) then
       call work%ensure_boxes()
       do j=1,k
-         ckey(j)=rev_bits(int(iand(p_w(1,j),shiftl(1_int64,ntau)-1_int64)),ntau)
+         ckey(j)=rev_bits(int(iand(p_w(1,j),shiftr(-1_int64,64-ntau))),ntau)
       enddo
       ntotal=0
       do i1=k,1,-1
@@ -555,7 +558,7 @@ subroutine osd240_101_owned(work,llr,k,apmask,ndeep,message101,cw,nhardmin,dmin)
          nxt(i)=work%box_first(pkey(i))
          work%box_first(pkey(i))=i
       enddo
-      e20=rev_bits(int(iand(e20_w(1),shiftl(1_int64,ntau)-1_int64)),ntau)
+      e20=rev_bits(int(iand(e20_w(1),shiftr(-1_int64,64-ntau))),ntau)
 
       lastpat=-1
       inext=0
@@ -728,14 +731,15 @@ contains
 
    pure integer function pc64(v)
       integer(int64), intent(in) :: v
-      integer(int64) :: y
-      y=v-iand(shiftr(v,1),int(z'5555555555555555',int64))
+      integer(int64) :: u,y
+      u=ibclr(v,63)
+      y=u-iand(shiftr(u,1),int(z'5555555555555555',int64))
       y=iand(y,int(z'3333333333333333',int64))+iand(shiftr(y,2),int(z'3333333333333333',int64))
       y=iand(y+shiftr(y,4),int(z'0F0F0F0F0F0F0F0F',int64))
       y=y+shiftr(y,8)
       y=y+shiftr(y,16)
       y=y+shiftr(y,32)
-      pc64=int(iand(y,127_int64))
+      pc64=int(iand(y,127_int64))+int(shiftr(v,63))
    end function pc64
 
    pure real function dist_par_full(w,wabs,np_len)
@@ -743,15 +747,16 @@ contains
       integer, intent(in) :: np_len
       real, intent(in) :: wabs(np_len)
       integer(int64) :: v
-      integer :: word_i,base
+      integer :: word_i,base,tz
       real :: s
       s=0.0
       do word_i=1,3
          v=w(word_i)
          base=(word_i-1)*64+1
          do while(v.ne.0_int64)
-            s=s+wabs(base+trailz(v))
-            v=iand(v,v-1_int64)
+            tz=trailz(v)
+            s=s+wabs(base+tz)
+            v=ibclr(v,tz)
          enddo
       enddo
       dist_par_full=s
@@ -761,15 +766,16 @@ contains
       integer(int64), intent(in) :: w(4)
       real, intent(in) :: wabs(240)
       integer(int64) :: v
-      integer :: word_i,base
+      integer :: word_i,base,tz
       real :: s
       s=0.0
       do word_i=1,4
          v=w(word_i)
          base=(word_i-1)*64+1
          do while(v.ne.0_int64)
-            s=s+wabs(base+trailz(v))
-            v=iand(v,v-1_int64)
+            tz=trailz(v)
+            s=s+wabs(base+tz)
+            v=ibclr(v,tz)
          enddo
       enddo
       dist240_full=s
@@ -779,15 +785,16 @@ contains
       integer(int64), intent(in) :: w(4)
       real, intent(in) :: wabs(240),limit
       integer(int64) :: v
-      integer :: word_i,base
+      integer :: word_i,base,tz
       real :: s
       s=0.0
       do word_i=1,4
          v=w(word_i)
          base=(word_i-1)*64+1
          do while(v.ne.0_int64)
-            s=s+wabs(base+trailz(v))
-            v=iand(v,v-1_int64)
+            tz=trailz(v)
+            s=s+wabs(base+tz)
+            v=ibclr(v,tz)
          enddo
          if(s.ge.limit) exit
       enddo
