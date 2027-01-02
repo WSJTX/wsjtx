@@ -419,6 +419,37 @@ class TestConfigurationRadio final : public QObject
     return rows;
   }
 
+  // an empty address: the system gave none for the host
+  static ServiceRecord dummyTciServer (QString const& name, QString const& host, quint16 port,
+                                       QByteArray const& address = "192.168.1.50")
+  {
+    ServiceRecord record;
+    record.instance = name.toUtf8 ();
+    record.type = "_tci._tcp";
+    record.domain = "local.";
+    record.interfaceIndex = 1;
+    record.host = host.toUtf8 ();
+    record.port = port;
+    record.address = address;
+    return record;
+  }
+
+  void showWithTciRig (QString const& rig = "TCI Client RX1")
+  {
+    makeWithFakeBrowser ();
+    dialog ().show ();
+    chooseRig (rig);
+  }
+
+  // What the return key does in the box. The key itself would also press the
+  // dialog's OK button, and that opens the rig.
+  void finishEditing ()
+  {
+    auto * edit = ui ().CAT_port_combo_box->lineEdit ();
+    Q_EMIT edit->returnPressed ();
+    Q_EMIT edit->editingFinished ();
+  }
+
   int rigctldEndpoints ()
   {
     int count {0};
@@ -8411,6 +8442,485 @@ private slots:
     if (QTest::currentTestFailed ()) return;
     makeWithFakeBrowser (&TestConfigurationRadio::makeNoBrowser);
     check ();
+  }
+
+  void tciListIsOfferedOnlyForTciRigs ()
+  {
+    makeWithFakeBrowser ();
+    auto * box = ui ().CAT_port_combo_box;
+    ui ().rig_combo_box->setCurrentText (serial_rig_);
+    dialog ().show ();
+    ui ().rig_combo_box->setCurrentText ("TCI Client RX1");
+    fake_browser_->announce (dummyTciServer ("Bridge on shack", "shack.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    QCOMPARE (box->itemText (0), QString {"Bridge on shack"});
+    QCOMPARE (box->itemData (0, Qt::UserRole).toString (), QString {"192.168.1.50:40001"});
+    QCOMPARE (box->itemData (0, Qt::ToolTipRole).toString (), QString {"192.168.1.50:40001"});
+
+    ui ().rig_combo_box->setCurrentText ("TCI Client RX2");
+    QVERIFY (fake_browser_->running);
+    QCOMPARE (fake_browser_->starts, 1);  // not started again
+    QCOMPARE (fake_browser_->stops, 0);
+    QCOMPARE (box->count (), 1);
+
+    auto const& rigs = dialog ().transceiver_factory_.supported_transceivers ();
+    QString other;
+    for (auto it = rigs.cbegin (); other.isEmpty () && it != rigs.cend (); ++it)
+      {
+        if (it->port_type_ == TransceiverFactory::Capabilities::network
+            && it->model_number_ != RIG_MODEL_NETRIGCTL
+            && ui ().rig_combo_box->findText (it.key ()) >= 0) other = it.key ();
+      }
+    QVERIFY (!other.isEmpty ());
+    ui ().rig_combo_box->setCurrentText (other);
+    QVERIFY (!fake_browser_->running);
+    QCOMPARE (box->count (), 0);
+
+    ui ().rig_combo_box->setCurrentText (serial_rig_);
+    QVERIFY (!fake_browser_->running);
+    QCOMPARE (rigctldEndpoints (), 0);
+  }
+
+  void tciBrowsingFollowsRigAndDialog ()
+  {
+    makeWithFakeBrowser ();
+    ui ().rig_combo_box->setCurrentText ("TCI Client RX1");
+    QCOMPARE (fake_browser_->starts, 0);
+    dialog ().show ();
+    QCOMPARE (fake_browser_->starts, 1);
+    QCOMPARE (fake_browser_->type, QString {"_tci._tcp"});
+    ui ().rig_combo_box->setCurrentText (serial_rig_);
+    QCOMPARE (fake_browser_->stops, 1);
+    ui ().rig_combo_box->setCurrentText ("TCI Client RX1");
+    QCOMPARE (fake_browser_->starts, 2);
+    dialog ().done (QDialog::Rejected);
+    QCOMPARE (fake_browser_->stops, 2);
+  }
+
+  void tciBrowsesOnlyWhileSettingsAreShown ()
+  {
+    makeWithFakeBrowser ();
+    dialog ().rig_params_.rig_name = "TCI Client RX1";
+    dialog ().rig_params_.tci_port = "myhost:40001";
+    auto const result = execSettings (*configuration_, [&] {
+      QVERIFY (fake_browser_->running);
+      fake_browser_->announce (dummyTciServer ("A", "a.local.", 40001));
+      QCOMPARE (ui ().CAT_port_combo_box->count (), 1);
+      dialog ().reject ();
+    });
+    QCOMPARE (result, static_cast<int> (QDialog::Rejected));
+    QVERIFY (!fake_browser_->running);
+    QCOMPARE (fake_browser_->starts, 1);
+    QCOMPARE (ui ().CAT_port_combo_box->count (), 0);
+    QCOMPARE (ui ().CAT_port_combo_box->currentText (), QString {"myhost:40001"});
+  }
+
+  void tciEntriesNeverChangeTypedText ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    auto const a = dummyTciServer ("A", "a.local.", 40001);
+    auto const b = dummyTciServer ("B", "b.local.", 50001, "10.0.0.7");
+    box->setEditText ("");
+    fake_browser_->announce (a);  // the first entry into an empty box
+    QCOMPARE (box->count (), 1);
+    QCOMPARE (box->currentText (), QString {});
+    QCOMPARE (box->currentIndex (), -1);
+    box->setEditText ("myhost:40001");
+    box->lineEdit ()->setCursorPosition (3);
+    fake_browser_->announce (b);
+    QCOMPARE (box->lineEdit ()->cursorPosition (), 3);
+    box->lineEdit ()->setSelection (6, -4);  // selected backwards, the cursor at its start
+    fake_browser_->withdraw (a.id (), a.interfaceIndex);
+    QCOMPARE (box->lineEdit ()->selectedText (), QString {"host"});
+    QCOMPARE (box->lineEdit ()->cursorPosition (), 2);
+    QCOMPARE (box->currentText (), QString {"myhost:40001"});
+    QCOMPARE (box->currentIndex (), -1);
+
+    box->setCurrentIndex (0);
+    Q_EMIT box->activated (0);  // the operator picks "B"
+    QCOMPARE (box->currentText (), QString {"10.0.0.7:50001"});
+    fake_browser_->withdraw (b.id (), b.interfaceIndex);  // its server goes away
+    QCOMPARE (box->count (), 0);
+    QCOMPARE (box->currentText (), QString {"10.0.0.7:50001"});
+    ui ().PTT_CAT_radio_button->setChecked (true);
+    acceptWithoutOpeningRig ();
+    if (QTest::currentTestFailed ()) return;
+    QCOMPARE (dialog ().rig_params_.tci_port, QString {"10.0.0.7:50001"});
+    QCOMPARE (settings_->value ("Configuration/CATTCIPort").toString (), QString {"10.0.0.7:50001"});
+  }
+
+  void tciPickWritesEndpoint ()
+  {
+    showWithTciRig ("TCI Client RX2");
+    auto * box = ui ().CAT_port_combo_box;
+    fake_browser_->announce (dummyTciServer ("Bridge on shack", "shack.local.", 40001));
+    box->setEditText ("myhost:40001");
+    box->showPopup ();
+    auto * view = box->view ();
+    QTRY_VERIFY (view->isVisible ());
+    QTest::mouseClick (view->viewport (), Qt::LeftButton, {}, view->visualRect (box->model ()->index (0, 0)).center ());
+    QCOMPARE (box->currentText (), QString {"192.168.1.50:40001"});
+    QCOMPARE (dialog ().gather_rig_data ().tci_port, QString {"192.168.1.50:40001"});
+
+    fake_browser_->announce (dummyTciServer ("SDR (shack)", "shack.local.", 50001, {}));
+    auto const shack = box->findText ("SDR (shack)");
+    QVERIFY (shack >= 0);
+    box->setCurrentIndex (shack);
+    Q_EMIT box->activated (shack);
+    QCOMPARE (box->currentText (), QString {"shack.local:50001"});
+    QCOMPARE (dialog ().gather_rig_data ().tci_port, QString {"shack.local:50001"});
+  }
+
+  void tciListIsEmptyAfterReopen ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    fake_browser_->announce (dummyTciServer ("A", "a.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    dialog ().done (QDialog::Rejected);
+    QCOMPARE (box->count (), 0);
+    dialog ().show ();
+    QVERIFY (fake_browser_->running);
+    QCOMPARE (box->count (), 0);
+    fake_browser_->announce (dummyTciServer ("A", "a.local.", 40001));
+    QCOMPARE (box->count (), 1);
+  }
+
+  void tciTypingIsNotCompletedFromNames ()
+  {
+    makeWithFakeBrowser ();
+    auto * box = ui ().CAT_port_combo_box;
+    dialog ().show ();
+    ui ().rig_combo_box->setCurrentText (serial_rig_);
+    QVERIFY (box->completer ());
+    QFocusEvent focus_in {QEvent::FocusIn, Qt::TabFocusReason};
+    QApplication::sendEvent (box->lineEdit (), &focus_in);
+    auto const typed_serial = [&] {
+      box->addItem ("zz-port");
+      box->setEditText ("");
+      QTest::keyClicks (box->lineEdit (), "zz");
+      return box->currentText ();
+    };
+    QCOMPARE (typed_serial (), QString {"zz-port"});  // completion works in this test
+    ui ().rig_combo_box->setCurrentText ("TCI Client RX1");
+    fake_browser_->announce (dummyTciServer ("tx Link", "tx.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    box->setEditText ("");
+    QTest::keyClicks (box->lineEdit (), "tx");
+    QCOMPARE (box->currentText (), QString {"tx"});
+    ui ().rig_combo_box->setCurrentText (serial_rig_);
+    QVERIFY (box->completer ());
+    QApplication::sendEvent (box->lineEdit (), &focus_in);  // the operator comes back to the box
+    QCOMPARE (typed_serial (), QString {"zz-port"});
+  }
+
+  // Qt may take a typed text that equals an entry's text for a choice of that entry.
+  void tciTypedNameIsKept ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    fake_browser_->announce (dummyTciServer ("shack", "other.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    box->setEditText ("");
+    QTest::keyClicks (box->lineEdit (), "shack");
+    QSignalSpy activated {box, QOverload<int>::of (&QComboBox::activated)};
+    finishEditing ();
+    QVERIFY (activated.count () > 0);  // Qt did take the text for a choice
+    QCOMPARE (box->currentText (), QString {"shack"});
+    QCOMPARE (box->currentIndex (), -1);
+    Q_EMIT box->lineEdit ()->editingFinished ();  // the field is left
+    QCOMPARE (box->currentText (), QString {"shack"});
+    QCOMPARE (box->currentIndex (), -1);
+  }
+
+  // A typed name that equals an announced one stays when the edit ends, and the
+  // operator can still pick that entry in the list.
+  void tciTypedNameIsNotAPick ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    fake_browser_->announce (dummyTciServer ("shack", "other.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    box->setEditText ("");
+    QTest::keyClicks (box->lineEdit (), "shack");
+    finishEditing ();
+    QCOMPARE (box->currentText (), QString {"shack"});
+    QCOMPARE (box->currentIndex (), -1);
+    Q_EMIT box->lineEdit ()->editingFinished ();  // the field is left
+    QCOMPARE (box->currentText (), QString {"shack"});
+    QCOMPARE (box->currentIndex (), -1);
+    box->showPopup ();  // the operator opens the list and picks that entry
+    auto * view = box->view ();
+    QTRY_VERIFY (view->isVisible ());
+    QTest::mouseClick (view->viewport (), Qt::LeftButton, {}, view->visualRect (box->model ()->index (0, 0)).center ());
+    QCOMPARE (box->currentText (), QString {"192.168.1.50:40001"});
+  }
+
+  void tciOpenListIsNotRefilled ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    auto const a = dummyTciServer ("A", "a.local.", 40001, "10.0.0.1");
+    auto const b = dummyTciServer ("B", "b.local.", 40001, "10.0.0.2");
+    fake_browser_->announce (b);
+    fake_browser_->announce (dummyTciServer ("C", "c.local.", 40001, "10.0.0.3"));
+    box->setEditText ("myhost:40001");
+    box->showPopup ();
+    QTRY_VERIFY (box->view ()->isVisible ());
+    fake_browser_->announce (a);
+    fake_browser_->withdraw (b.id (), b.interfaceIndex);
+    QCoreApplication::processEvents ();
+    QVERIFY (box->view ()->isVisible ());
+    QCOMPARE (catPortRows (), (QStringList {"B", "C"}));  // as the operator sees them
+    QCOMPARE (box->currentText (), QString {"myhost:40001"});
+    box->hidePopup ();
+    QTRY_COMPARE (catPortRows (), (QStringList {"A", "C"}));
+    QCOMPARE (box->currentText (), QString {"myhost:40001"});
+    QCOMPARE (box->currentIndex (), -1);
+    fake_browser_->withdraw (a.id (), a.interfaceIndex);  // with the list closed a change shows at once
+    QCOMPARE (catPortRows (), QStringList {"C"});
+  }
+
+  void tciPickFromAnOpenListIsTheRowShown ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    fake_browser_->announce (dummyTciServer ("B", "b.local.", 40001, "10.0.0.2"));
+    fake_browser_->announce (dummyTciServer ("C", "c.local.", 40001, "10.0.0.3"));
+    box->showPopup ();
+    auto * view = box->view ();
+    QTRY_VERIFY (view->isVisible ());
+    auto const second_row = view->visualRect (box->model ()->index (1, 0)).center ();
+    fake_browser_->announce (dummyTciServer ("A", "a.local.", 40001, "10.0.0.1"));  // would move the rows
+    QTest::mouseClick (view->viewport (), Qt::LeftButton, {}, second_row);
+    QCOMPARE (box->currentText (), QString {"10.0.0.3:40001"});  // C, the row under the pointer
+    QTRY_COMPARE (catPortRows (), (QStringList {"A", "B", "C"}));
+    QCOMPARE (box->currentText (), QString {"10.0.0.3:40001"});
+    QCOMPARE (dialog ().gather_rig_data ().tci_port, QString {"10.0.0.3:40001"});
+  }
+
+  void tciSavedTextEqualToNameIsKept ()
+  {
+    makeWithFakeBrowser ();
+    auto * box = ui ().CAT_port_combo_box;
+    dialog ().rig_params_.tci_port = "shack";
+    dialog ().show ();
+    ui ().rig_combo_box->setCurrentText ("TCI Client RX1");
+    QCOMPARE (box->currentText (), QString {"shack"});
+    fake_browser_->announce (dummyTciServer ("shack", "other.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    QSignalSpy activated {box, QOverload<int>::of (&QComboBox::activated)};
+    finishEditing ();
+    QVERIFY (activated.count () > 0);  // Qt did take the text for a choice
+    QCOMPARE (box->currentText (), QString {"shack"});
+    QCOMPARE (box->currentIndex (), -1);
+  }
+
+  void tciPickedAddressEqualToNameIsKept ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    fake_browser_->announce (dummyTciServer ("A", "a.local.", 50001, "10.0.0.7"));
+    fake_browser_->announce (dummyTciServer ("10.0.0.7:50001", "other.local.", 40001));
+    auto const a = box->findText ("A");
+    QVERIFY (a >= 0);
+    box->setCurrentIndex (a);
+    Q_EMIT box->activated (a);
+    QCOMPARE (box->currentText (), QString {"10.0.0.7:50001"});
+    QSignalSpy activated {box, QOverload<int>::of (&QComboBox::activated)};
+    finishEditing ();
+    QVERIFY (activated.count () > 0);  // Qt did take the text for a choice
+    QCOMPARE (box->currentText (), QString {"10.0.0.7:50001"});
+    QCOMPARE (box->currentIndex (), -1);
+  }
+
+  void tciClosingTheListWithoutAChoiceIsNotAPick ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    fake_browser_->announce (dummyTciServer ("shack", "other.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    box->setEditText ("");
+    QTest::keyClicks (box->lineEdit (), "shack");
+    QSignalSpy highlighted {box, QOverload<int>::of (&QComboBox::highlighted)};
+    box->showPopup ();
+    auto * view = box->view ();
+    QTRY_VERIFY (view->isVisible ());
+    QTest::keyClick (view, Qt::Key_Down);
+    QVERIFY (highlighted.count () > 0);
+    QCOMPARE (view->currentIndex ().row (), 0);
+    QTest::keyClick (view, Qt::Key_Escape);
+    QTRY_VERIFY (!view->isVisible ());
+    QCoreApplication::processEvents ();
+    QCOMPARE (box->currentText (), QString {"shack"});
+    Q_EMIT box->lineEdit ()->editingFinished ();  // the field is left
+    QCOMPARE (box->currentText (), QString {"shack"});
+    QCOMPARE (box->currentIndex (), -1);
+  }
+
+  void tciBrowseFailureIsQuiet ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    box->setEditText ("myhost:40001");
+    fake_browser_->announce (dummyTciServer ("A", "a.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    fake_browser_->fail ("no service");
+    QCOMPARE (box->count (), 0);
+    QVERIFY (box->isEnabled ());
+    QCOMPARE (box->currentText (), QString {"myhost:40001"});
+
+    chooseRig ("TCI Client RX1");  // the same rig: another try
+    QVERIFY (fake_browser_->running);
+    fake_browser_->announce (dummyTciServer ("A", "a.local.", 40001));
+    QCOMPARE (box->count (), 1);
+  }
+
+  // A failure holds only until the operator chooses another rig.
+  void tciFailureThenRigctlRigBrowsesAgain ()
+  {
+    auto const message_shown = [] {
+      for (auto const * widget : QApplication::topLevelWidgets ())
+        {
+          if (qobject_cast<QMessageBox const *> (widget) && widget->isVisible ()) return true;
+        }
+      return false;
+    };
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    fake_browser_->announce (dummyTciServer ("shack", "shack.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    fake_browser_->fail ("no service");
+    QCOMPARE (box->count (), 0);
+    QVERIFY (!message_shown ());
+
+    chooseRig (netRigctlName ());
+    QVERIFY (fake_browser_->running);
+    QCOMPARE (fake_browser_->starts, 2);
+    QCOMPARE (fake_browser_->type, QString {"_rigctld._tcp"});
+    fake_browser_->announce (dummyDaemon ("NAME", "host.local", 4532));
+    QCOMPARE (box->count (), 1);
+    QCOMPARE (box->itemData (0, Qt::UserRole).toString (), QString {"host.local:4532"});
+
+    fake_browser_->fail ("no service");  // and the other way round
+    QCOMPARE (box->count (), 0);
+    QVERIFY (!message_shown ());
+    chooseRig ("TCI Client RX1");
+    QVERIFY (fake_browser_->running);
+    QCOMPARE (fake_browser_->starts, 3);
+    QCOMPARE (fake_browser_->type, QString {"_tci._tcp"});
+    fake_browser_->announce (dummyTciServer ("shack", "shack.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    QCOMPARE (box->itemData (0, Qt::UserRole).toString (), QString {"192.168.1.50:40001"});
+  }
+
+  void tciListNeverConnects ()
+  {
+    TciSimServer server;
+    QVERIFY (server.listen ());
+    showWithTciRig ();
+    fake_browser_->announce (dummyTciServer ("Sim", "localhost.", server.port (), "127.0.0.1"));
+    QCOMPARE (ui ().CAT_port_combo_box->count (), 1);
+    QTest::qWait (300);
+    QCOMPARE (server.connection_count (), 0);
+  }
+
+  void tciWithoutBrowserBehavesAsBefore ()
+  {
+    makeWithFakeBrowser (&TestConfigurationRadio::makeNoBrowser);
+    auto * box = ui ().CAT_port_combo_box;
+    dialog ().show ();
+    for (auto const& rig : {QString {"TCI Client RX1"}, QString {"TCI Client RX2"}})
+      {
+        ui ().rig_combo_box->setCurrentText (rig);
+        QCOMPARE (ui ().CAT_port_label->text (), QString {"TCI Server:"});
+        QCOMPARE (box->count (), 0);
+        QVERIFY (box->completer ());
+        box->setEditText ("h:1");
+        QCOMPARE (box->currentText (), QString {"h:1"});
+        QCOMPARE (dialog ().gather_rig_data ().tci_port, QString {"h:1"});
+      }
+  }
+
+  // One browser serves both kinds of rig.
+  void tciAndRigctldEntriesNeverMix ()
+  {
+    makeWithFakeBrowser ();
+    auto * box = ui ().CAT_port_combo_box;
+    dialog ().show ();
+    ui ().rig_combo_box->setCurrentText (netRigctlName ());
+    fake_browser_->announce (dummyDaemon ("NAME", "host.local", 4532));
+    QCOMPARE (rigctldEndpoints (), 1);
+
+    ui ().rig_combo_box->setCurrentText ("TCI Client RX1");
+    QVERIFY (fake_browser_->running);
+    QCOMPARE (fake_browser_->type, QString {"_tci._tcp"});
+    QCOMPARE (rigctldEndpoints (), 0);
+    fake_browser_->announce (dummyTciServer ("shack", "shack.local.", 40001));
+    QCOMPARE (rigctldEndpoints (), 1);
+    QCOMPARE (box->itemData (0, Qt::UserRole).toString (), QString {"192.168.1.50:40001"});
+    fake_browser_->announce (dummyDaemon ("late", "late.local", 4532));
+    QCOMPARE (rigctldEndpoints (), 1);
+    QCOMPARE (box->itemText (0), QString {"shack"});
+
+    ui ().rig_combo_box->setCurrentText (netRigctlName ());
+    QVERIFY (fake_browser_->running);
+    QCOMPARE (fake_browser_->type, QString {"_rigctld._tcp"});
+    QCOMPARE (rigctldEndpoints (), 0);
+    fake_browser_->announce (dummyDaemon ("NAME", "host.local", 4532));
+    QCOMPARE (rigctldEndpoints (), 1);
+    QCOMPARE (box->itemData (0, Qt::UserRole).toString (), QString {"host.local:4532"});
+  }
+
+  void tciSecondReportFillsTheAddress ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    box->setEditText ("myhost:40001");
+    fake_browser_->announce (dummyTciServer ("shack", "shack.local.", 40001, {}));
+    QCOMPARE (box->count (), 1);
+    QCOMPARE (box->itemData (0, Qt::UserRole).toString (), QString {"shack.local:40001"});
+    QCOMPARE (box->currentText (), QString {"myhost:40001"});
+    fake_browser_->announce (dummyTciServer ("shack", "shack.local.", 40001, "192.168.1.50"));
+    QCOMPARE (box->count (), 1);
+    QCOMPARE (box->itemData (0, Qt::UserRole).toString (), QString {"192.168.1.50:40001"});
+    QCOMPARE (box->currentText (), QString {"myhost:40001"});
+    QCOMPARE (box->currentIndex (), -1);
+  }
+
+  void tciPickBeforeTheAddressKeepsTheHostName ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    fake_browser_->announce (dummyTciServer ("shack", "shack.local.", 40001, {}));
+    QCOMPARE (box->count (), 1);
+    box->setCurrentIndex (0);
+    Q_EMIT box->activated (0);  // the operator picks it
+    QCOMPARE (box->currentText (), QString {"shack.local:40001"});
+    fake_browser_->announce (dummyTciServer ("shack", "shack.local.", 40001, "192.168.1.50"));
+    QCOMPARE (box->count (), 1);
+    QCOMPARE (box->itemData (0, Qt::UserRole).toString (), QString {"192.168.1.50:40001"});
+    QCOMPARE (box->currentText (), QString {"shack.local:40001"});
+    QCOMPARE (dialog ().gather_rig_data ().tci_port, QString {"shack.local:40001"});
+  }
+
+  // The entry is still the current one, and Qt reports no choice when the edit ends.
+  void tciTypedNameAfterAPickIsKept ()
+  {
+    showWithTciRig ();
+    auto * box = ui ().CAT_port_combo_box;
+    fake_browser_->announce (dummyTciServer ("shack", "shack.local.", 40001));
+    QCOMPARE (box->count (), 1);
+    box->setCurrentIndex (0);
+    Q_EMIT box->activated (0);  // the operator picks it
+    QCOMPARE (box->currentText (), QString {"192.168.1.50:40001"});
+    QCOMPARE (box->currentIndex (), 0);
+    box->setEditText ("");
+    QTest::keyClicks (box->lineEdit (), "shack");
+    QCOMPARE (box->currentText (), QString {"shack"});
+    finishEditing ();
+    QCOMPARE (box->currentText (), QString {"shack"});
   }
 };
 

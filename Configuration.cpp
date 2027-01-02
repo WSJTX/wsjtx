@@ -1,6 +1,7 @@
 #include "Configuration.hpp"
 #include "Audio/AudioOutputFormat.hpp"
 #include "Network/RigctldServiceList.hpp"
+#include "Network/TciServerList.hpp"
 #include "DecodeRuleSettings.hpp"
 #include "FrequencyAdapter.hpp"
 #include "Transceiver/HamlibIqReceiver.hpp"
@@ -1244,6 +1245,7 @@ private:
   SerialPortEnumerator const enumerate_ports_;
   ServiceBrowser * const rigctld_browser_;  // a child of this dialog; nullptr: no discovery
   RigctldServiceList rigctld_list_;
+  TciServerList tci_list_;
   bool rigctld_browsing_failed_ {false};  // not tried again before the next show or choice of a rig
   QStringList rigctld_failures_warned_;  // the reasons of a failed browse that the log has as warnings
   bool rigctld_rig_changed_ {false};  // the choice of a rig being handled changed the rig
@@ -3493,6 +3495,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   connect (ui_->tci_audio_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
   connect (ui_->PWR_and_SWR_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
   connect (&rigctld_list_, &RigctldServiceList::entriesChanged, this, &Configuration::impl::fill_rigctld_entries);
+  connect (&tci_list_, &TciServerList::entriesChanged, this, &Configuration::impl::fill_rigctld_entries);
   ui_->CAT_port_combo_box->view ()->installEventFilter (this);
   ui_->CAT_port_combo_box->view ()->viewport ()->installEventFilter (this);
   if (rigctld_browser_)
@@ -5513,6 +5516,11 @@ QString Configuration::impl::announced_service_type () const
     {
       return RigctldServiceList::serviceType ();
     }
+  // not is_tci_, which set_rig_invariants brings up to date only after this is asked
+  if (TransceiverFactory::Capabilities::tci == transceiver_factory_.CAT_port_type (rig))
+    {
+      return TciServerList::serviceType ();
+    }
   return {};
 }
 
@@ -5525,6 +5533,7 @@ auto Configuration::impl::announced_entries () const -> QList<AnnouncedEntry>
   };
   auto const type = announced_service_type ();
   if (type == RigctldServiceList::serviceType ()) add (rigctld_list_);
+  if (type == TciServerList::serviceType ()) add (tci_list_);
   return entries;
 }
 
@@ -5539,6 +5548,7 @@ void Configuration::impl::use_service_list (QString const& type)
     if (!wanted) list.clear ();
   };
   use (rigctld_list_);
+  use (tci_list_);
 }
 
 // Announced services are looked for only while the dialog is shown with a rig
