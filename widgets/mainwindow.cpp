@@ -627,7 +627,7 @@ MainWindow::MainWindow(QDir const& temp_directory,
   m_theme {theme},
   ui(new Ui::MainWindow),
   m_config {&m_network_manager, temp_directory, m_settings, this, nullptr, &hamlib_update,
-            RX_SAMPLE_RATE * downSampleFactor},
+            RX_SAMPLE_RATE * downSampleFactor, &ServiceBrowser::createSystemBrowser},
   m_astroController {m_settings, {[this] { return m_config.azel_directory (); }, m_config.data_dir ()}},
   m_decoderDataDir {decoder_data_path.isEmpty ()
                     ? m_config.data_dir () : QDir {decoder_data_path}},

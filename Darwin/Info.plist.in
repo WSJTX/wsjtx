@@ -43,6 +43,8 @@
     <string>True</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>This app requires microphone access to receive signals.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>WSJT-X looks for radios that announce themselves on your local network.</string>
     <key>UIDesignRequiresCompatibility</key>
     <true/>
 </dict>

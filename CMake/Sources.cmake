@@ -28,6 +28,9 @@ set (wsjt_qt_CXXSRCS
   widgets/SimpleDecodeSettingsWidget.cpp
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
+  Network/ServiceBrowser.cpp
+  Network/RigctldServiceList.cpp
+  Network/TciServerList.cpp
   Network/DecodedTime.cpp
   HamlibLibraryFiles.cpp
   revision_utils.cpp

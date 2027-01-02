@@ -20,6 +20,29 @@ image::RadioTab.png[align="center",alt="Radio Tab"]
    mouse pointer over the entry field to see the required formatting
    details.
 
+** With *Hamlib NET rigctl* selected, the *Network Server* list also
+   shows the _rigctld_ daemons that announce themselves on your local
+   network (DNS-SD, also known as Bonjour or Zeroconf).  This works
+   on macOS, on Windows 10 and later, and on Linux when the Avahi
+   daemon is running; elsewhere the list stays empty.  Select one
+   to fill in its address and port.  After each name the list shows
+   what the daemon announces: `audio` (receive and transmit audio
+   through Hamlib), `receive audio` or `transmit audio` (one direction
+   only), `I/Q` (receive I/Q), `no streams` (CAT control only) and
+   `needs password`.  A daemon marked `needs password` cannot be used
+   yet, because _WSJT-X_ does not send a _rigctld_ password.  Hover
+   the mouse pointer over an entry to see the radio, the host name
+   and the address of the daemon.  The list shows the daemon's name,
+   but what is written and saved is its address: when the address of
+   the daemon changes, select the daemon again.  You can always type
+   an address instead, as before; the list never changes what you
+   have typed.
+
+** With *TCI Client RX1* or *TCI Client RX2* selected, the entry field
+   is labeled *TCI Server*.  Its list shows the TCI servers that
+   announce themselves on your local network; choosing one enters its
+   address and port.  You can always type an address instead.
+
 ** Select *Omni-Rig Rig 1* or *Omni-Rig Rig 2* to connect to an
    _Omni-Rig_ server installed on the same computer. _Omni-Rig_ will
    be started automatically by _WSJT-X_.

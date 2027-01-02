@@ -24,6 +24,7 @@
 #include "Audio/AudioDeviceInfo.hpp"
 #include "Transceiver/Transceiver.hpp"
 #include "Network/CloudlogConfiguration.hpp"
+#include "Network/ServiceBrowser.hpp"
 #include "logbook/HistoryFolder.hpp"
 #include "DecodeRuleActions.hpp"
 #include "widgets/Theme.hpp"
@@ -113,7 +114,8 @@ public:
   explicit Configuration (QNetworkAccessManager *, QDir const& temp_directory, QSettings * settings,
                           QWidget * parent = nullptr,
                           SerialPortEnumerator enumerate_ports = nullptr, HamlibUpdateState * hamlib = nullptr,
-                          unsigned input_sample_rate = 48000);
+                          unsigned input_sample_rate = 48000,
+                          ServiceBrowser::Factory create_service_browser = nullptr);  // nullptr: no discovery
   ~Configuration ();
 
   void set_ui_language_preference (QString const&);
