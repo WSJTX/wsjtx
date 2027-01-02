@@ -392,6 +392,39 @@ target_include_directories (test_hamlib_mode PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries (test_hamlib_mode wsjt_qt ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_hamlib_mode test_hamlib_mode)
 
+if (HAVE_SERVICE_DISCOVERY_DNS_SD)
+  add_executable (test_service_browser_dnssd
+    test_service_browser_dnssd.cpp
+  )
+  target_include_directories (test_service_browser_dnssd PRIVATE ${CMAKE_BINARY_DIR})
+  target_link_libraries (test_service_browser_dnssd wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test)
+  wsjt_add_qt_test (test_service_browser_dnssd test_service_browser_dnssd)
+endif ()
+
+# The two tests below have the label of the tests that use the network: they
+# announce services of a test type on the local network when the system has a
+# discovery service to ask. The macOS test above announces to this machine
+# only and has no label.
+if (HAVE_SERVICE_DISCOVERY_WINDNS)
+  add_executable (test_service_browser_windows
+    test_service_browser_windows.cpp
+  )
+  target_include_directories (test_service_browser_windows PRIVATE ${CMAKE_BINARY_DIR})
+  target_link_libraries (test_service_browser_windows wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test)
+  wsjt_add_qt_test (test_service_browser_windows test_service_browser_windows)
+  set_tests_properties (test_service_browser_windows PROPERTIES LABELS "network")
+endif ()
+
+if (HAVE_SERVICE_DISCOVERY_AVAHI)
+  add_executable (test_service_browser_avahi
+    test_service_browser_avahi.cpp
+  )
+  target_include_directories (test_service_browser_avahi PRIVATE ${CMAKE_BINARY_DIR})
+  target_link_libraries (test_service_browser_avahi wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test)
+  wsjt_add_qt_test (test_service_browser_avahi test_service_browser_avahi)
+  set_tests_properties (test_service_browser_avahi PROPERTIES LABELS "network")
+endif ()
+
 add_executable (test_hamlib_transceiver
   test_hamlib_transceiver.cpp
 )

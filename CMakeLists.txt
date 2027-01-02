@@ -341,6 +341,13 @@ if (HAVE_HAMLIB_STREAM_API)
 else ()
   list (APPEND wsjt_qt_CXXSRCS Transceiver/HamlibStreamSessionStub.cpp)
 endif ()
+if (HAVE_SERVICE_DISCOVERY_DNS_SD)
+  list (APPEND wsjt_qt_CXXSRCS Network/ServiceBrowserDnsSd.cpp)
+elseif (HAVE_SERVICE_DISCOVERY_WINDNS)
+  list (APPEND wsjt_qt_CXXSRCS Network/ServiceBrowserWindows.cpp)
+elseif (HAVE_SERVICE_DISCOVERY_AVAHI)
+  list (APPEND wsjt_qt_CXXSRCS Network/ServiceBrowserAvahi.cpp)
+endif ()
 
 # project definitions
 add_compile_definitions (CMAKE_BUILD BIGSYM=1)
@@ -788,6 +795,9 @@ add_library (wsjt_qtmm STATIC ${wsjt_qtmm_CXXSRCS} ${wsjt_qtmm_GENUISRCS})
 wsjt_enable_qt_automoc (wsjt_qtmm)
 target_link_libraries (wsjt_qtmm PUBLIC ${WSJT_QT_PACKAGE}::Multimedia)
 target_link_libraries (wsjt_qt PUBLIC wsjt_qtmm)
+if (HAVE_SERVICE_DISCOVERY_AVAHI)
+  target_link_libraries (wsjt_qt PUBLIC ${WSJT_QT_PACKAGE}::DBus)
+endif ()
 
 # build the jt9 slow mode decoder driver
 generate_version_info (jt9_VERSION_RESOURCES

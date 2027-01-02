@@ -268,6 +268,91 @@ endif ()
 message (STATUS "Using ${WSJT_QT_PACKAGE} ${${WSJT_QT_PACKAGE}Core_VERSION}")
 include (QtCompat)
 
+set (WSJT_SERVICE_DISCOVERY "AUTO" CACHE STRING
+  "Discovery of announced rigctld daemons (DNS-SD): AUTO, ON, or OFF")
+set_property (CACHE WSJT_SERVICE_DISCOVERY PROPERTY STRINGS AUTO ON OFF)
+if (NOT WSJT_SERVICE_DISCOVERY MATCHES "^(AUTO|ON|OFF)$")
+  message (FATAL_ERROR "WSJT_SERVICE_DISCOVERY must be AUTO, ON, or OFF")
+endif ()
+
+# Each system has its own way to find announced services, and needs no
+# library of its own for it.
+set (HAVE_SERVICE_DISCOVERY_DNS_SD 0)
+set (HAVE_SERVICE_DISCOVERY_WINDNS 0)
+set (HAVE_SERVICE_DISCOVERY_AVAHI 0)
+set (wsjt_service_discovery_backend none)
+set (wsjt_service_discovery_missing "there is no service discovery for this system")
+if (NOT WSJT_SERVICE_DISCOVERY STREQUAL "OFF")
+  include (CMakePushCheckState)
+  if (APPLE)
+    cmake_push_check_state (RESET)
+    # Recheck after dependency changes in an existing build directory.
+    unset (WSJT_DNS_SD_LINKS CACHE)
+    # macOS has these functions in its system library: no library is named here.
+    check_c_source_compiles ("
+#include <dns_sd.h>
+
+int main (void)
+{
+  DNSServiceRef service = 0;
+  return DNSServiceBrowse (&service, 0, 0, \"_rigctld._tcp\", 0, 0, 0);
+}
+" WSJT_DNS_SD_LINKS)
+    cmake_pop_check_state ()
+    if (WSJT_DNS_SD_LINKS)
+      set (HAVE_SERVICE_DISCOVERY_DNS_SD 1)
+      set (wsjt_service_discovery_backend dns_sd)
+    endif ()
+    set (wsjt_service_discovery_missing
+      "a program that uses dns_sd.h does not compile and link")
+  elseif (WIN32)
+    cmake_push_check_state (RESET)
+    unset (WSJT_WINDNS_DECLARES_BROWSE CACHE)
+    # Windows 10 and later have the functions in dnsapi.dll. They are looked
+    # up at run time, so only the declarations are needed here.
+    check_c_source_compiles ("
+#include <windows.h>
+#include <windns.h>
+
+int main (void)
+{
+  DNS_SERVICE_BROWSE_REQUEST browse;
+  DNS_SERVICE_RESOLVE_REQUEST resolve;
+  DNS_SERVICE_CANCEL cancel;
+  PDNS_SERVICE_INSTANCE instance = 0;
+  browse.Version = DNS_QUERY_REQUEST_VERSION1;
+  resolve.Version = DNS_QUERY_REQUEST_VERSION1;
+  (void) browse; (void) resolve; (void) cancel; (void) instance;
+  return 0;
+}
+" WSJT_WINDNS_DECLARES_BROWSE)
+    cmake_pop_check_state ()
+    if (WSJT_WINDNS_DECLARES_BROWSE)
+      set (HAVE_SERVICE_DISCOVERY_WINDNS 1)
+      set (wsjt_service_discovery_backend windns)
+    endif ()
+    set (wsjt_service_discovery_missing
+      "windns.h of this toolchain does not declare the DNS-SD browse and resolve requests")
+  elseif (UNIX)
+    # The Avahi daemon is reached over D-Bus; no Avahi library is used. A
+    # system without the daemon shows an empty list.
+    find_package (${WSJT_QT_PACKAGE}DBus QUIET)
+    if (TARGET ${WSJT_QT_PACKAGE}::DBus)
+      set (HAVE_SERVICE_DISCOVERY_AVAHI 1)
+      set (wsjt_service_discovery_backend avahi-dbus)
+    endif ()
+    set (wsjt_service_discovery_missing
+      "the D-Bus module of Qt (${WSJT_QT_PACKAGE}DBus) was not found")
+  endif ()
+endif ()
+
+if (WSJT_SERVICE_DISCOVERY STREQUAL "ON" AND wsjt_service_discovery_backend STREQUAL "none")
+  message (FATAL_ERROR
+    "WSJT_SERVICE_DISCOVERY is ON, but ${wsjt_service_discovery_missing}. "
+    "Use AUTO or OFF to build without it.")
+endif ()
+message (STATUS "Service discovery (DNS-SD): ${wsjt_service_discovery_backend} (WSJT_SERVICE_DISCOVERY=${WSJT_SERVICE_DISCOVERY})")
+
 if (UNIX AND NOT APPLE AND WSJTX_QT_MAJOR STREQUAL "6")
   # Static Qt-ADS on Linux exports Qt6::GuiPrivate in adsTargets.cmake without
   # calling find_dependency() from qtadvanceddocking-qt6Config.cmake.
