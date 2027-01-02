@@ -160,6 +160,8 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QShowEvent>
+#include <QHideEvent>
+#include <QCompleter>
 #include <QTabBar>
 #include <QWindow>
 #include <QFileDialog>
@@ -886,7 +888,8 @@ public:
                  , QNetworkAccessManager * network_manager
                  , QDir const& temp_directory
                  , QSettings * settings
-                 , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate);
+                 , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate
+                 , ServiceBrowser::Factory create_service_browser);
   ~impl ();
 
   bool have_rig ();
@@ -946,6 +949,7 @@ private:
 
   bool eventFilter (QObject *, QEvent *) override;
   void showEvent (QShowEvent *) override;
+  void hideEvent (QHideEvent *) override;
   void register_settings_focus_page (QWidget * page, QList<QWidget *> const& tab_stops);
   QList<QWidget *> current_settings_focus_path () const;
   QList<QWidget *> settings_dialog_buttons () const;
@@ -1073,6 +1077,18 @@ private:
   static void populate_rig_selector (QComboBox&, TransceiverFactory::Transceivers const&, QString const& saved_rig);
   void normalize_rig_selections (bool restore = false, QList<QSerialPortInfo> const * ports = nullptr);
   void set_rig_invariants ();
+  void update_rigctld_browsing ();
+  void fill_rigctld_entries ();
+  void rigctld_list_closed ();
+  struct AnnouncedEntry
+  {
+    QString text;
+    QString toolTip;
+    QString endpoint;
+  };
+  QString announced_service_type () const;
+  QList<AnnouncedEntry> announced_entries () const;
+  void use_service_list (QString const& type);
   bool radio_iq_rig_open () const;
   bool opened_rig_has_radio_iq () const;
   QString tx_hold_text () const;
@@ -1225,6 +1241,14 @@ private:
   Configuration * const self_;  // back pointer to public interface
 
   SerialPortEnumerator const enumerate_ports_;
+  ServiceBrowser * const rigctld_browser_;  // a child of this dialog; nullptr: no discovery
+  bool rigctld_browsing_failed_ {false};  // not tried again before the next show or choice of a rig
+  QStringList rigctld_failures_warned_;  // the reasons of a failed browse that the log has as warnings
+  bool rigctld_rig_changed_ {false};  // the choice of a rig being handled changed the rig
+  bool rigctld_refill_due_ {false};  // the entries changed while the CAT port box's list was open
+  bool rigctld_list_used_ {false};  // a key or a mouse button was pressed in that list since it opened
+  QString rigctld_operator_text_;  // the CAT port box before Qt last made a daemon entry current
+  QCompleter * rigctld_completer_ {nullptr};  // the CAT port box's own, set aside while browsing
   QThread * transceiver_thread_;
   TransceiverFactory transceiver_factory_;
   std::shared_ptr<HamlibStreamSession> hamlib_stream_session_;
@@ -1567,8 +1591,10 @@ private:
 // delegate to implementation class
 Configuration::Configuration (QNetworkAccessManager * network_manager, QDir const& temp_directory,
                               QSettings * settings, QWidget * parent,
-                              SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate)
-  : m_ {this, network_manager, temp_directory, settings, parent, enumerate_ports, hamlib, input_sample_rate}
+                              SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate,
+                              ServiceBrowser::Factory create_service_browser)
+  : m_ {this, network_manager, temp_directory, settings, parent, enumerate_ports, hamlib, input_sample_rate,
+        create_service_browser}
 {
 }
 
@@ -3094,6 +3120,38 @@ bool Configuration::impl::eventFilter (QObject *object, QEvent *event)
           table->verticalHeader ()->setSectionResizeMode (mode);
         }
     }
+  else if (object == ui_->CAT_port_combo_box->view ()
+           || object == ui_->CAT_port_combo_box->view ()->viewport ())
+    {
+      // What the operator does in the open list is noted, for the choice of
+      // an entry that may follow. Opening the list is no such thing.
+      auto * const list = ui_->CAT_port_combo_box->view ();
+      switch (event->type ())
+        {
+        case QEvent::Show:
+          rigctld_list_used_ = false;
+          break;
+
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::ShortcutOverride:  // where Qt takes Return for a pick
+        case QEvent::KeyPress:
+          rigctld_list_used_ = list->isVisible ();
+          break;
+
+        case QEvent::Hide:
+          // Qt hides the list before it tells of the pick made in it, so what
+          // waits for the list to close is done when that has been dealt with.
+          if (object == list)
+            {
+              QMetaObject::invokeMethod (this, &Configuration::impl::rigctld_list_closed, Qt::QueuedConnection);
+            }
+          break;
+
+        default:
+          break;
+        }
+    }
   else if (event->type () == QEvent::KeyPress)
     {
       auto key_event = static_cast<QKeyEvent *> (event);
@@ -3137,9 +3195,18 @@ void Configuration::impl::register_settings_focus_page (QWidget * page, QList<QW
     }
 }
 
+void Configuration::impl::hideEvent (QHideEvent * event)
+{
+  QDialog::hideEvent (event);
+  update_rigctld_browsing ();
+}
+
 void Configuration::impl::showEvent (QShowEvent * event)
 {
   QDialog::showEvent (event);
+  rigctld_browsing_failed_ = false;
+  rigctld_rig_changed_ = false;
+  update_rigctld_browsing ();
 
   auto * window = windowHandle ();
   auto * screen = window ? window->screen () : QGuiApplication::primaryScreen ();
@@ -3263,11 +3330,13 @@ bool Configuration::impl::move_settings_focus (QList<QWidget *> const& path, int
 
 Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network_manager
                            , QDir const& temp_directory, QSettings * settings
-                           , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate)
+                           , QWidget * parent, SerialPortEnumerator enumerate_ports, HamlibUpdateState * hamlib, unsigned input_sample_rate
+                           , ServiceBrowser::Factory create_service_browser)
   : QDialog {parent}
   , construction_trace_ {"configuration.construct"}
   , self_ {self}
   , enumerate_ports_ {enumerate_ports ? enumerate_ports : &QSerialPortInfo::availablePorts}
+  , rigctld_browser_ {create_service_browser ? create_service_browser (this) : nullptr}
   , transceiver_thread_ {nullptr}
   , ui_ {new Ui::configuration_dialog}
   , network_manager_ {network_manager}
@@ -3421,6 +3490,64 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     connect (route, &QCheckBox::toggled, this, &Configuration::impl::set_rig_invariants);
   connect (ui_->tci_audio_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
   connect (ui_->PWR_and_SWR_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
+  ui_->CAT_port_combo_box->view ()->installEventFilter (this);
+  ui_->CAT_port_combo_box->view ()->viewport ()->installEventFilter (this);
+  if (rigctld_browser_)
+    {
+      connect (rigctld_browser_, &ServiceBrowser::failed, this, [this] (QString const& reason) {
+        // A system without a discovery service fails like this every time the
+        // dialog is shown: the log has each reason once as a warning.
+        if (!rigctld_failures_warned_.contains (reason))
+          {
+            rigctld_failures_warned_ << reason;
+            LOG_WARN ("service discovery failed: " << reason);
+          }
+        else
+          {
+            LOG_DEBUG ("service discovery failed again: " << reason);
+          }
+        rigctld_browsing_failed_ = true;
+        use_service_list ({});  // nobody would say when these services go
+      });
+    }
+  // Keep the text that is the operator's: every text of the box except the
+  // label of a daemon entry that Qt has just made current.
+  connect (ui_->CAT_port_combo_box->lineEdit (), &QLineEdit::textChanged, this, [this] (QString const& text) {
+    auto * const box = ui_->CAT_port_combo_box;
+    auto const index = box->currentIndex ();
+    if (!box->itemData (index, Qt::UserRole).isValid () || text != box->itemText (index))
+      {
+        rigctld_operator_text_ = text;
+      }
+  });
+  // What the operator types is the operator's, also when it equals that label.
+  connect (ui_->CAT_port_combo_box->lineEdit (), &QLineEdit::textEdited, this, [this] (QString const& text) {
+    rigctld_operator_text_ = text;
+  });
+  // A picked daemon is written as its endpoint. What the operator chooses in
+  // the open list is a pick whatever the text of the box. Qt also emits
+  // activated when an edit ends with a text that matches an item's, which it
+  // does as the list opens too, and a name comes from the network: then the
+  // text stays as it was. This must stay ahead of the other handler of
+  // activated, which reads the text.
+  connect (ui_->CAT_port_combo_box, QOverload<int>::of (&QComboBox::activated), this, [this] (int index) {
+    auto * const box = ui_->CAT_port_combo_box;
+    auto const in_list = std::exchange (rigctld_list_used_, false);
+    auto const endpoint = box->itemData (index, Qt::UserRole).toString ();
+    if (endpoint.isEmpty ()) return;
+
+    auto const text = rigctld_operator_text_;  // a copy: it follows the box
+    if (in_list || box->itemText (index).compare (text, Qt::CaseInsensitive))
+      {
+        box->setEditText (endpoint);
+        return;
+      }
+    {
+      QSignalBlocker signals_blocker {box};
+      box->setCurrentIndex (-1);
+    }
+    box->setEditText (text);
+  });
   connect (ui_->CAT_port_combo_box->lineEdit (), &QLineEdit::editingFinished,
            this, [this] { update_network_credentials (true); });
   connect (ui_->CAT_port_combo_box, QOverload<int>::of (&QComboBox::activated),
@@ -4145,8 +4272,20 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
   }
   apply_rig_power_restrictions ();
   connect (ui_->rig_combo_box, QOverload<int>::of (&QComboBox::currentIndexChanged), this, [this] {
+    rigctld_browsing_failed_ = false;
+    rigctld_rig_changed_ = true;
     set_rig_invariants ();
     apply_rig_power_restrictions ();
+  });
+  // Choosing the same rig again is how the operator asks for another try. A
+  // choice that changed the rig has had its try in the handler above.
+  connect (ui_->rig_combo_box, QOverload<int>::of (&QComboBox::activated), this, [this] {
+    if (!rigctld_rig_changed_)
+      {
+        rigctld_browsing_failed_ = false;
+        update_rigctld_browsing ();
+      }
+    rigctld_rig_changed_ = false;
   });
   {
     PerformanceTrace::Phase models {"configuration.models_initialize"};
@@ -5224,6 +5363,7 @@ void Configuration::impl::set_rig_invariants ()
   stop_test_ptt ();
 
   normalize_rig_selections ();
+  update_rigctld_browsing ();
   update_network_credentials ();
   auto const& rig = ui_->rig_combo_box->currentText ();
   bool const available = rig_available (rig);
@@ -5359,6 +5499,128 @@ void Configuration::impl::set_rig_invariants ()
   ui_->split_operation_group_box->setEnabled (available
                                               && (WSJT_RIG_NONE_CAN_SPLIT
                                                   || TransceiverFactory::basic_transceiver_name_ != rig));
+}
+
+// The type of the announced services that the chosen rig can connect to; empty
+// when there is none.
+QString Configuration::impl::announced_service_type () const
+{
+  return {};  // no rig has a list of announced services yet
+}
+
+// What the list for the chosen rig has for the CAT port box.
+auto Configuration::impl::announced_entries () const -> QList<AnnouncedEntry>
+{
+  return {};  // no list yet
+}
+
+// The lists share one browser, which looks for one type at a time: only the
+// list for this type hears it. The others are emptied, since nobody would say
+// when their services go. An empty type leaves none.
+void Configuration::impl::use_service_list (QString const&)
+{
+  // no list yet
+}
+
+// Announced services are looked for only while the dialog is shown with a rig
+// that connects to one.
+void Configuration::impl::update_rigctld_browsing ()
+{
+  if (!rigctld_browser_) return;
+
+  auto * const box = ui_->CAT_port_combo_box;
+  auto const type = announced_service_type ();
+  if (isVisible () && !type.isEmpty ())
+    {
+      // The completer would turn a typed beginning of an announced name into
+      // that daemon's entry.
+      if (auto * const completer = box->completer ())
+        {
+          completer->setParent (this);  // or the line edit deletes it
+          completer->disconnect (box);  // setCompleter connects it again
+          box->setCompleter (nullptr);
+          rigctld_completer_ = completer;
+        }
+      // This runs on every change of the radio settings: after a failure each
+      // of them would open a new connection and log a new failure.
+      if (!rigctld_browsing_failed_)
+        {
+          use_service_list (type);
+          rigctld_browser_->start (type);
+        }
+    }
+  else
+    {
+      rigctld_browser_->stop ();
+      use_service_list ({});
+      if (rigctld_completer_)
+        {
+          rigctld_completer_->setParent (box->lineEdit ());
+          box->setCompleter (rigctld_completer_);
+          rigctld_completer_ = nullptr;
+        }
+    }
+}
+
+// Replace the daemon entries of the CAT port box, which are the items with an
+// endpoint. What the operator has in the box stays as it is. An open list
+// keeps its rows, so that a pick takes the entry the operator sees; the
+// entries are replaced when the list has closed.
+void Configuration::impl::fill_rigctld_entries ()
+{
+  auto * const box = ui_->CAT_port_combo_box;
+  rigctld_refill_due_ = box->view ()->isVisible ();
+  if (rigctld_refill_due_) return;
+
+  // a change of the text would run set_rig_invariants
+  QSignalBlocker signals_blocker {box};
+  auto * const edit = box->lineEdit ();
+  auto const text = edit->text ();
+  auto const cursor = edit->cursorPosition ();
+  auto const selection_start = edit->selectionStart ();
+  auto const selection_length = edit->selectedText ().size ();
+
+  QList<int> old_rows;
+  for (int index = 0; index < box->count (); ++index)
+    {
+      if (box->itemData (index, Qt::UserRole).isValid ()) old_rows.prepend (index);
+    }
+  // For another rig the box may already hold other items, its serial ports for
+  // one: with nothing to take out or put in, leave them and the current one be.
+  auto const entries = announced_entries ();
+  if (old_rows.isEmpty () && entries.isEmpty ()) return;
+
+  // The new ones first: Qt replaces the text when the box becomes empty and
+  // when it gets its first item.
+  for (auto const& entry : entries)
+    {
+      box->addItem (entry.text, entry.endpoint);
+      box->setItemData (box->count () - 1, entry.toolTip, Qt::ToolTipRole);
+    }
+  for (auto const index : old_rows)  // the last one first
+    {
+      box->removeItem (index);
+    }
+
+  // Only when needed: setting the text ends an input method's composition and
+  // forgets the undo history, and setCurrentIndex (-1) clears the text.
+  if (box->currentIndex () != -1) box->setCurrentIndex (-1);
+  if (edit->text () != text)
+    {
+      box->setEditText (text);
+      if (selection_start >= 0) edit->setSelection (selection_start, selection_length);
+      else edit->setCursorPosition (cursor);
+    }
+}
+
+// The list of the CAT port box has closed, and a pick made in it has been
+// dealt with.
+void Configuration::impl::rigctld_list_closed ()
+{
+  if (ui_->CAT_port_combo_box->view ()->isVisible ()) return;  // opened again
+
+  rigctld_list_used_ = false;
+  if (rigctld_refill_due_) fill_rigctld_entries ();
 }
 
 auto Configuration::impl::validate_radio_settings () -> RadioValidationError
