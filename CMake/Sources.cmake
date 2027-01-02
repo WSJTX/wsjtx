@@ -30,6 +30,7 @@ set (wsjt_qt_CXXSRCS
   Network/NetworkServerLookup.cpp
   Network/ServiceBrowser.cpp
   Network/RigctldServiceList.cpp
+  Network/TciServerList.cpp
   Network/DecodedTime.cpp
   HamlibLibraryFiles.cpp
   revision_utils.cpp

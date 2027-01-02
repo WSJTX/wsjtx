@@ -24,6 +24,10 @@ add_executable (test_fox_verifier_url test_fox_verifier_url.cpp)
 target_link_libraries (test_fox_verifier_url wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
 wsjt_add_qt_test (test_fox_verifier_url test_fox_verifier_url)
 
+add_executable (test_tci_server_list test_tci_server_list.cpp)
+target_link_libraries (test_tci_server_list wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test ${WSJT_QT_PACKAGE}::Network)
+wsjt_add_qt_test (test_tci_server_list test_tci_server_list)
+
 add_executable (test_pskreporter_ipfix
   test_pskreporter_ipfix.cpp
   ${CMAKE_SOURCE_DIR}/Network/PSKReporterIPFIX.cpp
