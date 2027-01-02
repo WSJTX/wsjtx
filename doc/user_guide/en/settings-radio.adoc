@@ -38,6 +38,11 @@ image::RadioTab.png[align="center",alt="Radio Tab"]
    an address instead, as before; the list never changes what you
    have typed.
 
+** With *TCI Client RX1* or *TCI Client RX2* selected, the entry field
+   is labeled *TCI Server*.  Its list shows the TCI servers that
+   announce themselves on your local network; choosing one enters its
+   address and port.  You can always type an address instead.
+
 ** Select *Omni-Rig Rig 1* or *Omni-Rig Rig 2* to connect to an
    _Omni-Rig_ server installed on the same computer. _Omni-Rig_ will
    be started automatically by _WSJT-X_.
