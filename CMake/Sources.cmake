@@ -29,6 +29,7 @@ set (wsjt_qt_CXXSRCS
   MetaDataRegistry.cpp
   Network/NetworkServerLookup.cpp
   Network/ServiceBrowser.cpp
+  Network/RigctldServiceList.cpp
   Network/DecodedTime.cpp
   HamlibLibraryFiles.cpp
   revision_utils.cpp

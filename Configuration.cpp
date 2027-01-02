@@ -1,5 +1,6 @@
 #include "Configuration.hpp"
 #include "Audio/AudioOutputFormat.hpp"
+#include "Network/RigctldServiceList.hpp"
 #include "DecodeRuleSettings.hpp"
 #include "FrequencyAdapter.hpp"
 #include "Transceiver/HamlibIqReceiver.hpp"
@@ -1242,6 +1243,7 @@ private:
 
   SerialPortEnumerator const enumerate_ports_;
   ServiceBrowser * const rigctld_browser_;  // a child of this dialog; nullptr: no discovery
+  RigctldServiceList rigctld_list_;
   bool rigctld_browsing_failed_ {false};  // not tried again before the next show or choice of a rig
   QStringList rigctld_failures_warned_;  // the reasons of a failed browse that the log has as warnings
   bool rigctld_rig_changed_ {false};  // the choice of a rig being handled changed the rig
@@ -3490,6 +3492,7 @@ Configuration::impl::impl (Configuration * self, QNetworkAccessManager * network
     connect (route, &QCheckBox::toggled, this, &Configuration::impl::set_rig_invariants);
   connect (ui_->tci_audio_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
   connect (ui_->PWR_and_SWR_check_box, &QCheckBox::toggled, this, &Configuration::impl::stop_test_ptt);
+  connect (&rigctld_list_, &RigctldServiceList::entriesChanged, this, &Configuration::impl::fill_rigctld_entries);
   ui_->CAT_port_combo_box->view ()->installEventFilter (this);
   ui_->CAT_port_combo_box->view ()->viewport ()->installEventFilter (this);
   if (rigctld_browser_)
@@ -5505,21 +5508,37 @@ void Configuration::impl::set_rig_invariants ()
 // when there is none.
 QString Configuration::impl::announced_service_type () const
 {
-  return {};  // no rig has a list of announced services yet
+  auto const rig = ui_->rig_combo_box->currentText ();
+  if (transceiver_factory_.supported_transceivers ()[rig].model_number_ == RIG_MODEL_NETRIGCTL)
+    {
+      return RigctldServiceList::serviceType ();
+    }
+  return {};
 }
 
 // What the list for the chosen rig has for the CAT port box.
 auto Configuration::impl::announced_entries () const -> QList<AnnouncedEntry>
 {
-  return {};  // no list yet
+  QList<AnnouncedEntry> entries;
+  auto const add = [&entries] (auto const& list) {
+    for (auto const& entry : list.entries ()) entries.append ({entry.text, entry.toolTip, entry.endpoint});
+  };
+  auto const type = announced_service_type ();
+  if (type == RigctldServiceList::serviceType ()) add (rigctld_list_);
+  return entries;
 }
 
 // The lists share one browser, which looks for one type at a time: only the
 // list for this type hears it. The others are emptied, since nobody would say
 // when their services go. An empty type leaves none.
-void Configuration::impl::use_service_list (QString const&)
+void Configuration::impl::use_service_list (QString const& type)
 {
-  // no list yet
+  auto const use = [this, &type] (auto& list) {
+    bool const wanted = type == list.serviceType ();
+    list.setBrowser (wanted ? rigctld_browser_ : nullptr);
+    if (!wanted) list.clear ();
+  };
+  use (rigctld_list_);
 }
 
 // Announced services are looked for only while the dialog is shown with a rig

@@ -392,6 +392,13 @@ target_include_directories (test_hamlib_mode PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries (test_hamlib_mode wsjt_qt ${WSJT_QT_PACKAGE}::Test)
 wsjt_add_qt_test (test_hamlib_mode test_hamlib_mode)
 
+add_executable (test_rigctld_service_list
+  test_rigctld_service_list.cpp
+)
+target_include_directories (test_rigctld_service_list PRIVATE ${CMAKE_BINARY_DIR})
+target_link_libraries (test_rigctld_service_list wsjt_qt wsjt_test_logger ${WSJT_QT_PACKAGE}::Test)
+wsjt_add_qt_test (test_rigctld_service_list test_rigctld_service_list)
+
 if (HAVE_SERVICE_DISCOVERY_DNS_SD)
   add_executable (test_service_browser_dnssd
     test_service_browser_dnssd.cpp
